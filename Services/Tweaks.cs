@@ -300,7 +300,7 @@ namespace NIsland.Services
                 exe = exeEnd > 0 ? cmd[..(exeEnd + 4)] : cmd;
                 args = exeEnd > 0 ? cmd[(exeEnd + 4)..].Trim() : "";
             }
-            try { Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true }); }
+            try { Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args) { UseShellExecute = true }); }
             catch { SystemService.Run("ms-settings:appsfeatures"); }
         }
 
@@ -326,7 +326,7 @@ namespace NIsland.Services
             return res.OrderByDescending(f => f.Length).Take(25).ToList();
         });
 
-        public static void ShowInFolder(string path) => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        public static void ShowInFolder(string path) => Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{path}\"") { UseShellExecute = true });
 
         /// <summary>В корзину (обратимо), а не насовсем.</summary>
         public static bool ToRecycleBin(string path)

@@ -31,6 +31,16 @@ namespace NIsland.Core
             new("matrix",   "Матрица",        "#000000", "#001A06", 30, false, false, 0.75, "#30D158", 0.00, "#30D158", "classic"),
             new("graphite", "Графит",         "#1C1C1E", "#2C2C2E", 30, false, false, 0.16, "#FFFFFF", 0.06, "#8E8E93", "classic"),
             new("midnight", "Полночь",        "#0B1026", "#1B2A6B", 30, false, false, 0.26, "#8FA8FF", 0.08, "#5E5CE6", "floating"),
+            // прозрачная линза: почти без затемнения, у краёв фон изгибается и расходится в радугу
+            new("lens",     "Линза",          "#0A0A0C", "#121216", 14, true,  true,  0.30, "#FFFFFF", 0.00, "#0A91FF", "floating"),
+            new("lavender", "Лаванда",        "#2A2540", "#3A3358", 46, true,  true,  0.26, "#DCD2FF", 0.00, "#B9A7F5", "floating"),
+            new("obsidian", "Обсидиан",       "#09090B", "#151519", 30, false, false, 0.14, "#FFFFFF", 0.00, "#E5E5EA", "floating"),
+            new("slate",    "Сланец",         "#1E2429", "#2B343B", 30, false, false, 0.14, "#DCE6EC", 0.00, "#9FB4C0", "classic"),
+            new("ink",      "Чернила",        "#0B1420", "#132338", 30, false, false, 0.16, "#BFD9F5", 0.00, "#6FA8E8", "floating"),
+            new("pine",     "Хвоя",           "#0C1712", "#17291F", 30, false, false, 0.16, "#CBE8D8", 0.00, "#7FC8A0", "classic"),
+            new("espresso", "Эспрессо",       "#1A1310", "#2B1F18", 30, false, false, 0.16, "#E8D5C0", 0.00, "#E0A96D", "floating"),
+            new("terra",    "Терракота",      "#371B14", "#55291B", 30, false, false, 0.18, "#FFD9C7", 0.00, "#F0A080", "floating"),
+            new("cherry",   "Вишня",          "#1D0A10", "#38121F", 30, false, false, 0.18, "#FFC9D6", 0.00, "#F0708A", "classic"),
             // чистый чёрный: на OLED-экранах пиксели выключены — экономит заряд и сливается с вырезом камеры
             new("amoled",   "AMOLED",         "#000000", "#000000", 0,  false, false, 0.10, "#3A3A3C", 0.00, "#FFFFFF", "classic"),
         };
@@ -58,6 +68,8 @@ namespace NIsland.Core
             s.Accent = p.Accent;
             s.Style = p.Style;
             if (p.Key == "amoled") s.WindowTheme = "amoled";   // окна настроек — тоже чисто чёрные
+            if (p.Key == "lens") { s.LiquidGlass = true; s.LiquidRefract = 90; s.LensDispersion = 70; s.LensDepth = 22; s.LensLight = 55; s.BlurRadius = 10; }
+            else if (s.Preset == "lens") { s.LiquidRefract = 60; s.LensDispersion = 40; s.LensDepth = 18; s.LensLight = 35; s.BlurRadius = 22; }
             s.Preset = p.Key; // последним — остров перерисуется один раз со всеми полями
         }
     }

@@ -342,7 +342,7 @@ namespace NIsland.Services
         {
             try
             {
-                var psi = new ProcessStartInfo(exe, args)
+                var psi = new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args)
                 {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
                     StandardOutputEncoding = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage),

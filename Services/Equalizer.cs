@@ -331,14 +331,16 @@ namespace NIsland.Services
             catch (Exception e) { return e.Message; }
         }
 
-        /// <summary>Выдать обычным пользователям право записи в папку настроек APO (сам APO при установке обычно это делает).</summary>
+        static string UserSid() { using var id = System.Security.Principal.WindowsIdentity.GetCurrent(); return id.User.Value; }
+
+        /// <summary>Выдать текущему пользователю (а не всем на ПК) право записи в папку настроек APO (сам APO при установке обычно это делает).</summary>
         public static bool FixPermissions()
         {
             var dir = ConfigDir;
             if (dir == null) return false;
             try
             {
-                using var p = Process.Start(new ProcessStartInfo("icacls.exe", $"\"{dir}\" /grant *S-1-5-32-545:(OI)(CI)M") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                using var p = Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe("icacls.exe"), $"\"{dir}\" /grant *{UserSid()}:(OI)(CI)M") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
                 p?.WaitForExit(15000);
                 Apply();
                 return !NeedsPermission;
@@ -413,6 +415,9 @@ namespace NIsland.Services
                         return "SourceForge вернул не тот файл — попробуй позже или скачай вручную со страницы проекта";
                 }
                 await File.WriteAllBytesAsync(file, bytes);
+                // держим файл открытым «только чтение»: пока висит запрос Windows, проверенный установщик никто не подменит
+                using var hold = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (hold.Length != bytes.Length || !System.Security.Cryptography.SHA256.HashData(hold).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(bytes))) return "Файл установщика изменился на диске — попробуй ещё раз";
                 progress?.Invoke("Устанавливаю без лишних окон — подтверди в окне Windows…");
                 // тихая установка (/S): без мастера; потом сразу выбор устройств и наша настройка
                 using (var p = Process.Start(new ProcessStartInfo(file, "/S") { UseShellExecute = true, Verb = "runas" }))

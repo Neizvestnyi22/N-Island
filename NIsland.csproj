@@ -12,7 +12,7 @@
     <AssemblyName>NIsland</AssemblyName>
     <RootNamespace>NIsland</RootNamespace>
     <ApplicationIcon>Assets\island.ico</ApplicationIcon>
-    <Version>2.5.0</Version>
+    <Version>2.6.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>N-Island</Product>
     <Company>@Ne1zvestny1i</Company>
@@ -36,6 +36,8 @@
   <ItemGroup>
     <PackageReference Include="Anthropic" Version="13.3.0" />
     <PackageReference Include="System.Management" Version="8.0.0" />
+    <!-- пакет Anthropic тянет System.Text.Json 10.0.6 с уязвимостями GHSA-jhxf-6qff-p2jg и GHSA-mr7c-36pq-2g89 — берём исправленный -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -47,6 +49,27 @@
     <EmbeddedResource Include="obj\eqapo\EqualizerAPO-x64-1.4.2.exe" LogicalName="eqapo.x64.exe"
                       Condition="Exists('obj\eqapo\EqualizerAPO-x64-1.4.2.exe') And '$(RuntimeIdentifier)' != 'win-x86'" />
   </ItemGroup>
+
+  <!-- Быстрое ядро на Rust (папка native). Собирается само, если установлен Rust (rustup.rs); без него программа
+       работает на запасном коде C#. В 32-битную сборку не входит. -->
+  <PropertyGroup>
+    <CargoExe>$(USERPROFILE)\.cargo\bin\cargo.exe</CargoExe>
+    <RustDll>$(MSBuildProjectDirectory)\obj\rust\release\nisland_core.dll</RustDll>
+    <UseRust Condition="'$(RuntimeIdentifier)' != 'win-x86' And '$(PROCESSOR_ARCHITECTURE)' != 'ARM64' And Exists('$(CargoExe)')">true</UseRust>
+  </PropertyGroup>
+  <ItemGroup>
+    <RustSource Include="native\Cargo.toml;native\Cargo.lock;native\src\**\*.rs" />
+  </ItemGroup>
+  <Target Name="BuildRust" BeforeTargets="AssignTargetPaths" Condition="'$(UseRust)' == 'true'" Inputs="@(RustSource)" Outputs="$(RustDll)">
+    <Exec Command="&quot;$(CargoExe)&quot; build --release --locked --offline --quiet --manifest-path native\Cargo.toml --target-dir obj\rust" WorkingDirectory="$(MSBuildProjectDirectory)"
+          EnvironmentVariables="RUSTFLAGS=--remap-path-prefix=$(MSBuildProjectDirectory)=. --remap-path-prefix=$(USERPROFILE)=~" />
+    <Touch Files="$(RustDll)" />
+  </Target>
+  <Target Name="AddRust" AfterTargets="BuildRust" BeforeTargets="AssignTargetPaths" Condition="'$(UseRust)' == 'true'">
+    <ItemGroup>
+      <None Include="$(RustDll)" Link="nisland_core.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <!-- вспомогательные утилиты и документация в сборку приложения не входят -->

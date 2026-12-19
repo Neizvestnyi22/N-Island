@@ -41,6 +41,9 @@ namespace NIsland.Core
             try { return (Color)ColorConverter.ConvertFromString(hex); } catch { return fallback; }
         }
 
+        public static Color Mix(Color a, Color b, double k) =>
+            Color.FromArgb(a.A, (byte)(a.R + (b.R - a.R) * k), (byte)(a.G + (b.G - a.G) * k), (byte)(a.B + (b.B - a.B) * k));
+
         public static Color WithAlpha(Color c, double a) => Color.FromArgb((byte)Math.Clamp(a * 255, 0, 255), c.R, c.G, c.B);
 
         /// <summary>Яркий доминирующий цвет обложки — для подсветки плеера.</summary>

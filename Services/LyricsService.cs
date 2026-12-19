@@ -539,7 +539,7 @@ namespace NIsland.Services
         static async Task<List<LyricsCandidate>> KugouSearch(string title, string artist, double dur)
         {
             string kw = artist != "" ? artist + " - " + title : title;
-            var url = "http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash=&keyword=" + Uri.EscapeDataString(kw)
+            var url = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash=&keyword=" + Uri.EscapeDataString(kw)
                       + (dur > 1 ? "&duration=" + Math.Round(dur * 1000).ToString(CultureInfo.InvariantCulture) : "");
             using var doc = JsonDocument.Parse(await Http.GetStringAsync(url));
             var list = new List<LyricsCandidate>();
@@ -563,7 +563,7 @@ namespace NIsland.Services
 
         static async Task<LyricsResult> KugouLyric(string id, string key, string title, string artist, double dur)
         {
-            using var doc = JsonDocument.Parse(await Http.GetStringAsync($"http://lyrics.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8&id={id}&accesskey={key}"));
+            using var doc = JsonDocument.Parse(await Http.GetStringAsync($"https://lyrics.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8&id={id}&accesskey={key}"));
             var b64 = Str(doc.RootElement, "content");
             if (b64 == "") return null;
             var lrc = Encoding.UTF8.GetString(Convert.FromBase64String(b64));

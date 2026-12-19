@@ -84,7 +84,7 @@ namespace NIsland.Services
                 var meta = Osint.Photo(path);
                 var outp = Osint.StripPhoto(path, meta.Orientation);
                 App.Island?.Toast("\uE91B", "Чистая копия без метаданных", Path.GetFileName(outp) + (meta.Lat != null ? " · GPS удалён" : ""));
-                System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{outp}\"")?.Dispose();
+                System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{outp}\"")?.Dispose();
             }
             catch (Exception e) { App.Island?.Toast("\uE783", "Не получилось очистить фото", e.Message); }
         }
@@ -111,7 +111,7 @@ namespace NIsland.Services
         public static readonly (string Url, string What)[] UrlExamples =
         {
             ("nisland://play", "пауза / воспроизведение"), ("nisland://next", "следующий трек"), ("nisland://open/weather", "открыть страницу чёлки"),
-            ("nisland://notify?title=Готово&text=Сборка завершена", "всплывашка в чёлке"), ("nisland://timer/25", "таймер на 25 минут"),
+            ("nisland://notify?title=Готово", "всплывашка в чёлке"), ("nisland://timer/25", "таймер на 25 минут"),
             ("nisland://mode/dnd", "режим «Не беспокоить»"), ("nisland://eq/bass", "пресет эквалайзера"), ("nisland://visualizer", "окно визуализатора"),
         };
 

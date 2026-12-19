@@ -203,6 +203,10 @@ namespace NIsland.Core
         public int AiHistory { get => _aiHist; set => Set(ref _aiHist, value); } int _aiHist = 12;
         public bool AiStream { get => _aiStream; set => Set(ref _aiStream, value); } bool _aiStream = true;
         public int AiTimeout { get => _aiTimeout; set => Set(ref _aiTimeout, value); } int _aiTimeout = 120;
+        /// <summary>Длина ответов ИИ: auto, short, long.</summary>
+        public string AiLength { get => _aiLength; set => Set(ref _aiLength, value); } string _aiLength = "auto";
+        /// <summary>Рассказывать ИИ, что сейчас на ПК: музыка, погода, заряд, режим. Выключено: это уходит на сервер провайдера.</summary>
+        public bool AiContext { get => _aiContext; set => Set(ref _aiContext, value); } bool _aiContext;
         public string AiPersona { get => _aiPersona; set => Set(ref _aiPersona, value); } string _aiPersona = "default";
         public string AiEffort { get => _aiEffort; set => Set(ref _aiEffort, value); } string _aiEffort = "default";
         /// <summary>Запасной провайдер: если основной не ответил. «auto» — бесплатные, «» — нет.</summary>
@@ -291,6 +295,33 @@ namespace NIsland.Core
         /// <summary>Жидкое стекло: чёткий яркий фон и преломление по краям.</summary>
         public bool LiquidGlass { get => _liquid; set => Set(ref _liquid, value); } bool _liquid = true;
         public int LiquidRefract { get => _liqRef; set => Set(ref _liqRef, value); } int _liqRef = 60;
+        /// <summary>Радужная кромка: насколько расходятся цвета в линзе, %.</summary>
+        public int LensDispersion { get => _lensDisp; set => Set(ref _lensDisp, value); } int _lensDisp = 40;
+        /// <summary>Ширина линзы у края, px.</summary>
+        public int LensDepth { get => _lensDepth; set => Set(ref _lensDepth, value); } int _lensDepth = 18;
+        /// <summary>Свет на кромке стекла, %.</summary>
+        public int LensLight { get => _lensLight; set => Set(ref _lensLight, value); } int _lensLight = 35;
+        /// <summary>Значки разделов: accent — цвет акцента, mono — белые, color — свой цвет у каждого, tile — цветные плитки (как до 2.6).</summary>
+        public string NavIcons { get => _navIcons; set => Set(ref _navIcons, value); } string _navIcons = "accent";
+        /// <summary>Форма кнопок: capsule, round, sharp.</summary>
+        public string ButtonShape { get => _btnShape; set => Set(ref _btnShape, value); } string _btnShape = "capsule";
+        /// <summary>Плотность строк в настройках: compact, normal, roomy.</summary>
+        public string Density { get => _density; set => Set(ref _density, value); } string _density = "normal";
+        /// <summary>Шрифт интерфейса: system, tech, mono, serif.</summary>
+        public string UiFont { get => _uiFont; set => Set(ref _uiFont, value); } string _uiFont = "system";
+        /// <summary>Указатель страниц внизу острова: dots, line, none.</summary>
+        public string PageMarks { get => _pageMarks; set => Set(ref _pageMarks, value); } string _pageMarks = "dots";
+        /// <summary>Название страницы в шапке острова цветом акцента.</summary>
+        public bool TitleAccent { get => _titleAcc; set => Set(ref _titleAcc, value); } bool _titleAcc;
+        public string TempUnit { get => _tempUnit; set => Set(ref _tempUnit, value); } string _tempUnit = "c";
+        public string WindUnit { get => _windUnit; set => Set(ref _windUnit, value); } string _windUnit = "ms";
+        public string PressureUnit { get => _presUnit; set => Set(ref _presUnit, value); } string _presUnit = "mm";
+        public bool PauseOnLock { get => _pLock; set => Set(ref _pLock, value); } bool _pLock;
+        public bool PauseOnUnplug { get => _pUnplug; set => Set(ref _pUnplug, value); } bool _pUnplug = true;
+        public bool PauseOnCall { get => _pCall; set => Set(ref _pCall, value); } bool _pCall;
+        public bool SleepFade { get => _sleepFade; set => Set(ref _sleepFade, value); } bool _sleepFade = true;
+        /// <summary>Не играть треки с этими словами в названии или у исполнителя (через запятую).</summary>
+        public string SkipWords { get => _skipWords; set => Set(ref _skipWords, value); } string _skipWords = "";
         public int GlassVibrancy { get => _glassVib; set => Set(ref _glassVib, value); } int _glassVib = 140;
         public bool IslandGlint { get => _glint; set => Set(ref _glint, value); } bool _glint = true;
         public bool BeatRim { get => _beatRim; set => Set(ref _beatRim, value); } bool _beatRim = true;
@@ -872,8 +903,16 @@ namespace NIsland.Core
         public static void Error(Exception e) => Write("ERROR " + e);
         public static void Info(string s) => Write(s);
 
+        // журнал прикладывают к сообщениям об ошибках: токены и ключи в него попадать не должны
+        static readonly System.Text.RegularExpressions.Regex Secrets = new(
+            @"\d{8,12}:[A-Za-z0-9_\-]{30,}|(?<=\b(?:Bearer|Basic|Bot)\s+)[A-Za-z0-9._~+/=\-]{12,}|(?<=[?&](?:access_token|token|api_?key|key|appid|secret|password|auth)=)[^&\s""]+|\b(?:sk|gsk|ghp|gho|xoxb|xoxp|AIza)[\-_A-Za-z0-9]{16,}",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        public static string Scrub(string s) => Secrets.Replace(s ?? "", "***");
+
         static void Write(string s)
         {
+            s = Scrub(s);
             try
             {
                 lock (Gate)

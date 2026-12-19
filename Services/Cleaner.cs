@@ -477,7 +477,7 @@ namespace NIsland.Services
         {
             try
             {
-                using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                using var p = Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
                 if (p == null) return -1;
                 p.WaitForExit(10 * 60_000);
                 return p.HasExited ? p.ExitCode : -2;
@@ -544,7 +544,7 @@ namespace NIsland.Services
                 }
                 var cmd = Path.Combine(dir, "run.cmd");
                 File.WriteAllText(cmd, job.Script, new System.Text.UTF8Encoding(false));
-                var psi = new ProcessStartInfo("cmd.exe", $"/d /c \"\"{cmd}\"\"") { UseShellExecute = false, CreateNoWindow = job.ConsoleTitle == null, WorkingDirectory = dir };
+                var psi = new ProcessStartInfo(NIsland.Core.Sys.Exe("cmd.exe"), $"/d /c \"\"{cmd}\"\"") { UseShellExecute = false, CreateNoWindow = job.ConsoleTitle == null, WorkingDirectory = dir };
                 psi.Environment["NI_DIR"] = dir;
                 using var p = Process.Start(psi);
                 p.WaitForExit();

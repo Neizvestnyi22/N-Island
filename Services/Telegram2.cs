@@ -291,7 +291,7 @@ namespace NIsland.Services
             {
                 NIsland.Pages.ShelfPage.Add(new[] { target });   // сразу на полку острова — удобно перетащить куда нужно
                 App.Island?.ShowActivity(new Activity { Kind = "hub", Glyph = "", Tint = System.Windows.Media.Color.FromRgb(0x2A, 0xAB, 0xEE), Title = "Файл с телефона", Sub = Path.GetFileName(target), Seconds = 6, Wide = true,
-                    OnClick = () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{target}\"")?.Dispose() });
+                    OnClick = () => System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{target}\"")?.Dispose() });
             });
             var t = Put(target);
             string extra = "";
@@ -331,6 +331,7 @@ namespace NIsland.Services
 
         async Task Screenshot(int which, bool png)
         {
+            if (_thread.Value <= 0) _thread.Value = await Topic("screen");
             await Action("upload_photo");
             var bytes = await Task.Run(() => PcControl.Screenshot(which, png));
             var caption = "🖥 " + DateTime.Now.ToString("HH:mm:ss") + (which == -1 ? " · " + H(Cut(PcControl.ActiveTitle(), 60)) : "");
@@ -361,8 +362,9 @@ namespace NIsland.Services
             Toast("Местоположение отправлено", "по команде из твоего Telegram");
             if (loc is { } l)
             {
-                await Call("sendLocation", new { chat_id = V("chat"), latitude = l.Lat, longitude = l.Lon, horizontal_accuracy = Math.Clamp(l.Acc, 0, 1500) });
-                return $"📍 Точность около {Math.Round(l.Acc)} м · {DateTime.Now:HH:mm}";
+                // в rich карта прямо в ответе; отдельная точка — для старого вида
+                if (!RichOn) await Call("sendLocation", new { chat_id = V("chat"), latitude = l.Lat, longitude = l.Lon, horizontal_accuracy = Math.Clamp(l.Acc, 0, 1500) });
+                return (RichOn ? TgMap(l.Lat, l.Lon, l.Acc > 2000 ? 12 : 16) + "\n" : "") + $"📍 {T("Точность около")} {Math.Round(l.Acc)} {T("м")} · {DateTime.Now:HH:mm}";
             }
             try { await Vpn.LoadIp(); } catch { }
             var ip = Vpn.PublicIp;
@@ -380,9 +382,9 @@ namespace NIsland.Services
             var w = await WeatherService.Get();
             if (w == null) return "🌦 Погода недоступна: " + H(WeatherService.LastError ?? "нет связи");
             var (icon, desc) = WeatherService.Describe(w.Code);
-            var sb = new StringBuilder($"{icon} <b>{H(w.City)}: {Math.Round(w.Temp)}°</b>, {H(T(desc))}\nощущается {Math.Round(w.Feels)}° · ветер {Math.Round(w.Wind)} м/с · влажность {Math.Round(w.Humidity)}%");
+            var sb = new StringBuilder($"{icon} <b>{H(w.City)}: {Wx.T(w.Temp)}</b>, {H(T(desc))}\nощущается {Wx.T(w.Feels)} · ветер {Wx.Wind(w.Wind)} · влажность {Math.Round(w.Humidity)}%");
             if (WeatherService.Nowcast(w) is { } nc) sb.Append("\n☔ " + H(nc));
-            foreach (var d in w.Days.Take(4)) sb.Append($"\n{Fmt.Cap(d.Day.ToString("ddd d", Fmt.Ru))}: {WeatherService.Describe(d.Code).Icon} {Math.Round(d.Max)}° / {Math.Round(d.Min)}°");
+            foreach (var d in w.Days.Take(4)) sb.Append($"\n{Fmt.Cap(d.Day.ToString("ddd d", Fmt.Ru))}: {WeatherService.Describe(d.Code).Icon} {Wx.T(d.Max)} / {Wx.T(d.Min)}");
             return sb.ToString();
         }
 
@@ -441,6 +443,7 @@ namespace NIsland.Services
         {
             var p = Ai.Current;
             if (!Ai.Ready(p, out var why) && Store.Settings.AiFallback == "none") return ("🤖 " + H(why), null);
+            if (_thread.Value <= 0) _thread.Value = await Topic("ai");   // без await ниже значение видно и отправке ответа
             bool shared = Store.Settings.AiShareTelegram;
             _lastQuestion = q;
             var userMsg = new AiMessage("user", q, "tg");
@@ -471,6 +474,13 @@ namespace NIsland.Services
                 {
                     string text;
                     lock (sb) text = Ai.StripThinkPartial(sb.ToString());   // пока модель «думает» в <think>, показывать нечего
+                    if (text.Length == 0 && RichOn && !_noRichDraft && pushed == null)
+                    {
+                        // модель думает — в чате видно, что бот работает (Bot API 10.1)
+                        pushed = "";
+                        try { await Call("sendRichMessageDraft", new { chat_id = V("chat"), draft_id = draftId, rich_message = new { html = "<tg-thinking>" + T("Думаю…") + "</tg-thinking>" } }); } catch (TgError) { }
+                        return;
+                    }
                     if (text.Length == 0 || text == pushed) return;
                     var preview = Cut(text, 3900);
                     // Bot API 10.1: черновик сразу с разметкой (заголовки, списки, код появляются по мере ответа)
@@ -598,8 +608,8 @@ namespace NIsland.Services
         static async Task<string> Shell(bool powershell, string command)
         {
             var psi = powershell
-                ? new System.Diagnostics.ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command -") { RedirectStandardInput = true }
-                : new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c " + command);
+                ? new System.Diagnostics.ProcessStartInfo(NIsland.Core.Sys.Exe("powershell.exe"), "-NoProfile -NonInteractive -Command -") { RedirectStandardInput = true }
+                : new System.Diagnostics.ProcessStartInfo(NIsland.Core.Sys.Exe("cmd.exe"), "/d /c " + command);
             psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
             var enc = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
             psi.StandardOutputEncoding = psi.StandardErrorEncoding = powershell ? Encoding.UTF8 : enc;

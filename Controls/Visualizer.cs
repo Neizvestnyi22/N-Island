@@ -305,6 +305,7 @@ namespace NIsland.Controls
         {
             keep = TrailKeep(keep);
             if (keep <= 0) { Array.Clear(_px); return; }
+            if (Core.Rust.Fade(_px, keep)) return;
             var px = _px;
             for (int i = 0; i < px.Length; i++)
             {
@@ -321,6 +322,7 @@ namespace NIsland.Controls
             keep = TrailKeep(keep);
             Array.Copy(_px, _tmp, _px.Length);
             double ox = _w * cx, oy = _h * cy, cos = Math.Cos(-rot) / zoom, sin = Math.Sin(-rot) / zoom;
+            if (Core.Rust.Feedback(_tmp, _px, _w, _h, ox, oy, cos, sin, keep)) return;
             var px = _px; var src = _tmp;
             for (int y = 0; y < _h; y++)
             {

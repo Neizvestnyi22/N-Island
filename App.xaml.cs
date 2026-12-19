@@ -94,6 +94,7 @@ namespace NIsland
             Safe("audio", AudioService.I.Start);
             Safe("media", MediaService.I.Start);
             Safe("brightness", SystemService.I.WatchBrightness);
+            Safe("mediarules", MediaRules.Start);
             Safe("calls", CallService.I.Start);
             Safe("laptop", LaptopService.I.Start);
             Safe("vpn", Vpn.Watch);
@@ -164,7 +165,8 @@ namespace NIsland
             }
             int set = Array.IndexOf(e.Args, "--settings");
             int center = Array.IndexOf(e.Args, "--center");
-            if (set >= 0) ShowSettings(set + 1 < e.Args.Length ? e.Args[set + 1] : null);
+            if (Shoot.Asked) Shoot.Run();
+            else if (set >= 0) ShowSettings(set + 1 < e.Args.Length ? e.Args[set + 1] : null);
             else if (center >= 0) ShowCenter(center + 1 < e.Args.Length ? e.Args[center + 1] : null);
             else if (open >= 0)
             {

@@ -47,7 +47,7 @@ namespace NIsland.Pages
 
             // усиление громкости прямо в чёлке: 0 → +3 → +6 → +9 → +12 → 0 дБ
             Button boost = null;
-            void BoostText() => boost.Content = "🔊 " + (S.EqBoost > 0 ? "+" : "") + S.EqBoost + " " + I18n.T("дБ");
+            void BoostText() => boost.Content = (S.EqBoost > 0 ? "+" : "") + S.EqBoost + " " + I18n.T("дБ");
             boost = UI.Pill("", () =>
             {
                 S.EqBoost = S.EqBoost >= 12 ? 0 : (S.EqBoost < 0 ? 0 : S.EqBoost / 3 * 3 + 3);
@@ -58,7 +58,7 @@ namespace NIsland.Pages
             boost.FontSize = 10.5;
             boost.Padding = new Thickness(8, 2, 8, 2);
             BoostText();
-            var head = UI.Grid("a,*,a,a").Add(_on, UI.Text("Эквалайзер", 13.5, true).At(0, 1).M(8, 0, 0, 0), boost.At(0, 2).M(0, 0, 4, 0),
+            var head = UI.Grid("a,*,a,a").Add(_on, UI.Fit(UI.Text("Эквалайзер", 13.5, true)).At(0, 1).M(8, 0, 6, 0), boost.At(0, 2).M(0, 0, 4, 0),
                 UI.IconBtn("\uE713", () => App.ShowSettings("eq"), 11, 24, "Настройки эквалайзера").At(0, 3));
             var left = UI.Grid(null, "a,a,a,*").Add(
                 head,

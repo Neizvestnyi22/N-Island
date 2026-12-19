@@ -263,7 +263,8 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
         /// <summary>Сериализация с ужатием под 1024 байта: длинные списки строк обрезаются с конца.</summary>
         static string Fit(Dictionary<string, object> d)
         {
-            return WidgetPolicy.FitState(JsonSerializer.Serialize(d, WidgetJson));
+            var s = JsonSerializer.Serialize(d, WidgetJson);
+            return _asCard.Value ? s : WidgetPolicy.FitState(s);
         }
 
         static Dictionary<string, object> Card(string k, string h, string s = null) => new() { ["k"] = k, ["h"] = T(h), ["s"] = s, ["r"] = new List<object[]>(), ["b"] = new List<object[]>() };
@@ -273,6 +274,12 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
 
         string WState(string kind, string note = null)
         {
+            if (_asCard.Value && OwnCards.Contains(kind))
+            {
+                var own = OwnCard(kind);
+                if (note != null) own["e"] = note;
+                return Fit(own);
+            }
             switch (kind)
             {
                 case "remote": return RemoteState(note);
@@ -400,12 +407,12 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                     var w = WeatherService.Cached;
                     if (w == null) { d = Card(kind, "🌦 Погода", T("ещё не загружена")); Btns(d, Bt("⟳ Обновить", "ref")); return d; }
                     var (icon, text) = WeatherService.Describe(w.Code);
-                    d = Card(kind, $"{icon} {Math.Round(w.Temp):0}° · {w.City}", T(text) + " · " + T("ощущается") + $" {Math.Round(w.Feels):0}°");
-                    CRows(d).Add(new object[] { "k", T("Ветер"), $"{w.Wind:0} м/с" });
+                    d = Card(kind, $"{icon} {Wx.T(w.Temp)} · {w.City}", T(text) + " · " + T("ощущается") + $" {Wx.T(w.Feels)}");
+                    CRows(d).Add(new object[] { "k", T("Ветер"), Wx.Wind(w.Wind) });
                     CRows(d).Add(new object[] { "k", T("Влажность"), $"{w.Humidity:0}%" });
                     if (w.Sunrise is { } sr) CRows(d).Add(new object[] { "k", T("Восход и закат"), $"{sr:HH:mm} – {w.Sunset:HH:mm}" });
-                    foreach (var hr in w.Hours.Where(h => h.T > DateTime.Now).Take(4))
-                        CRows(d).Add(new object[] { "k", hr.T.ToString("HH:mm"), $"{WeatherService.Describe(hr.Code).Icon} {Math.Round(hr.Temp):0}°" + (hr.Rain > 0 ? $" · ☔ {hr.Rain}%" : "") });
+                    foreach (var hr in w.Hours.Where(h => h.T > w.Now).Take(4))
+                        CRows(d).Add(new object[] { "k", hr.T.ToString("HH:mm"), $"{WeatherService.Describe(hr.Code).Icon} {Wx.T(hr.Temp)}" + (hr.Rain > 0 ? $" · ☔ {hr.Rain}%" : "") });
                     Btns(d, Bt("⟳ Обновить", "ref"), Bt("🌗 Солнце и луна", "open|sky"));
                     return d;
                 }
@@ -532,7 +539,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 var target = op[5..];
                 if (WK(target) == null) return WState(kind, T("Нет такого виджета"));
                 // карточка → карточка: тот же виджет становится нужным (без нового сообщения)
-                if (msgId != 0 && IsCard(target) && IsCard(kind) && (WFlag(target) is not { } tneed || Flag(tneed))) return Morph(msgId, kind, target);
+                if (msgId != 0 && (_asCard.Value ? HasCard(target) : IsCard(target) && IsCard(kind)) && (WFlag(target) is not { } tneed || Flag(tneed))) return Morph(msgId, kind, target);
                 return WState(kind, await SendW(target) ? T("🧩 Виджет — ниже в чате") : T("Виджеты недоступны в этом Telegram"));
             }
             // нажатие, которого у этого вида нет (старый виджет, подделка) — ничего не делаем
@@ -665,10 +672,13 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
 
         async Task<bool> SendW(string kind, bool silent = false)
         {
-            if (Remote != null || _noWidgets || !long.TryParse(V("chat"), out var privateId) || privateId <= 0) return false;
+            if (Remote != null || string.IsNullOrEmpty(V("chat"))) return false;
             var wk = WK(kind);
             if (wk == null) return false;
             if (WFlag(kind) is { } need && !Flag(need)) { await Message(Need(need)); return true; }
+            // виджеты выключены у Telegram или не выбраны, чат не личный — то же самое карточкой
+            if (!WidgetsOn || !long.TryParse(V("chat"), out var privateId) || privateId <= 0) return await SendCard(kind, silent);
+            _asCard.Value = false;
             try
             {
                 bool queries = WidgetTools.Find(kind) == null && kind is not ("calc" or "dice" or "clock" or "calendar" or "breath" or "ttt" or "g2048" or "countdown" or "viz");
@@ -682,7 +692,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 if (await ShareKeys(kind) is { } sk) body["reply_markup"] = sk;
                 JsonElement r;
                 try { r = await Call("sendWidget", body); }
-                catch (TgError e) when (body.ContainsKey("reply_markup") && e.Code == 400)
+                catch (TgError e) when (body.ContainsKey("reply_markup") && e.Code == 400 && !WidgetRefusal(e.Code, e.Message))
                 {
                     // кнопку под виджетом Telegram может не принять — тогда без неё
                     _noWidgetKeys = true;
@@ -691,6 +701,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 }
                 long id = r.ValueKind == JsonValueKind.Object && r.TryGetProperty("message_id", out var mid) ? mid.GetInt64() : 0;
                 if (id != 0) lock (_widgets) _widgets[id] = (kind, DateTime.Now);
+                _cards.TryRemove(id, out _);   // это настоящий виджет, а не карточка
                 SentWidget(kind, id);   // «без спама»: прежний такой же виджет удаляется
                 Live(id, kind);
                 return true;
@@ -698,8 +709,9 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
             catch (TgError e)
             {
                 Log.Info("telegram widget: " + e.Message);
-                if (e.Code == 404 || e.Message.Contains("not found", StringComparison.OrdinalIgnoreCase) || e.Message.Contains("method not found", StringComparison.OrdinalIgnoreCase)) _noWidgets = true;
-                return false;
+                if (!WidgetRefusal(e.Code, e.Message)) return false;
+                BlockWidgets(e.Message);
+                return await SendCard(kind, silent);
             }
             catch (ArgumentException e) { Log.Info("telegram widget budget: " + e.Message); return false; }
         }
@@ -723,14 +735,17 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 }
                 // виджет сменили на месте — дальше обновляем уже новый вид
                 if (w.Kind != kind) { kind = w.Kind; wk = WK(kind); last = null; if (wk == null || wk.LiveSec <= 0) return; }
-                await Task.Delay(wk.LiveSec * 1000);
+                bool card = CardMsg(id);
+                _asCard.Value = card;
+                // правка сообщения дороже для Telegram, чем данные виджета: карточки реже; у текста песни — чаще, чтобы строка не отставала
+                await Task.Delay((card ? kind == "lyrics" ? 3 : Math.Max(wk.LiveSec, 7) : wk.LiveSec) * 1000);
                 lock (_widgets) if (!_widgets.TryGetValue(id, out w) || w.Kind != kind) continue;
                 string st;
                 try { st = WStateCached(kind); } catch (Exception e) { Log.Info("widget state: " + e.Message); continue; }
                 var key = LiveKey(kind, st);
-                if (key == last) continue;
-                last = key;
-                try { await Call("editMessageWidgetData", new { chat_id = V("chat"), message_id = id, chat_data = Wrap(id, st) }); }
+                // у виджета время трека идёт само, в карточке его двигает бот — сравнивает PaintCard
+                if (!card) { if (key == last) continue; last = key; }
+                try { await PushTo(id, kind, () => Wrap(id, st)); }
                 catch (TgError e) when (e.Message.Contains("not modified")) { }
                 // «слишком часто» — подождать и продолжить, а не бросать живой виджет
                 catch (TgError e) when (e.Code == 429) { await Task.Delay(15000); }
@@ -771,7 +786,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
             var kind = arg == "" ? "remote" : WAliases.TryGetValue(arg.Trim(), out var al) ? al : arg.Trim().ToLowerInvariant();
             if (WK(kind) == null) return WidgetsMenu("Нет такого виджета. Вот все:");
             if (await SendW(kind)) return null;
-            return ("🧩 Виджеты Telegram (Bot API 10.4) пока не работают у этого бота или в твоём приложении Telegram. Вместо пульта-виджета — живая панель:\n\n" + Dashboard(),
+            return ("🧩 Этого виджета нет в виде карточки, а виджеты Telegram сейчас не работают. Вместо него — живая панель:\n\n" + Dashboard(),
                     K(Row(B("📡 Живая панель", "do2:live"))));
         }
 
@@ -789,7 +804,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 lock (_widgets) list = _widgets.OrderByDescending(w => w.Key).Take(20).Select(w => (w.Key, w.Value.Kind)).ToList();
                 foreach (var (id, kind) in list)
                 {
-                    try { await Call("editMessageWidgetData", new { chat_id = V("chat"), message_id = id, chat_data = Wrap(id, kind == "menu" ? Fit(MenuState(_hubCat.GetValueOrDefault(id, -1), HubPage(id))) : WState(kind)) }); } catch (TgError) { }
+                    try { if (CardMsg(id)) _cards[id] = ""; await PushTo(id, kind, () => Wrap(id, kind == "menu" ? Fit(MenuState(_hubCat.GetValueOrDefault(id, -1), HubPage(id))) : WState(kind))); } catch (TgError) { }
                     Live(id, kind);
                 }
                 return T("🔄 Обновлено: ") + list.Count;
@@ -801,7 +816,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 return "";
             }
             if (WK(rest) == null) return Stale;
-            return await OpenFromMenu(rest);
+            return await OpenFromMenu(rest, msgId);
         }
     }
 }

@@ -40,7 +40,7 @@ namespace NIsland.Pages
         {
             FrameworkElement content = horizontal
                 ? UI.Row(UI.Icon(glyph, 12), UI.Text(label, 10.5).M(5, 0, 0, 0))
-                : UI.Col(UI.Icon(glyph, 15), new TextBlock { Text = label, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+                : UI.Col(UI.Icon(glyph, 15), UI.Fit(UI.Text(label, 10), HorizontalAlignment.Center).M(0, 4, 0, 0));
             content.HorizontalAlignment = HorizontalAlignment.Center;
             content.VerticalAlignment = VerticalAlignment.Center;
             var b = new Border
@@ -205,7 +205,7 @@ namespace NIsland.Pages
                 var avatar = new Border
                 {
                     Width = 20, Height = 20, CornerRadius = new CornerRadius(10), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 6, 0),
-                    Background = new LinearGradientBrush(Color.FromRgb(0xBF, 0x5A, 0xF2), Color.FromRgb(0x0A, 0x84, 0xFF), 45),
+                    Background = UI.Hex("#2CFFFFFF"),
                     Child = UI.Icon("", 10, Brushes.White),
                 };
                 var copyBtn = UI.IconBtn("", () => { try { ClipboardService.I.CopyBack(t.Text); App.Island.Toast("", "Скопировано", null); } catch { } }, 10, 22, "Копировать ответ");
@@ -353,7 +353,7 @@ namespace NIsland.Pages
 
         Border Stat(string title, string value, string sub, double? frac, Action click = null, string tip = null)
         {
-            var col = UI.Col(UI.Text(title, 10.5, false, UI.Dim), UI.Text(value, 14, true), UI.Text(sub, 10.5, false, UI.Dim));
+            var col = UI.Col(UI.Fit(UI.Text(title, 10.5, false, UI.Dim)), UI.Fit(UI.Text(value, 14, true)), UI.Fit(UI.Text(sub, 10.5, false, UI.Dim)));
             if (frac is double f)
             {
                 var fill = new Border { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left,
@@ -375,7 +375,7 @@ namespace NIsland.Pages
             if (c != null)
                 _stats.Children.Add(Stat($"Диск {c.Name}", $"{Maint.Size(c.Free)} своб.", $"{I18n.T("из")} {Maint.Size(c.Total)}", 1 - c.Free / (double)c.Total, () => Show(DisksView()), "Все диски и их здоровье"));
             long total = Maint.TotalRam(), free = Maint.AvailableRam();
-            _stats.Children.Add(Stat("Память", $"{Maint.Size(total - free)} занято", $"свободно {Maint.Size(free)}", total > 0 ? 1 - free / (double)total : 0));
+            _stats.Children.Add(Stat("Память", $"Занято {Maint.Size(total - free)}", $"свободно {Maint.Size(free)}", total > 0 ? 1 - free / (double)total : 0));
             if (_bat != null && _bat.Design > 0)
                 _stats.Children.Add(Stat("Батарея", $"{I18n.T("здоровье")} {_bat.Percent}%", _bat.Cycles > 0 ? $"{_bat.Cycles} {I18n.T("циклов зарядки")}" : $"{_bat.Full / 1000.0:0.#} {I18n.T("из")} {_bat.Design / 1000.0:0.#} {I18n.T("Вт·ч")}", null,
                     null, $"Ёмкость: {_bat.Full} мВт·ч из заводских {_bat.Design} мВт·ч"));
@@ -544,11 +544,11 @@ namespace NIsland.Pages
     public class ToolsPage : PageBase
     {
         readonly TextBox _in = UI.Box("Текст, адрес сайта или запрос — пусто = взять из буфера обмена");
-        readonly TextBox _out = Txt.Selectable(I18n.T("Выбери инструмент ниже."), 12.5);
+        readonly TextBox _out = Txt.Selectable(I18n.T("Выбери инструмент — результат появится здесь."), 12.5);
         readonly Image _qr = new() { Width = 96, Height = 96, Visibility = Visibility.Collapsed, Margin = new Thickness(8, 0, 0, 0) };
         int _req;
 
-        readonly UniformGrid _tiles = new() { Columns = 7 };
+        readonly WrapPanel _tiles = new();
         readonly StackPanel _cats = new() { Orientation = Orientation.Horizontal };
         string _cat = "net";
 
@@ -606,7 +606,7 @@ namespace NIsland.Pages
                 rb.Checked += (_, __) => { _cat = k; RenderTiles(); };
                 _cats.Children.Add(rb);
             }
-            var catBox = new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = _cats, HorizontalAlignment = HorizontalAlignment.Left };
+            var catBox = UI.Rail(_cats, 28);
 
             var copy = UI.IconBtn("", () =>
             {
@@ -635,7 +635,9 @@ namespace NIsland.Pages
             foreach (var t in _all.Where(x => x.Cat == _cat))
             {
                 var tool = t;
-                _tiles.Children.Add(Txt.Tile(t.Glyph, t.Name, () => Run(tool.Name, tool.Run), t.Tip, true));
+                var b = Txt.Tile(t.Glyph, t.Name, () => Run(tool.Name, tool.Run), t.Tip, true);
+                b.Padding = new Thickness(10, 5, 10, 5);
+                _tiles.Children.Add(b);
             }
         }
 
@@ -662,17 +664,17 @@ namespace NIsland.Pages
             int id = ++_req;
             if (name != "QR-код") { _qr.Visibility = Visibility.Collapsed; _qr.Source = null; }
             _out.Foreground = UI.Dim;
-            _out.Text = name + ": выполняю…";
+            _out.Text = I18n.T(name) + I18n.T(": выполняю…");
             try
             {
                 var r = await f(_in.Text);
                 if (id != _req) return;
-                _out.Text = r;
+                _out.Text = string.Join("\n", (r ?? "").Split('\n').Select(I18n.T));
                 _out.Foreground = Brushes.White;
             }
             catch (Exception e)
             {
-                if (id == _req) _out.Text = $"{name}: не получилось — {e.Message}";
+                if (id == _req) _out.Text = I18n.T(name) + I18n.T(": не получилось — ") + e.Message;
             }
         }
 

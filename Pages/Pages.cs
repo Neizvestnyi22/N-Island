@@ -234,7 +234,7 @@ namespace NIsland.Pages
                 _phases[i].Click += (_, __) => P.SetPhase((PomoPhase)k);
                 seg.Children.Add(_phases[i]);
             }
-            var segBox = new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = seg, HorizontalAlignment = HorizontalAlignment.Left };
+            var segBox = UI.Rail(seg);
 
             _start = UI.Pill("Старт", P.Toggle, true);
             _start.Padding = new Thickness(22, 7, 22, 7);
@@ -281,7 +281,7 @@ namespace NIsland.Pages
             _goal.Foreground = _info.Foreground = UI.Dim;
             _goal.VerticalAlignment = VerticalAlignment.Bottom;
             _goal.Margin = new Thickness(6, 0, 0, 7);
-            _barFill.Background = new LinearGradientBrush(Color.FromRgb(0x0A, 0x84, 0xFF), Color.FromRgb(0x64, 0xD2, 0xFF), 0);
+            _barFill.Background = UI.Hex("#0A84FF");
             var bar = new Grid { Height = 6, Width = 230, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) }
                 .Add(new Border { CornerRadius = new CornerRadius(3), Background = UI.Hex("#26FFFFFF") }, _barFill);
 
@@ -604,8 +604,8 @@ namespace NIsland.Pages
             var b = new Border
             {
                 CornerRadius = new CornerRadius(12), Margin = new Thickness(3), Background = UI.Res("CardBrush"), Cursor = Cursors.Hand,
-                Child = UI.Col(UI.Icon(glyph, 15), UI.Text(label, 10.5).HA(HorizontalAlignment.Center).M(0, 4, 0, 0)).VA(VerticalAlignment.Center),
-                Padding = new Thickness(2, 6, 2, 6),
+                Child = UI.Col(UI.Icon(glyph, 15), UI.Fit(UI.Text(label, 10.5), HorizontalAlignment.Center).M(0, 4, 0, 0)).VA(VerticalAlignment.Center),
+                Padding = new Thickness(4, 6, 4, 6),
             };
             b.MouseEnter += (_, __) => b.Opacity = 0.85;
             b.MouseLeave += (_, __) => b.Opacity = 1;
@@ -638,7 +638,7 @@ namespace NIsland.Pages
             _awakeTile.OnAccent(SystemService.I.KeepAwake);
             bool micOff = a.MicMuted;
             _micTile.Background = micOff ? UI.Hex("#FF453A") : UI.Res("CardBrush");
-            ((TextBlock)((StackPanel)_micTile.Child).Children[1]).Text = micOff ? "Микр. выкл" : "Микрофон";
+            ((TextBlock)((Viewbox)((StackPanel)_micTile.Child).Children[1]).Child).Text = micOff ? "Микр. выкл" : "Микрофон";
         }
 
         void Stats()

@@ -120,7 +120,7 @@ namespace NIsland.Services
             if (!File.Exists(exe)) return (null, "Защитник Windows не найден");
             try
             {
-                var psi = new ProcessStartInfo(exe, $"-Scan -ScanType 3 -File \"{path}\" -DisableRemediation") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                var psi = new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), $"-Scan -ScanType 3 -File \"{path}\" -DisableRemediation") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
                 using var p = Process.Start(psi);
                 var o = await p.StandardOutput.ReadToEndAsync();
                 await p.WaitForExitAsync();

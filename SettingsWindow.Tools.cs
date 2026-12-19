@@ -79,11 +79,11 @@ namespace NIsland
             {
                 Title = "N-Island — объяснение", Width = 520, Height = 420, WindowStyle = WindowStyle.None, AllowsTransparency = true,
                 Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                Topmost = true, ShowInTaskbar = false, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+                Topmost = true, ShowInTaskbar = false, FontFamily = Looks.Font,
                 Content = new Border
                 {
                     CornerRadius = new CornerRadius(14), Margin = new Thickness(12), Padding = new Thickness(18),
-                    Background = new SolidColorBrush(S.WindowTheme == "amoled" ? Colors.Black : Color.FromRgb(0x22, 0x22, 0x27)),
+                    Background = new SolidColorBrush(Looks.Side),
                     BorderBrush = UI.Hex("#30FFFFFF"), BorderThickness = new Thickness(1),
                     Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.45 },
                     Child = UI.Grid(null, "a,*,a").Add(head, body.At(1, 0), foot.At(2, 0)),
@@ -135,7 +135,7 @@ namespace NIsland
             page.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(14), Padding = new Thickness(16), Margin = new Thickness(0, 0, 0, 12),
-                Background = new LinearGradientBrush(Color.FromArgb(0x2A, 0xFF, 0x9F, 0x0A), Color.FromArgb(0x12, 0x0A, 0x84, 0xFF), 20),
+                Background = UI.Hex("#0EFFFFFF"),
                 BorderBrush = UI.Hex("#26FFFFFF"), BorderThickness = new Thickness(1),
                 Child = UI.Col(UI.Text($"Применено: {on} из {Optimize.Items.Length}", 17, true),
                     new TextBlock { Text = "Настоящие параметры Windows, а не «магия». У каждого пункта написано, что он делает и чем платишь. " +
@@ -152,7 +152,7 @@ namespace NIsland
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand,
-                    Background = UI.Hex("#14FFFFFF"), BorderBrush = UI.Hex("#1AFFFFFF"), BorderThickness = new Thickness(1), ToolTip = explain,
+                    Background = UI.Hex("#0EFFFFFF"), BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1), ToolTip = explain,
                     Child = UI.Col(UI.Text("Профиль: " + title, 13.5, true),
                         new TextBlock { Text = explain, FontSize = 11, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) }),
                 };
@@ -229,7 +229,7 @@ namespace NIsland
         /// <summary>Внутренние страницы браузера (chrome://…) открываются только через сам браузер.</summary>
         static void OpenBrowser(string exe, string url)
         {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, url) { UseShellExecute = true }); }
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(NIsland.Core.Sys.Exe(exe), url) { UseShellExecute = true }); }
             catch { MessageBox.Show($"Не нашёл {exe}. Открой браузер и введи в адресной строке: {url}", "N-Island"); }
         }
 
@@ -266,7 +266,7 @@ namespace NIsland
                     rb.Checked += (_, __) => set(kk);
                     sp.Children.Add(rb);
                 }
-                return new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = sp, HorizontalAlignment = HorizontalAlignment.Left };
+                return UI.Rail(sp, 28);
             }
             string id = Guid.NewGuid().ToString("N");
             var compat = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };

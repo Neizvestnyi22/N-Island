@@ -107,7 +107,7 @@ namespace NIsland.Services
             ["history"] = "history", ["speed"] = "speed", ["health"] = "health", ["startup"] = "startup", ["launch"] = "launcher", ["calc"] = "calc",
             ["coin"] = "dice", ["mem"] = "sysmon", ["av"] = "defender", ["wdstatus"] = "defender", ["wifihealth"] = "network", ["wifiq"] = "network",
             ["channels"] = "wifiscan", ["router"] = "network", ["netusage"] = "network", ["in"] = "jobs", ["at"] = "jobs", ["live"] = "remote",
-            ["bathealth"] = "battery",
+            ["bathealth"] = "battery", ["battery"] = "battery",
             // 2.4
             ["screentime"] = "screentime", ["week"] = "week", ["sessions"] = "sessions", ["batlog"] = "batlog", ["traffic"] = "traffic", ["wifilog"] = "wifilog",
             ["usblog"] = "usblog", ["iplog"] = "iplog", ["downloads"] = "downloads", ["notifstats"] = "notifstats", ["speedlog"] = "speedlog", ["temps"] = "temps",
@@ -127,9 +127,10 @@ namespace NIsland.Services
         };
 
         /// <summary>Кнопка меню при «Отвечать виджетами»: вместо экрана с кнопками — виджет новым сообщением.</summary>
-        async Task<bool> MenuAsWidget(string menu)
+        async Task<bool> MenuAsWidget(string menu, long msgId = 0)
         {
-            if (Remote != null || _noWidgets || V("widgets_default") != "1" || !WMenus.TryGetValue(menu, out var kind)) return false;
+            if (Remote != null || V("widgets_default") != "1" || !WMenus.TryGetValue(menu, out var kind)) return false;
+            if (!WidgetsOn) return await CardInPlace(kind, msgId);   // карточка — в этом же сообщении, без новых
             return await SendW(kind);
         }
 
@@ -138,7 +139,7 @@ namespace NIsland.Services
         /// <summary>true — ответ ушёл виджетом (Command возвращает null), false — отвечаем как обычно.</summary>
         async Task<bool> AnswerAsWidget(string cmd, string arg)
         {
-            if (arg != "" || Remote != null || _noWidgets || V("widgets_default") != "1" || !WDefaults.TryGetValue(cmd, out var kind)) return false;
+            if (arg != "" || Remote != null || V("widgets_default") != "1" || !WDefaults.TryGetValue(cmd, out var kind)) return false;
             return await SendW(kind);
         }
 

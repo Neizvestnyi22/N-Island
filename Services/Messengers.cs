@@ -87,7 +87,7 @@ namespace NIsland.Services
     {
         public override string Key => "discord";
         public override string Name => "Discord";
-        public override string Glyph => "";
+        public override string Glyph => "\uE8F2";
         public override string Color => "#5865F2";
         public override string Desc => "События острова в канал Discord, а с ботом — пульт ПК из канала: те же команды, что в Telegram";
         public override string Help => "События: Настройки канала → Интеграции → Вебхуки → Копировать URL. " +
@@ -205,7 +205,7 @@ namespace NIsland.Services
     {
         public override string Key => "slack";
         public override string Name => "Slack";
-        public override string Glyph => "";
+        public override string Glyph => "\uE8BD";
         public override string Color => "#E01E5A";
         public override string Desc => "События острова в канал Slack, а с ботом — пульт ПК из канала: те же команды, что в Telegram (пиши !status, !vol 40 …)";
         public override string Help => "События: api.slack.com/apps → Create App → Incoming Webhooks. Пульт: OAuth & Permissions → Bot Token Scopes: " +
@@ -310,7 +310,7 @@ namespace NIsland.Services
     {
         public override string Key => "matrix";
         public override string Name => "Matrix / Element";
-        public override string Glyph => "";
+        public override string Glyph => "\uE90A";
         public override string Color => "#0DBD8B";
         public override string Desc => "События острова в комнату Matrix (Element, свой сервер) и пульт ПК из этой комнаты — те же команды, что в Telegram";
         public override string Help => "Element → Настройки → Помощь и о программе → Токен доступа (лучше — отдельного бот-аккаунта). ID комнаты — в настройках комнаты (вида !abc:matrix.org). " +

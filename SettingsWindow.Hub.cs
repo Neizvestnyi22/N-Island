@@ -31,10 +31,10 @@ namespace NIsland
                 ("Телефон и уведомления", new[] { "telegram", "ntfy", "pushover", "pushbullet", "gotify", "discord", "slack", "matrix", "webhook" }),
                 ("Украина", new[] { "novaposhta", "rates" }),
                 ("Почта, работа и задачи", new[] { "mail", "ics", "todoist", "notion", "trello", "linear", "jira", "github", "gitlab", "releases", "toggl", "wakatime" }),
-                ("Дом и сайты", new[] { "ha", "hue", "uptime" }),
-                ("Новости, соцсети, рынки", new[] { "rss", "hn", "mastodon", "bluesky", "stocks", "onthisday" }),
-                ("Игры", new[] { "games", "deals", "steam", "twitch" }),
-                ("Наука и природа", new[] { "quakes", "kp", "apod" }),
+                ("Дом и сайты", new[] { "ha", "hue", "uptime", "status" }),
+                ("Новости, соцсети, рынки", new[] { "rss", "hn", "mastodon", "bluesky", "youtube", "stocks", "feargreed", "holidays", "onthisday" }),
+                ("Игры и спорт", new[] { "games", "deals", "steam", "twitch", "f1" }),
+                ("Наука и природа", new[] { "launches", "quakes", "kp", "apod" }),
                 ("Музыка", new[] { "listenbrainz", "lastfm" }),
             };
             var panel = new StackPanel();
@@ -75,7 +75,7 @@ namespace NIsland
                     var hub = CustomHubs.Create(tt, newName.Text);
                     _openHub.Add(hub.Key);
                     Open("hub");
-                }, t.Kind != "list" || t.Values.Length == 0, I18n.T(t.Note));
+                }, false, I18n.T(t.Note));
                 b.Margin = new Thickness(0, 0, 6, 6);
                 tpl.Children.Add(b);
             }
@@ -106,8 +106,8 @@ namespace NIsland
             var icon = new Border
             {
                 Width = 30, Height = 30, CornerRadius = new CornerRadius(9),
-                Background = new LinearGradientBrush(ColorUtil.WithAlpha(color, 0.95), ColorUtil.WithAlpha(color, 0.65), 90),
-                Child = UI.Icon(it.Glyph, 14, Brushes.White),
+                Background = UI.Hex("#12FFFFFF"),
+                Child = UI.Icon(it.Glyph, 15, new SolidColorBrush(ColorUtil.Mix(color, Colors.White, 0.25))),
             };
             var status = new TextBlock { FontSize = 11, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
             void UpdStatus()
@@ -216,8 +216,8 @@ namespace NIsland
 
             return new Border
             {
-                Background = UI.Hex("#14FFFFFF"), CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 0, 8),
-                BorderBrush = new LinearGradientBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x08, 0xFF, 0xFF, 0xFF), 90), BorderThickness = new Thickness(1),
+                Background = UI.Hex("#0EFFFFFF"), CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 0, 8),
+                BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1),
                 Child = UI.Col(head, body),
             };
         }
@@ -241,12 +241,33 @@ namespace NIsland
                     return UI.Grid("*,a").M(0, 4, 0, 4).Add(UI.Col(new TextBlock { Text = f.Label, FontSize = 12, FontWeight = FontWeights.SemiBold },
                         string.IsNullOrEmpty(f.Hint) ? null : new TextBlock { Text = f.Hint, FontSize = 11, Foreground = UI.Dim }), cb.At(0, 1));
                 }
+                case "choice":
+                {
+                    // варианты плитками: выбранный подсвечен, под ними — что он значит
+                    var wrap = new WrapPanel();
+                    var about = new TextBlock { FontSize = 11, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+                    void Render()
+                    {
+                        wrap.Children.Clear();
+                        var cur = f.Choices.Any(c => c.Key == it.V(f.Key)) ? it.V(f.Key) : f.Default;
+                        foreach (var c in f.Choices)
+                        {
+                            var key = c.Key;
+                            var btn = new Button { Style = UI.St(key == cur ? "AccentBtn" : "PillBtn"), Content = I18n.T(c.Name), FontSize = 12, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 6, 6) };
+                            btn.Click += (_, __) => { Integrations.SetValue(it, f.Key, key); Render(); };
+                            wrap.Children.Add(btn);
+                            if (key == cur) about.Text = Fmt.Cap(I18n.T(c.Desc));
+                        }
+                    }
+                    Render();
+                    input = UI.Col(wrap, about);
+                    break;
+                }
                 case "secret":
                 {
                     var pb = new PasswordBox
                     {
-                        Width = 360, Foreground = Brushes.White, CaretBrush = Brushes.White, Background = UI.Hex("#1FFFFFFF"), BorderThickness = new Thickness(0),
-                        Padding = new Thickness(8, 5, 8, 5), FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Left,
+                        Width = 360, HorizontalAlignment = HorizontalAlignment.Left,
                     };
                     var state = new TextBlock { FontSize = 11, Foreground = UI.Dim, Margin = new Thickness(0, 3, 0, 0) };
                     void Upd() => state.Text = it.V(f.Key) != "" ? I18n.T("Сохранено (зашифровано) ✓ Введи новое значение, чтобы заменить") : I18n.T(f.Hint ?? "");
@@ -336,11 +357,11 @@ namespace NIsland
                     UI.Pill("Обновить", () => { AppIndex.Refresh(); App.Island.Toast("", "Список программ обновляется", null); })),
                 Row("Поисковик", null, Seg(nameof(Settings.SearchEngine), ("google", "Google"), ("yandex", "Яндекс"), ("bing", "Bing")))),
             Group("Что умеет",
-                Wide("Программы и приложения", "Пиши часть названия, первые буквы («vsc» — Visual Studio Code) или даже в другой раскладке («ntktuhfv» — Telegram). Часто запускаемое поднимается выше.", new TextBlock()),
-                Wide("Посчитать и перевести", "«2+2*3», «15% от 200» в калькуляторе, «100 usd в грн», «10 км в мили», «72 f в c», «пер hello» — перевод, Enter копирует результат.", new TextBlock()),
-                Wide("Команды острова", "«таймер 25», «заметка купить хлеб», «задача позвонить маме», «режим ночь», названия страниц острова, «пипетка», «блокировка».", new TextBlock()),
-                Wide("Параметры Windows и файлы", "Wi-Fi, Bluetooth, дисплей, звук, обновления, автозагрузка… и недавние файлы.", new TextBlock()),
-                Wide("ИИ прямо в окне", "Tab или «? вопрос» — ответ появится тут же, без открытия чата.", new TextBlock())));
+                Wide("Программы и приложения", "Пиши часть названия, первые буквы («vsc» — Visual Studio Code) или даже в другой раскладке («ntktuhfv» — Telegram). Часто запускаемое поднимается выше.", null),
+                Wide("Посчитать и перевести", "«2+2*3», «15% от 200» в калькуляторе, «100 usd в грн», «10 км в мили», «72 f в c», «пер hello» — перевод, Enter копирует результат.", null),
+                Wide("Команды острова", "«таймер 25», «заметка купить хлеб», «задача позвонить маме», «режим ночь», названия страниц острова, «пипетка», «блокировка».", null),
+                Wide("Параметры Windows и файлы", "Wi-Fi, Bluetooth, дисплей, звук, обновления, автозагрузка… и недавние файлы.", null),
+                Wide("ИИ прямо в окне", "Tab или «? вопрос» — ответ появится тут же, без открытия чата.", null)));
 
         // ------------------------------------------------------------------
         //  Без дублей

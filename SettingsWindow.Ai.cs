@@ -33,7 +33,7 @@ namespace NIsland
                                         .GroupBy(p => p.Group))
                 {
                     list.Children.Add(UI.Text(g.Key, 11, true, UI.Dim).M(4, 8, 0, 4));
-                    var wrap = new WrapPanel();
+                    var wrap = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, -5, 0) };
                     foreach (var p in g)
                     {
                         var prov = p;
@@ -43,9 +43,9 @@ namespace NIsland
                             Fill = ready ? UI.Hex("#30D158") : p.NeedsKey ? UI.Hex("#FF9F0A") : UI.Hex("#8E8E93") };
                         var card = new Border
                         {
-                            CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 5, 5), Cursor = Cursors.Hand, Width = 196,
-                            Background = on ? UI.Hex("#2E0A84FF") : UI.Hex("#14FFFFFF"),
-                            BorderBrush = on ? UI.Hex("#0A84FF") : UI.Hex("#14FFFFFF"), BorderThickness = new Thickness(1.5),
+                            CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 5, 5), Cursor = Cursors.Hand,
+                            Background = UI.Hex(on ? "#22FFFFFF" : "#0EFFFFFF"),
+                            BorderBrush = on ? UI.Res("AccentBrush") : UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1.5),
                             ToolTip = ready ? I18n.T("Готов к работе") : I18n.T(p.NeedsKey ? "Нужен ключ" : "Не настроен"),
                             Child = UI.Grid("a,*").Add(dot, UI.Col(
                                 new TextBlock { Text = p.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -61,11 +61,7 @@ namespace NIsland
             FillList();
 
             // ---------------- ключ ----------------
-            var keyBox = new PasswordBox
-            {
-                Width = 300, Foreground = Brushes.White, CaretBrush = Brushes.White, Background = UI.Hex("#1FFFFFFF"), BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 5, 8, 5), FontSize = 12.5,
-            };
+            var keyBox = new PasswordBox { Width = 300 };
             var keyState = UI.Text(Ai.HasKey(cur) ? "Ключ сохранён (зашифрован Windows). Введи новый, чтобы заменить." : "Ключ хранится только на этом ПК, в зашифрованном виде.", 11, false, UI.Dim);
             void SaveKey()
             {
@@ -130,9 +126,10 @@ namespace NIsland
             modelBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) CommitModel(); };
             // список устарел — тихо обновим при открытии
             if (Ai.Ready(cur, out _) && Ai.ModelsStale(cur) && cur.Group != "На этом ПК") _ = RefreshModels(true);
-            var modelRow = UI.Col(UI.Row(modelBox,
-                    UI.Pill("Обновить список", () => _ = RefreshModels(true)).M(6, 0, 0, 0),
-                    UI.Pill("По умолчанию", () => { Ai.SetModel(cur, ""); modelBox.Text = cur.DefaultModel; Info(); }).M(6, 0, 0, 0)),
+            modelBox.Width = double.NaN;
+            var modelRow = UI.Col(UI.Grid("*,a,a").Add(modelBox,
+                    UI.Pill("Обновить список", () => _ = RefreshModels(true)).M(6, 0, 0, 0).At(0, 1),
+                    UI.Pill("По умолчанию", () => { Ai.SetModel(cur, ""); modelBox.Text = cur.DefaultModel; Info(); }).M(6, 0, 0, 0).At(0, 2)),
                 modelInfo.M(0, 4, 0, 0), chipsScroll.M(0, 2, 0, 0));
 
             // ---------------- проверка ----------------
@@ -202,7 +199,7 @@ namespace NIsland
                 eNeed.Click += (_, __) => Ai.UpdateCustom(cur.Key, x => x.NeedsKey = eNeed.IsChecked == true);
                 edit = Group("Этот провайдер",
                     Wide("Название", null, eName),
-                    Wide("Протокол", null, eKind),
+                    Wide("Протокол", null, UI.Rail(eKind)),
                     Wide("Адрес API", "Вставь как в документации — «/chat/completions» и лишний «/» уберутся сами", eUrl),
                     Wide("Доп. заголовки", "По строке «Имя: значение». {key} — подставить ключ, например «api-key: {key}» для Azure (тогда «Bearer» не добавляется)", eHeaders),
                     Row("Нужен API-ключ", null, eNeed),
@@ -214,7 +211,7 @@ namespace NIsland
             var nUrl = Field("", 420, null, "https://api.example.com/v1");
             var nModel = Field("", 260, null, "имя модели (можно выбрать позже из списка)");
             var nHeaders = new TextBox { AcceptsReturn = true, Height = 54, Template = NIsland.Pages.Ago.PlainBox(), Foreground = Brushes.White, CaretBrush = Brushes.White, FontSize = 12 };
-            var nKey = new PasswordBox { Width = 300, Foreground = Brushes.White, CaretBrush = Brushes.White, Background = UI.Hex("#1FFFFFFF"), BorderThickness = new Thickness(0), Padding = new Thickness(8, 5, 8, 5), FontSize = 12.5 };
+            var nKey = new PasswordBox { Width = 300 };
             string kind = "openai";
             var kindSeg = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var (k, label) in new[] { ("openai", "OpenAI-совместимый"), ("anthropic", "Anthropic (Claude)") })
@@ -264,6 +261,8 @@ namespace NIsland
                     Row("Сам подбирать модель", "Если провайдер убрал выбранную модель — взять похожую из его списка и запомнить", Toggle(nameof(Settings.AiAutoModel))),
                     Row("Тайм-аут", null, Stepper(nameof(Settings.AiTimeout), 10, 900, 10, v => v + " с"))),
                 Group("Параметры ответа",
+                    Row("Длина ответов", null, Seg(nameof(Settings.AiLength), ("short", "Коротко"), ("auto", "Как выйдет"), ("long", "Подробно"))),
+                    Row("Знает, что на ПК", "Вместе с вопросом отправляет текущий трек, погоду, заряд и число задач — можно спросить «что за песня играет» или «брать ли зонт». Эти данные уходят провайдеру ИИ", Toggle(nameof(Settings.AiContext))),
                     Row("Температура", "Выше — креативнее, ниже — точнее. «Авто» — как решит модель (для Claude не используется)",
                         Stepper(nameof(Settings.AiTemperature), -10, 200, 10, v => v < 0 ? "авто" : (v / 100.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture))),
                     Row("Максимум токенов ответа", "0 — по умолчанию", Stepper(nameof(Settings.AiMaxTokens), 0, 64000, 512, v => v == 0 ? "авто" : v.ToString())),
@@ -285,12 +284,12 @@ namespace NIsland
                         InputMulti(nameof(Settings.AiActions), 110))),
                 Group("Свой провайдер",
                     Wide("Адрес API", "Любой OpenAI-совместимый сервер: vLLM, LocalAI, Jan, text-generation-webui, корпоративный прокси, Azure", nUrl),
-                    Wide("Протокол", null, kindSeg),
+                    Wide("Протокол", null, UI.Rail(kindSeg)),
                     Wide("Название", "Необязательно — возьмём имя сайта", nName),
                     Wide("API-ключ", "Необязательно", nKey),
                     Wide("Модель", "Необязательно — возьмём первую из списка сервера", nModel),
                     Wide("Доп. заголовки", "Необязательно. По строке: «Имя: значение», {key} — ключ", nHeaders),
-                    Wide("", null, UI.Col(add.HA(HorizontalAlignment.Left), addState.M(0, 6, 0, 0)))),
+                    Wide(null, null, UI.Col(add.HA(HorizontalAlignment.Left), addState.M(0, 6, 0, 0)))),
                 Note("Ctrl+Alt+A — открыть чат. Claude подключается через официальный SDK Anthropic. Для claude-opus-5-5 включена серверная резервная модель: " +
                      "если фильтр безопасности отклонит запрос, ответ продолжит подходящая модель в том же вызове."));
         }

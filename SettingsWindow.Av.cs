@@ -160,7 +160,7 @@ namespace NIsland
                 }, true) : null,
                 UI.Pill("Защитник Windows", async () => { check.Text = I18n.T("Проверяю…"); extra.Visibility = Visibility.Visible; var (_, txt) = await Antivirus.DefenderScan(t.Path); check.Text = I18n.T(txt); }).M(6, 0, 0, 0),
                 t.Sha256 == null ? null : UI.Pill("Онлайн", async () => { check.Text = I18n.T("Проверяю…"); extra.Visibility = Visibility.Visible; check.Text = I18n.T(await Antivirus.OnlineLookup(t.Sha256)); }, false, "Только отпечаток файла (SHA-256) уходит в открытую базу CIRCL").M(6, 0, 0, 0),
-                UI.Pill("Показать", () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{t.Path}\"")?.Dispose()).M(6, 0, 0, 0),
+                UI.Pill("Показать", () => System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{t.Path}\"")?.Dispose()).M(6, 0, 0, 0),
                 t.Score >= 40 && t.Sha256 != null ? UI.Pill("Доверяю", () => { Antivirus.Allow(t.Sha256); host.Children.Remove(row); }, false, "Больше не предупреждать об этом файле").M(6, 0, 0, 0) : null);
             var head = UI.Grid("a,*").Add(
                 new Border { Width = 44, CornerRadius = new CornerRadius(8), Background = UI.Hex(color), Padding = new Thickness(0, 3, 0, 3), VerticalAlignment = VerticalAlignment.Top,

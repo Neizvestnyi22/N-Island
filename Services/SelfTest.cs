@@ -30,8 +30,10 @@ namespace NIsland.Services
                     "net" => Task.Run(() => NetTest(args[2])).GetAwaiter().GetResult(),
                     "audio" => AudioTest(args[2]),
                     "osint2" => Task.Run(() => Osint2Test(args[2])).GetAwaiter().GetResult(),
-                    "tgbot" => TgBotTest.Run(args[2]),
+                    "tgbot" => TgBotTest.Run(args[2], args.Length > 3 && int.TryParse(args[3], out var part) ? part : 0),
+                    "rec" => Task.Run(() => RecTest(args[2])).GetAwaiter().GetResult(),
                     "viz" => VizBench(args[2]),
+                    "rust" => RustTest(args[2]),
                     "mascot" => MascotSheet(args[2]),
                     "elev" => ElevBench(args[2]),
                     "av" => Task.Run(() => AvTest(args[2])).GetAwaiter().GetResult(),
@@ -312,6 +314,75 @@ namespace NIsland.Services
             return 0;
         }
 
+        /// <summary>Ядро на Rust против запасного кода C#: одинаковый результат и выигрыш во времени. Только чтение.</summary>
+        static int RustTest(string output)
+        {
+            var sb = new StringBuilder();
+            bool on = Rust.On;
+            sb.AppendLine("core: " + (on ? "on" : "off — " + Rust.Why + "  PROBLEM"));
+            if (on)
+            {
+                double Time(Action f, int n) { f(); var sw = Stopwatch.StartNew(); for (int i = 0; i < n; i++) f(); return sw.Elapsed.TotalMilliseconds * 1000 / n; }
+                // какая доля пикселей отличается больше, чем на limit, и наибольшая разница канала
+                (int Max, double Share) Diff(int[] a, int[] b, int limit)
+                {
+                    int max = 0, bad = 0;
+                    for (int i = 0; i < a.Length; i++)
+                    {
+                        int d = 0;
+                        for (int s = 0; s < 32; s += 8) d = Math.Max(d, Math.Abs((a[i] >> s & 255) - (b[i] >> s & 255)));
+                        max = Math.Max(max, d);
+                        if (d > limit) bad++;
+                    }
+                    return (max, 100.0 * bad / a.Length);
+                }
+                void Row(string name, double cs, double rs, (int Max, double Share) d) =>
+                    sb.AppendLine($"{name,-13} C# {cs,8:0.0} us   Rust {rs,8:0.0} us   x{cs / rs:0.0}   diff max {d.Max}, beyond limit {d.Share:0.00}%{(d.Share > 0.5 ? "  PROBLEM" : "")}");
+
+                var rnd = new Random(3);
+                int[] Px(System.Windows.Media.Imaging.BitmapSource b) { var p = new int[b.PixelWidth * b.PixelHeight]; b.CopyPixels(p, b.PixelWidth * 4, 0); return p; }
+                var shotPx = new int[400 * 130];
+                for (int i = 0; i < shotPx.Length; i++) shotPx[i] = (int)(0xFF000000u | (uint)((i % 400) * 255 / 400) << 16 | (uint)((i / 400) * 255 / 130) << 8 | (uint)(((i / 8) & 1) * 200 + rnd.Next(30)));
+                var shot = System.Windows.Media.Imaging.BitmapSource.Create(400, 130, 96, 96, System.Windows.Media.PixelFormats.Bgr32, null, shotPx, 1600);
+                foreach (bool flat in new[] { true, false })
+                {
+                    System.Windows.Media.Imaging.BitmapSource Bend() => GlassLens.Bend(shot, new System.Windows.Rect(-60, -6, 1200, 390), 1080, 330, 34, flat, 18, 24, 0.12, 0.35, System.Windows.Media.Color.FromRgb(20, 22, 30), 0.3);
+                    Rust.Off = true; double c = Time(() => Bend(), 20); var a = Px(Bend());
+                    Rust.Off = false; double r = Time(() => Bend(), 20); var b = Px(Bend());
+                    Row(flat ? "lens flat" : "lens", c, r, Diff(a, b, 1));
+                }
+                {
+                    Rust.Off = true; double c = Time(() => IslandWindow.Vibrant(shot, 1.6, 6), 60); var a = Px(IslandWindow.Vibrant(shot, 1.6, 6));
+                    Rust.Off = false; double r = Time(() => IslandWindow.Vibrant(shot, 1.6, 6), 60); var b = Px(IslandWindow.Vibrant(shot, 1.6, 6));
+                    Row("vibrant", c, r, Diff(a, b, 1));
+                }
+                {
+                    using var full = new System.Drawing.Bitmap(1920, 1080, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                    using var small = new System.Drawing.Bitmap(1280, 720, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                    var buf = new byte[1280 * 720 * 4];
+                    double c = Time(() => { using var g = System.Drawing.Graphics.FromImage(small); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear; g.DrawImage(full, new System.Drawing.Rectangle(0, 0, 1280, 720)); }, 10);
+                    bool ok = true;
+                    double r = Time(() =>
+                    {
+                        var d = full.LockBits(new System.Drawing.Rectangle(0, 0, 1920, 1080), System.Drawing.Imaging.ImageLockMode.ReadOnly, full.PixelFormat);
+                        try { ok &= Rust.ShrinkFlip(d.Scan0, 1920, 1080, d.Stride, buf, 1280, 720); } finally { full.UnlockBits(d); }
+                    }, 10);
+                    sb.AppendLine($"shrink frame  GDI {c / 1000,7:0.0} ms   Rust {r / 1000,8:0.0} ms   x{c / r:0.0}{(ok ? "" : "  PROBLEM")}");
+                }
+                sb.Append(NIsland.Controls.Visualizer.CompareCore(640, 360));
+                sb.AppendLine(AudioCapture.Compare());
+                // папка Windows\System32\drivers: много файлов, читается без прав администратора
+                foreach (var dir in new[] { Path.Combine(Environment.SystemDirectory, "drivers"), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
+                {
+                    Rust.Off = true; PcHealth.DirSize(dir, 60000, out _); var sw = Stopwatch.StartNew(); long a = PcHealth.DirSize(dir, 60000, out _); double c = sw.Elapsed.TotalMilliseconds;
+                    Rust.Off = false; sw.Restart(); long b = PcHealth.DirSize(dir, 60000, out _); double r = sw.Elapsed.TotalMilliseconds;
+                    sb.AppendLine($"folder size   C# {c,8:0.0} ms   Rust {r,8:0.0} ms   x{c / r:0.0}   {a} / {b}{(Math.Abs(a - b) > a / 1000 ? "  PROBLEM" : "")}");
+                }
+            }
+            File.WriteAllText(output, sb.ToString());
+            return sb.ToString().Contains("PROBLEM") ? 3 : 0;
+        }
+
         static int VizBench(string output)
         {
             File.WriteAllText(output, NIsland.Controls.Visualizer.Bench(320, 180, Path.ChangeExtension(output, ".png")));
@@ -322,6 +393,51 @@ namespace NIsland.Services
         static string[] args2;
 
         /// <summary>Захват звука 4 секунды: кадры, частота, громкость, удары, спектр по полосам.</summary>
+        /// <summary>Запись экрана: 3 секунды в MP4 рядом с отчётом; проверяет размер, длину и то, что кадры не пустые и не перевёрнуты.</summary>
+        static async Task<int> RecTest(string output)
+        {
+            var mp4 = System.IO.Path.ChangeExtension(System.IO.Path.GetFullPath(output), ".mp4");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var err = await ScreenRecorder.Record(1, 3, mp4);
+            var sb = new System.Text.StringBuilder($"error: {err ?? "none"}\ntook: {sw.ElapsedMilliseconds} ms\n");
+            if (err == null)
+            {
+                var f = await global::Windows.Storage.StorageFile.GetFileFromPathAsync(mp4);
+                var v = await f.Properties.GetVideoPropertiesAsync();
+                sb.AppendLine($"size: {new System.IO.FileInfo(mp4).Length}  {v.Width}x{v.Height}  {v.Duration.TotalSeconds:0.00} s  {v.Bitrate / 1000} kbps");
+                if (v.Duration.TotalSeconds is < 2 or > 5) err = "duration";
+                File.WriteAllText(output, sb.ToString());   // чтобы было видно, что за файл, если кадр не достанется
+                // кадр из середины — картинкой, чтобы посмотреть глазами
+                var clip = await global::Windows.Media.Editing.MediaClip.CreateFromFileAsync(f);
+                var comp = new global::Windows.Media.Editing.MediaComposition(); comp.Clips.Add(clip);
+                global::Windows.Graphics.Imaging.ImageStream th = null;
+                for (int i = 0; th == null; i++)   // под нагрузкой Windows иногда отдаёт кадр не с первого раза
+                    try { th = await comp.GetThumbnailAsync(System.TimeSpan.FromSeconds(1.5), 960, 0, global::Windows.Media.Editing.VideoFramePrecision.NearestFrame); } catch (ArgumentException) when (i < 3) { await Task.Delay(500); }
+                using var thDone = th;
+                using var src = System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(th);
+                // верх кадра должен совпасть с верхом настоящего экрана: иначе видео перевёрнуто
+                using var frame = new System.Drawing.Bitmap(src);
+                using var ms = new System.IO.MemoryStream(PcControl.Screenshot(1, false));
+                using var real = new System.Drawing.Bitmap(ms);
+                double Diff(bool flip)
+                {
+                    double s = 0; int n = 0;
+                    for (int y = 1; y < 40; y++)
+                        for (int x = 1; x < 60; x++)
+                        {
+                            var a = frame.GetPixel(frame.Width * x / 60, frame.Height * (flip ? 40 - y : y) / 40); var b = real.GetPixel(real.Width * x / 60, real.Height * y / 40);
+                            s += System.Math.Abs(a.R - b.R) + System.Math.Abs(a.G - b.G) + System.Math.Abs(a.B - b.B); n += 3;
+                        }
+                    return s / n;
+                }
+                double up = Diff(false), down = Diff(true);
+                sb.AppendLine($"orientation: straight {up:0.0}, flipped {down:0.0}");
+                if (up > down) err = "upside down";
+            }
+            System.IO.File.WriteAllText(output, sb.ToString());
+            return err == null ? 0 : 3;
+        }
+
         static int AudioTest(string output)
         {
             var sb = new StringBuilder();
@@ -398,6 +514,8 @@ namespace NIsland.Services
             Cfg("releases", ("repos", "Neizvestnyi22/N-Island\nobsproject/obs-studio\nnot/existing-repo-xyz"));
             Cfg("deals", ("max", "5"), ("watch", "Hollow Knight"));
             Cfg("games"); Cfg("quakes", ("radius", "20000")); Cfg("kp"); Cfg("apod"); Cfg("onthisday");
+            Cfg("youtube", ("channels", "@Google\nhttps://www.youtube.com/channel/UCBR8-60-B28hp2BmDPdntcQ\n@no-such-channel-xyz-000"), ("shorts", "1"));
+            Cfg("launches"); Cfg("f1"); Cfg("holidays", ("country", "UA")); Cfg("feargreed"); Cfg("status", ("pages", "discord\ngithub\nclaude\nexample.com"));
             {
                 var n = Integrations.Get("ntfy");
                 var sw0 = Stopwatch.StartNew();

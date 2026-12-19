@@ -68,11 +68,20 @@ namespace NIsland.Core
             }
             catch (Exception e) { Log.Info("i18n: " + e.Message); Current = "ru"; return; }
 
+            // те же строки без значка впереди: в острове «🧥 Холодно…» показывается как «Холодно…»
+            foreach (var (k, v) in _exact.ToList())
+            {
+                if (k.Length < 4 || !(char.IsSurrogate(k[0]) || k[0] is >= '\u2190' and < '\u3000')) continue;
+                int at = k.IndexOf(' ') + 1;
+                if (at > 0 && at < k.Length && v.Length > at && string.CompareOrdinal(k, 0, v, 0, at) == 0) _exact.TryAdd(k[at..], v[at..]);
+            }
+
             // куски для склеенных строк («Освобождено » + размер) — по первым двум символам, длинные первыми
             _fragments = new();
             foreach (var (k, v) in _exact)
             {
                 if (k.Trim().Length < 3) continue;
+                if (Current == "uk" && k.Trim() == "год") continue;   // по-украински «год» — уже готовый час, а не год
                 var key = Pair(k, 0);
                 if (!_fragments.TryGetValue(key, out var list)) _fragments[key] = list = new();
                 list.Add((k, v));
@@ -85,17 +94,23 @@ namespace NIsland.Core
             EventManager.RegisterClassHandler(typeof(FrameworkElement), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnLoaded), true);
         }
 
+        static readonly System.Text.RegularExpressions.Regex HourUk = new(@"^\d+([.,]\d+)? год$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        // «1 days ago» → «1 day ago»
+        static readonly System.Text.RegularExpressions.Regex OneEn = new(@"(?<![\d.,:])(1 (?:day|hour|minute|second|file|app|task|message|track|item|card|thread|website|device|cycle|point|step|photo|video|note|event|result|folder|copy))s\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+
         static bool IsCyr(char c) => c is >= 'А' and <= 'я' or 'Ё' or 'ё';
 
         /// <summary>Перевести строку интерфейса (если язык не русский и строка известна).</summary>
         public static string T(string s)
         {
             if (!Active || string.IsNullOrEmpty(s) || !s.Any(IsCyr)) return s;
+            if (Current == "uk" && HourUk.IsMatch(s)) return s;   // «1 год» — уже переведено
             if (_exact.TryGetValue(s, out var v)) return v;
             var trimmed = s.Trim();
             if (trimmed.Length != s.Length && _exact.TryGetValue(trimmed, out v))
                 return s[..(s.Length - s.TrimStart().Length)] + v + s[s.TrimEnd().Length..];
-            if (s.Length > 600) return s;   // длинный текст — это ответ ИИ, заметка или песня, а не интерфейс
+            if (s.Length > 1000) return s;   // длинный текст — это ответ ИИ, заметка или песня, а не интерфейс
             if (_fragments == null) return s;
             // склеенная строка: заменяем известные куски, но только если они покрывают большую часть текста —
             // иначе это пользовательский текст (песня, заметка), и его не трогаем
@@ -127,7 +142,7 @@ namespace NIsland.Core
             var res = sb.ToString();
             if (ShortWords.TryGetValue(Current, out var words) && res.Any(IsCyr))
             {
-                res = System.Text.RegularExpressions.Regex.Replace(res, @"(?<![А-Яа-яЁё])[А-Яа-яЁё]{1,4}\.?(?![А-Яа-яЁё])", m =>
+                res = System.Text.RegularExpressions.Regex.Replace(res, @"(?<!\p{L})[А-Яа-яЁё]{1,5}\.?(?![\p{L}'])", m =>
                 {
                     if (!words.TryGetValue(m.Value, out var w)) return m.Value;
                     covered += m.Value.Count(IsCyr);
@@ -135,13 +150,14 @@ namespace NIsland.Core
                 });
             }
             int total = s.Count(IsCyr);
-            return covered > 0 && covered >= total * 0.6 ? res : s;
+            if (covered == 0 || covered < total * 0.6) return s;
+            return Current == "en" ? OneEn.Replace(res, "$1") : res;
         }
 
         static readonly Dictionary<string, Dictionary<string, string>> ShortWords = new()
         {
-            ["en"] = new() { ["ЦП"] = "CPU", ["ОЗУ"] = "RAM", ["из"] = "of",["ГБ"] = "GB", ["МБ"] = "MB", ["КБ"] = "KB", ["ТБ"] = "TB", ["мин"] = "min", ["ч"] = "h", ["с"] = "s", ["дн."] = "d", ["шт."] = "pcs", ["и"] = "and" },
-            ["uk"] = new() { ["из"] = "з", ["мин"] = "хв", ["дн."] = "дн.", ["шт."] = "шт.", ["и"] = "і" },
+            ["en"] = new() { ["ЦП"] = "CPU", ["ОЗУ"] = "RAM", ["из"] = "of",["ГБ"] = "GB", ["МБ"] = "MB", ["КБ"] = "KB", ["ТБ"] = "TB", ["мин"] = "min", ["ч"] = "h", ["с"] = "s", ["дн."] = "d", ["д"] = "d", ["шт."] = "pcs", ["и"] = "and", ["назад"] = "ago", ["м"] = "m", ["мл"] = "ml", ["л"] = "L", ["мс"] = "ms", ["км"] = "km", ["Вт"] = "W", ["Гц"] = "Hz", ["кГц"] = "kHz", ["МГц"] = "MHz", ["ГГц"] = "GHz", ["Вт·ч"] = "Wh", ["дБ"] = "dB" },
+            ["uk"] = new() { ["из"] = "з", ["мин"] = "хв", ["ч"] = "год", ["д"] = "д", ["дн."] = "дн.", ["шт."] = "шт.", ["и"] = "і", ["назад"] = "тому" },
         };
 
         // ------------------------------------------------------------------

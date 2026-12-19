@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -30,6 +31,13 @@ namespace NIsland.Pages
             return t;
         }
 
+        /// <summary>Подпись, которая чуть уменьшается, если не помещается, — вместо многоточия на узкой плитке.</summary>
+        public static Viewbox Fit(FrameworkElement el, HorizontalAlignment a = HorizontalAlignment.Left)
+        {
+            if (el is TextBlock t) t.TextTrimming = TextTrimming.None;
+            return new Viewbox { StretchDirection = StretchDirection.DownOnly, Stretch = Stretch.Uniform, Child = el, HorizontalAlignment = a };
+        }
+
         public static TextBlock Icon(string glyph, double size = 14, Brush fg = null)
         {
             var t = new TextBlock
@@ -56,6 +64,45 @@ namespace NIsland.Pages
             var b = new Button { Style = St(accent ? "AccentPill" : "PillButton"), Content = content, ToolTip = tip, VerticalAlignment = VerticalAlignment.Center };
             if (click != null) b.Click += (_, __) => click();
             return b;
+        }
+
+        /// <summary>
+        /// Полоса вариантов: капсула, внутри которой к выбранному переезжает бегунок. Варианты — RadioButton в row;
+        /// форма скруглений — как у кнопок («Форма кнопок» в настройках).
+        /// </summary>
+        public static Border Rail(Panel row, double height = 30)
+        {
+            var move = new TranslateTransform();
+            var thumb = new Border
+            {
+                Background = Hex("#40EBEBF5"), CornerRadius = new CornerRadius(Core.Looks.ButtonRadius(height - 4)), HorizontalAlignment = HorizontalAlignment.Left, Width = 0,
+                RenderTransform = move, Opacity = 0,
+            };
+            void Place(bool slide)
+            {
+                var on = row.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true);
+                if (on == null || on.ActualWidth < 1) { thumb.Opacity = 0; return; }
+                double x = on.TranslatePoint(new Point(), row).X, w = on.ActualWidth;
+                slide &= thumb.Opacity > 0;
+                thumb.Opacity = 1;
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                var time = TimeSpan.FromMilliseconds(slide ? 240 : 0);
+                move.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(x, time) { EasingFunction = ease });
+                thumb.BeginAnimation(FrameworkElement.WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(w, time) { EasingFunction = ease });
+            }
+            foreach (var rb in row.Children.OfType<RadioButton>())
+            {
+                rb.Style = St("SegmentIn");
+                rb.VerticalAlignment = VerticalAlignment.Center;
+                rb.Checked += (_, __) => Place(true);
+            }
+            row.SizeChanged += (_, __) => Place(false);
+            row.Loaded += (_, __) => Place(false);
+            return new Border
+            {
+                Background = Hex("#1CFFFFFF"), CornerRadius = new CornerRadius(Core.Looks.ButtonRadius(height)), Padding = new Thickness(2), Height = height,
+                HorizontalAlignment = HorizontalAlignment.Left, Child = new Grid { Children = { thumb, row } },
+            };
         }
 
         /// <summary>Иконка + подпись внутри кнопки.</summary>

@@ -31,7 +31,7 @@ namespace NIsland.Pages
                 _isp.M(0, 1, 0, 0),
                 UI.Row(
                     UI.Pill(UI.IconLabel("", "Обновить", 11), () => _ = Reload(true)),
-                    UI.Pill(UI.IconLabel("", "VPN Windows", 11), () => SystemService.Run("ms-settings:network-vpn"), false, "Параметры → Сеть → VPN").M(6, 0, 0, 0)).M(0, 10, 0, 0));
+                    UI.Pill(UI.IconLabel("", "Параметры VPN", 11), () => SystemService.Run("ms-settings:network-vpn"), false, "Параметры → Сеть → VPN").M(6, 0, 0, 0)).M(0, 10, 0, 0));
             left.VerticalAlignment = VerticalAlignment.Top;
             left.Width = 230;
 

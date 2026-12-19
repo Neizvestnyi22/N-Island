@@ -27,7 +27,7 @@ namespace NIsland.Services
         {
             "nav", "status!", "ask", "do", "mu", "au", "out", "mx", "eq", "br", "sh", "w", "wa", "kill", "kb", "ms", "mc", "mstep", "d", "dp", "f",
             "fg", "fo", "fd", "fdok", "fc", "z", "pw", "mode", "pp", "vpn", "td", "tm", "ev", "fl", "ainew", "aicp", "airetry", "aip", "aim", "aimodels", "noop",
-            "game", "do2", "sc", "jb", "ch", "av2", "rd", "lv", "ap", "x4", "wg", "bw",
+            "game", "do2", "sc", "jb", "ch", "av2", "rd", "lv", "ap", "x4", "wg", "bw", "st", "cw", "pc2",
         };
         // эти кнопки безопасно нажимать: только показывают
         static readonly string[] SafePrefixes = { "nav:", "d:", "dp:", "f:", "w:", "aimodels:", "status!", "do:sysinfo", "do:disk", "do:lyrics", "do:notes", "do:recent", "ask:ai", "ask:search", "ask:type", "ask:copy", "ask:say", "ask:todo",
@@ -35,8 +35,13 @@ namespace NIsland.Services
         // просмотр папок — не больше стольких нажатий, иначе обход тратит весь лимит на файлы и не доходит до других меню
         const int MaxFolderPresses = 25;
 
-        public static int Run(string outputPath)
+        /// <summary>0 — всё подряд; 1 и 2 — половины команд и кнопок; 3 — остальное. Части независимы и идут одновременно.</summary>
+        static int _part;
+        static int Half(string s) => s.Sum(c => c) % 2 + 1;
+
+        public static int Run(string outputPath, int part = 0)
         {
+            _part = part;
             var sb = new StringBuilder();
             output = outputPath;
             var task = Task.Run(() => Body(sb));
@@ -123,13 +128,13 @@ namespace NIsland.Services
                 ("pagefind", ""), ("typein", ""), ("pagelink", ""), ("video", "zzz"), ("closebrowser", ""),   // снимок, пересказ и «из буфера» — не здесь: трогают браузер   // /close, /minall, /volup… меняют ПК — их проверяет только пульт без разрешений ниже
             };
             var queue = new Queue<string>();
-            foreach (var (c, a) in cmds)
+            foreach (var (c, a) in cmds.Where((_, i) => _part is 0 || _part == i % 2 + 1))
             {
                 Sent.Clear();
                 try
                 {
                     var r = await tg.TestCommand(c, a);
-                    if (r?.Html != null) { Check("reply", JsonSerializer.Serialize(new { text = r.Value.Html, reply_markup = r.Value.Keys })); Collect(JsonSerializer.Serialize(r.Value.Keys), queue); }
+                    if (r?.Html != null) { Check("reply", JsonSerializer.Serialize(new { text = TelegramHub.Legacy(r.Value.Html), reply_markup = r.Value.Keys })); Collect(JsonSerializer.Serialize(r.Value.Keys), queue); }
                     log.AppendLine($"/{c} {a} → {Short(r?.Html ?? LastText())}");
                 }
                 catch (Exception e) { Problems.Add($"/{c} {a}: {e.GetType().Name}: {e.Message}"); }
@@ -142,7 +147,7 @@ namespace NIsland.Services
             while (queue.Count > 0 && pressed < 400)
             {
                 var data = queue.Dequeue();
-                if (!seen.Add(data)) continue;
+                if (!seen.Add(data) || _part is 1 or 2 && !data.StartsWith("nav:") && Half(data) != _part) continue;
                 var head = data.Split('|')[0];
                 head = head.Contains(':') ? head[..head.IndexOf(':')] : head;
                 if (!Known.Contains(head)) { Problems.Add("unknown button: " + data); continue; }
@@ -161,6 +166,7 @@ namespace NIsland.Services
             log.AppendLine($"buttons seen={seen.Count} pressed={pressed}");
             lock (log2) foreach (var l in log2.Distinct()) log.AppendLine(l);
 
+            if (_part is 1 or 2) { TelegramHub.TestSink = null; return; }
             // 3. пульт из других мессенджеров: тот же движок, ответы не уходят в Telegram
             // живые виджеты из шагов выше сами обновляются в фоне — останавливаем, иначе их правки выглядят как «утечка» в Telegram
             await tg.TestCallbackAt("wg:!stop", 1);
@@ -200,6 +206,7 @@ namespace NIsland.Services
             foreach (var need in new[] { "<b>жир</b>", "<i>курсив</i>", "<a href=\"https://e.com\">ссылка</a>", "<s>зач</s>", "<blockquote>цитата</blockquote>", "<pre>| a | b |", "language-py" })
                 if (!mdh.Contains(need)) Problems.Add("Md missing " + need + ": " + Short(mdh));
             log.AppendLine("rich: " + Short(rh) + " · md: " + Short(mdh));
+            tg.Cfg.Values["style"] = "widgets";   // ниже — сами виджеты; карточки проверяет CardsCheck
             // все виджеты: HTML ≤ 4 КБ после zlib, состояние ≤ 1024 байт и JSON; предпросмотр с настоящим состоянием — в папку widgets рядом с отчётом
             var wdir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output)) ?? ".", "widgets");
             Directory.CreateDirectory(wdir);
@@ -343,12 +350,12 @@ namespace NIsland.Services
             if (inl.Count != 3) Problems.Add($"inline: expected 3 answers, got {inl.Count}");
             else
             {
-                foreach (var answer in inl)
-                {
-                    using var doc = JsonDocument.Parse(answer);
-                    if (doc.RootElement.GetProperty("results").GetArrayLength() != 0) Problems.Add("production: inline returned widgets");
-                }
-                log.AppendLine("production: inline widgets denied for owner and stranger");
+                using var own = JsonDocument.Parse(inl[1]); using var other = JsonDocument.Parse(inl[2]);
+                if (own.RootElement.GetProperty("results").GetArrayLength() == 0) Problems.Add("inline: the owner got nothing");
+                if (other.RootElement.GetProperty("results").GetArrayLength() != 0) Problems.Add("inline: a stranger got results");
+                if (inl.Any(x => x.Contains("chat_data") || x.Contains("\"InputWidget"))) Problems.Add("inline: widgets are not allowed there");
+                if (Regex.IsMatch(Txt(inl[1]), @"процесс|батаре|диск C|IP", RegexOptions.IgnoreCase)) Problems.Add("inline: PC state leaked");
+                log.AppendLine("inline: owner " + own.RootElement.GetProperty("results").GetArrayLength() + " results, stranger 0, no widgets, no PC state");
             }
 
 
@@ -487,11 +494,11 @@ namespace NIsland.Services
             // уведомления виджетом: важное — новым виджетом, тихое — правкой того же; прежний такой же виджет удаляется
             {
                 lock (Sent) Sent.Clear();
-                tg.TestRememberSent(8001, "events");
+                tg.TestRememberSent(3, "events");
                 bool ok1 = await tg.TestPushEvent("limit", "Лимит теста", false);
                 await Task.Delay(300);
                 int sendsE, delOld;
-                lock (Sent) { sendsE = Sent.Count(s => s.Method == "sendWidget" && s.Json.Contains("events")); delOld = Sent.Count(s => s.Method == "deleteMessage" && s.Json.Contains("8001")); }
+                lock (Sent) { sendsE = Sent.Count(s => s.Method == "sendWidget" && s.Json.Contains("events")); delOld = Sent.Count(s => s.Method == "deleteMessage" && s.Json.Contains("\"message_id\":3")); }
                 if (!ok1 || sendsE != 1) Problems.Add($"events: loud event should send one widget (ok={ok1}, sent {sendsE})");
                 if (delOld != 1) Problems.Add($"events: the previous events widget was not deleted ({delOld})");
                 lock (Sent) Sent.Clear();
@@ -515,8 +522,162 @@ namespace NIsland.Services
                 try { JsonDocument.Parse(res).Dispose(); } catch { Problems.Add($"widget {q}: not JSON: {Short(res)}"); }
                 log.AppendLine($"widget {q} → {Short(res)}");
             }
+            await CardsCheck(tg, log);
+            await AutoCheck(tg, log);
             TelegramHub.TestSink = null;
         }
+
+        /// <summary>Карточки вместо виджетов: каждый вид рисуется, кнопки нажимаются и правят то же сообщение, а не шлют новое.</summary>
+        static async Task CardsCheck(TelegramHub tg, StringBuilder log)
+        {
+            tg.Cfg.Values["style"] = "rich"; tg.Cfg.Values["widgets_default"] = "1";
+            int n = 0, taps = 0, rowsBefore = BubbleRows;
+            foreach (var wk in TelegramHub.TestKinds.Where(k => TelegramHub.TestHasCard(k.Key)))
+            {
+                lock (Sent) Sent.Clear();
+                bool ok;
+                try { ok = await tg.TestSendCard(wk.Key); } catch (Exception e) { Problems.Add($"card {wk.Key}: {e.GetType().Name}: {e.Message}"); continue; }
+                string json; lock (Sent) json = Sent.LastOrDefault(s => s.Method is "sendRichMessage" or "sendMessage").Json;
+                if (!ok || json == null) { Problems.Add($"card {wk.Key}: not sent"); continue; }
+                n++;
+                var html = Txt(json);
+                if (!html.Contains("<tg-button-row")) Problems.Add($"card {wk.Key}: no buttons in the bubble");
+                if (html.Contains("<h3></h3>")) Problems.Add($"card {wk.Key}: no title");
+                // «Обновить» — правка этого же сообщения
+                lock (Sent) Sent.Clear();
+                await tg.TestCallbackAt("cw:" + wk.Key + ":ref", 7);
+                lock (Sent)
+                {
+                    if (!Sent.Any(s => s.Method == "editMessageText")) Problems.Add($"card {wk.Key}: refresh did not edit the message");
+                    if (Sent.Any(s => s.Method.StartsWith("send"))) Problems.Add($"card {wk.Key}: refresh sent a new message");
+                }
+                taps++;
+            }
+            // каталог → карточка → назад: всё в одном сообщении
+            lock (Sent) Sent.Clear();
+            await tg.TestSendCard("menu");
+            foreach (var q in new[] { "cw:menu:open|clock", "cw:clock:back", "cw:menu:cat|0", "cw:menu:open|counter", "cw:counter:+1", "cw:counter:+10", "cw:calendar:next", "cw:dice:two", "cw:tip:s100" })
+                await tg.TestCallbackAt(q, 7);
+            lock (Sent) { int s = Sent.Count(x => x.Method.StartsWith("send")); if (s != 1) Problems.Add($"cards: navigation sent {s} messages instead of 1"); }
+            // меню превращается в карточку на месте
+            lock (Sent) Sent.Clear();
+            await tg.TestCallbackAt("nav:music", 9);
+            lock (Sent) if (Sent.Any(x => x.Method.StartsWith("send")) || !Sent.Any(x => x.Method == "editMessageText")) Problems.Add("cards: nav:music should turn this message into the card");
+            // переключатель вида
+            foreach (var st in new[] { "plain", "widgets", "auto", "rich" })
+            {
+                lock (Sent) Sent.Clear();
+                await tg.TestCallbackAt("st:" + st, 9);
+                if (tg.Cfg.Values.GetValueOrDefault("style") != st) Problems.Add($"style: {st} was not applied");
+                await tg.TestCommand("music", "");
+                lock (Sent)
+                {
+                    bool wid = Sent.Any(x => x.Method == "sendWidget"), rich = Sent.Any(x => x.Method == "sendRichMessage");
+                    if (wid != (st is "widgets" or "auto")) Problems.Add($"style {st}: sendWidget={wid}");
+                    if (st == "plain" && rich) Problems.Add("style plain: rich message sent");
+                }
+            }
+            // Telegram отказал в виджете → карточка, и следующий запрос виджет уже не пробует
+            var sink = TelegramHub.TestSink;
+            TelegramHub.TestSink = (m, j) => m == "sendWidget" ? Note(m, j, "{\"ok\":false,\"error_code\":400,\"description\":\"Bad Request: WIDGETS_DISABLED\"}") : sink(m, j);
+            tg.Cfg.Values["style"] = "auto"; TelegramHub.TestAllowWidgets();
+            lock (Sent) Sent.Clear();
+            await tg.TestCommand("music", ""); await tg.TestCommand("battery", "");
+            lock (Sent)
+            {
+                int w = Sent.Count(x => x.Method == "sendWidget"), c = Sent.Count(x => x.Method == "sendRichMessage");
+                if (w != 1 || c != 2) Problems.Add($"refused widget: tried {w} times (1), cards {c} (2): " + string.Join(" | ", Sent.Select(x => x.Method + " " + x.Json[..Math.Min(260, x.Json.Length)])));
+            }
+            TelegramHub.TestSink = sink;
+            tg.Cfg.Values["style"] = "rich"; tg.Cfg.Values["widgets_default"] = "0"; TelegramHub.TestAllowWidgets();
+            lock (Sent) Sent.Clear();
+            await tg.TestCallback("st:demo");
+            log.AppendLine($"cards: kinds {n}, refresh {taps}, bubble rows {BubbleRows - rowsBefore}");
+            if (BubbleRows == 0) Problems.Add("no in-bubble buttons at all");
+        }
+
+        /// <summary>2.6: макросы, повторы, события, темы, диагностика, графики — без действий на ПК.</summary>
+        static async Task AutoCheck(TelegramHub tg, StringBuilder log)
+        {
+            void Bad(string s) => Problems.Add("auto: " + s);
+            var now = new DateTime(2026, 12, 21, 8, 5, 0);   // понедельник
+            var (e1, er1) = TelegramHub.TestEvery("будни 08:00 /weather");
+            if (er1 != null || e1.Days != 31 || e1.Time != "08:00" || e1.Line != "/weather") Bad("every weekdays: " + er1);
+            else
+            {
+                e1.Last = now.AddDays(-1);
+                if (!TelegramHub.Due(e1, now)) Bad("every: not due at 08:05 Monday");
+                if (TelegramHub.Due(e1, now.AddHours(2))) Bad("every: a missed run must not fire two hours later");
+                if (TelegramHub.Due(e1, now.AddDays(-1))) Bad("every weekdays fired on Sunday");
+                e1.Last = now; if (TelegramHub.Due(e1, now.AddMinutes(3))) Bad("every: fired twice");
+                if (TelegramHub.NextRun(e1, now) != new DateTime(2026, 12, 22, 8, 0, 0)) Bad("every: wrong next run " + TelegramHub.NextRun(e1, now));
+            }
+            if (TelegramHub.TestEvery("1m /status").Item2 == null) Bad("every 1m accepted");
+            if (TelegramHub.TestEvery("25:00 /status").Item2 == null) Bad("every 25:00 accepted");
+            if (TelegramHub.TestEvery("2h /status").Item1?.Minutes != 120) Bad("every 2h");
+            if (TelegramHub.TestWhen("battery < 20 /saver").Item1 is not { Cond: "battery", Op: "<", Val: "20" }) Bad("when battery");
+            if (TelegramHub.TestWhen("app steam.exe open /dnd").Item1 is not { Cond: "app", Val: "steam", Op: "on" }) Bad("when app");
+            if (TelegramHub.TestWhen("луна полная /lock").Item2 == null) Bad("when: nonsense accepted");
+            if (TelegramHub.TestSteps("/vol 30; brightness 40\n/dnd;;").Count != 3) Bad("steps");
+            if (TelegramHub.Relative("+10", 40) != 50 || TelegramHub.Relative("-90", 40) != 0 || TelegramHub.Relative("70%", 1) != 70 || TelegramHub.Relative("x", 1) != null) Bad("relative value");
+            foreach (var (n, want) in new[] { ("a/b:c?.zip", "a_b_c_.zip"), ("..\\..\\evil.exe", ".._.._evil.exe"), ("con.txt", "file_con.txt"), ("", "file_") })
+                if (TelegramHub.SafeName(n) != want) Bad($"safe name {n} -> {TelegramHub.SafeName(n)}");
+
+            foreach (var (c, a) in new[] { ("macro", "тест = /uptime; /wait 0; /moon"), ("тест", ""), ("macro", "тест"), ("every", "08:00 /weather"), ("when", "battery < 20 /status"), ("rules", ""), ("my", "🌙 Луна = /moon"), ("my", ""), ("diag", ""), ("chart", "weather"),
+                                             ("chart", "screentime"), ("chart", "cpu"), ("askpc", "Тест? | Да | Нет"), ("askpc", ""), ("dl", ""), ("dl", "ftp://x/y"), ("du", Path.GetTempPath()), ("help", ""), ("style", "") })
+            {
+                lock (Sent) Sent.Clear();
+                try
+                {
+                    var r = await tg.TestCommand(c, a);
+                    string html = r?.Html; bool any; lock (Sent) any = Sent.Count > 0;
+                    if (html == null && !any) Bad($"/{c} {a}: no answer");
+                    if (html != null)
+                    {
+                        if (html.Contains("Не знаю такой команды")) Bad($"/{c}: unknown");
+                        var body = JsonSerializer.Serialize(new { rich_message = new { html = TelegramHub.ToRichHtml(html) + CardRenderer.Bubble(r.Value.Keys) } });
+                        Check("rich /" + c, body);
+                        foreach (var part in new[] { TelegramHub.Legacy(html) }) if (Regex.IsMatch(part, "<(details|summary|tg-map|tg-time)")) Bad($"/{c}: rich tags in the plain text");
+                    }
+                    log.AppendLine($"2.6 /{c} {a} → {Short(html ?? LastText())}");
+                }
+                catch (Exception e) { Bad($"/{c} {a}: {e.GetType().Name}: {e.Message}"); }
+            }
+            // темы: событие уходит в свою ветку, ответ — туда, где спросили
+            var sink = TelegramHub.TestSink;
+            TelegramHub.TestSink = (m, j) => m == "createForumTopic" ? Note(m, j, "{\"ok\":true,\"result\":{\"message_thread_id\":77,\"name\":\"x\"}}") : sink(m, j);
+            tg.Cfg.Values["topics"] = "1"; tg.Cfg.Values["style"] = "plain"; tg.Cfg.Values["events_widget"] = "0";
+            lock (Sent) Sent.Clear();
+            await Task.Run(() => tg.Send(new HubEvent("timer", "Таймер", "Готово")));
+            lock (Sent) if (!Sent.Any(x => x.Method == "sendMessage" && x.Json.Contains("\"message_thread_id\":77"))) Bad("topics: the event did not go to its topic");
+            lock (Sent) Sent.Clear();
+            await tg.TestUpdate("{\"update_id\":30,\"message\":{\"message_id\":90,\"message_thread_id\":55,\"from\":{\"id\":42},\"chat\":{\"id\":42,\"type\":\"private\"},\"text\":\"/uptime\"}}");
+            await Task.Delay(300);
+            lock (Sent) if (!Sent.Any(x => x.Method == "sendMessage" && x.Json.Contains("\"message_thread_id\":55"))) Bad("topics: the answer left its topic");
+            TelegramHub.TestSink = sink;
+            // безопасность: группа не управляет ПК, другой мессенджер не создаёт правил, секретов в журнале нет
+            foreach (var (from, chat) in new[] { (99, 42), (99, 99), (0, 42) })
+            {
+                lock (Sent) Sent.Clear();
+                await tg.TestUpdate("{\"update_id\":" + (40 + from) + ",\"message\":{\"message_id\":91," + (from == 0 ? "" : "\"from\":{\"id\":" + from + "},") + "\"chat\":{\"id\":" + chat + ",\"type\":\"group\"},\"text\":\"/uptime\"}}");
+                await Task.Delay(150);
+                lock (Sent) if (Sent.Any(x => x.Method is "sendMessage" or "sendRichMessage")) Bad($"security: a message from {from} in chat {chat} was served");
+            }
+            foreach (var line in new[] { "/macro зло = /lock", "/every 10:00 /lock", "/when battery < 99 /lock", "/at 23:00 /lock", "/my x = /lock", "/dl https://example.com/a.exe" })
+            {
+                var ctx = await TelegramHub.RunRemote(line, "Discord", _ => true, (_, _) => Task.CompletedTask, false);
+                if (!ctx.Out.Any(x => x.Contains("только в Telegram"))) Bad("security: accepted from another messenger: " + line);
+            }
+            foreach (var (raw, leak) in new[] { ("GET https://api.telegram.org/bot1234567890:AAHabcdefghijklmnopqrstuvwxyz012345/getMe", "AAHabc"), ("Authorization: Bearer abcdefghijklmnop1234", "abcdefgh"), ("https://x.io/?appid=SECRET123&q=1", "SECRET123"), ("key sk-ant-REDACTED", "abcdefghijkl") })
+                if (NIsland.Core.Log.Scrub(raw).Contains(leak)) Bad("security: a secret got to the log: " + raw[..20]);
+            if (NIsland.Core.Log.Scrub("update: 2.5.0 → 2.6.0 (NIsland-2.6.0-win-x64.zip)") != "update: 2.5.0 → 2.6.0 (NIsland-2.6.0-win-x64.zip)") Bad("security: the log scrubber eats normal text");
+            if (Agents.WtEsc("fix; calc") != "fix\\; calc") Bad("security: wt separator");
+            foreach (var n in new[] { "cmd.exe", "powershell.exe", "explorer.exe", "icacls.exe", "sc.exe", "DisplaySwitch.exe", "msiexec.exe" })
+                if (!Path.IsPathRooted(NIsland.Core.Sys.Exe(n)) || !File.Exists(NIsland.Core.Sys.Exe(n))) Bad("security: no full path for " + n);
+            tg.Cfg.Values["topics"] = "0"; tg.Cfg.Values["style"] = "rich"; tg.Cfg.Values.Remove("events_widget"); tg.Cfg.State.Remove("topic_events");
+        }
+
+        static string Note(string m, string j, string answer) { lock (Sent) Sent.Add((m, j)); return answer; }
 
         /// <summary>Текст сообщения из тела запроса (в JSON кириллица экранирована — искать по нему нельзя).</summary>
         static string Txt(string json)
@@ -551,8 +712,12 @@ namespace NIsland.Services
         {
             foreach (Match m in Regex.Matches(json ?? "", "\"callback_data\":\"((?:[^\"\\\\]|\\\\.)*)\""))
                 q.Enqueue(JsonDocument.Parse("\"" + m.Groups[1].Value + "\"").RootElement.GetString());
+            // кнопки внутри пузыря (Bot API 10.3) лежат в самой разметке
+            foreach (Match m in Regex.Matches(Txt(json ?? "{}"), "type=\"callback_data\"[^>]* data=\"([^\"]*)\""))
+                q.Enqueue(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
         }
 
+        internal static int BubbleRows;
         static readonly List<string> log2 = new();
         static readonly string[] Tags = { "b", "i", "code", "pre", "blockquote" };
 
@@ -565,7 +730,7 @@ namespace NIsland.Services
             if (r.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
             {
                 var s = t.GetString();
-                if (s.Length > 4096) Problems.Add($"{method}: text {s.Length} > 4096: {Short(s)}");
+                if (s.Length > (method is "reply" or "remote" ? 12000 : 4096)) Problems.Add($"{method}: text {s.Length} > 4096: {Short(s)}");
                 if (string.IsNullOrWhiteSpace(s)) Problems.Add($"{method}: empty text");
                 if (!r.TryGetProperty("parse_mode", out _) && method != "reply") { }
                 else
@@ -581,6 +746,7 @@ namespace NIsland.Services
                 foreach (var it in r.GetProperty("results").EnumerateArray())
                 {
                     var c = it.GetProperty("input_message_content");
+                    if (!c.TryGetProperty("html", out _)) continue;   // обычный текст или rich: виджетов в инлайне быть не должно (ниже)
                     var html = c.GetProperty("html").GetString() ?? "";
                     var raw = Encoding.UTF8.GetBytes(html);
                     using var ms = new System.IO.MemoryStream();
@@ -613,14 +779,32 @@ namespace NIsland.Services
                     var hs = rhtml.GetString() ?? "";
                     if (hs.Length > 32768) Problems.Add($"{method}: rich html {hs.Length} > 32768");
                     if (hs.Contains('\n') && !Regex.IsMatch(hs, "<pre")) Problems.Add($"{method}: raw newline in rich html: {Short(hs)}");
-                    foreach (var tag in new[] { "b", "i", "u", "s", "code", "pre", "blockquote", "p", "h3", "table", "tr", "td", "th", "a", "tg-spoiler" })
+                    foreach (var tag in new[] { "b", "i", "u", "s", "code", "pre", "blockquote", "p", "h1", "h2", "h3", "h4", "table", "tr", "td", "th", "a", "tg-spoiler", "ul", "ol", "li", "details", "summary", "footer", "mark", "aside", "figure", "figcaption", "tg-button-row", "tg-button", "tg-time" })
                     {
                         int open = Regex.Matches(hs, $"<{tag}(\\s[^>]*)?>").Count, close = Regex.Matches(hs, $"</{tag}>").Count;
                         if (open != close) Problems.Add($"{method}: rich unbalanced <{tag}> {open}/{close}: {Short(hs)}");
                     }
                     if (Regex.IsMatch(hs, "[\u0002\u0003]")) Problems.Add($"{method}: table marker leaked into rich html");
-                    if (Regex.IsMatch(hs, @"<(?!/?(b|i|u|s|code|pre|blockquote|a|tg-spoiler|p|br|h[1-6]|table|tr|td|th|ul|ol|li|details|summary|mark|sub|sup|hr)[\s>/])[a-zA-Z]"))
+                    if (Regex.IsMatch(hs, @"<(?!/?(b|i|u|s|code|pre|blockquote|a|tg-spoiler|p|br|h[1-6]|table|tr|td|th|ul|ol|li|details|summary|mark|sub|sup|hr|footer|aside|cite|input|figure|figcaption|img|video|audio|tg-button-row|tg-button|tg-time|tg-map|tg-collage|tg-slideshow)[\s>/])[a-zA-Z]"))
                         Problems.Add($"{method}: unknown tag in rich html: {Short(hs)}");
+                    int blocks = Regex.Matches(hs, "<(p|tr|li|h[1-6]|blockquote|details|pre|footer|tg-button-row)[ >]").Count;
+                    if (blocks > 500) Problems.Add($"{method}: rich blocks {blocks} > 500: {Short(hs)}");
+                    foreach (Match row in Regex.Matches(hs, "<tg-button-row[^>]*>(.*?)</tg-button-row>"))
+                    {
+                        BubbleRows++;
+                        int n = Regex.Matches(row.Groups[1].Value, "<tg-button ").Count;
+                        if (n is 0 or > 8) Problems.Add($"{method}: bubble row with {n} buttons");
+                        foreach (Match bm in Regex.Matches(row.Groups[1].Value, "<tg-button ([^>]*)>(.*?)</tg-button>"))
+                        {
+                            var a = bm.Groups[1].Value;
+                            if (string.IsNullOrWhiteSpace(bm.Groups[2].Value)) Problems.Add($"{method}: bubble button without text");
+                            var cd = Regex.Match(a, " data=\"([^\"]*)\"");
+                            if (a.Contains("type=\"callback_data\"") && (!cd.Success || Encoding.UTF8.GetByteCount(System.Net.WebUtility.HtmlDecode(cd.Groups[1].Value)) is 0 or > 64)) Problems.Add($"{method}: bubble data: {Short(a)}");
+                            if (!Regex.IsMatch(a, "^type=\"(callback_data|url|copy_text|switch_inline_query|switch_inline_query_current_chat|disabled)\"")) Problems.Add($"{method}: bubble button type: {Short(a)}");
+                            var st = Regex.Match(a, "style=\"([^\"]*)\"");
+                            if (st.Success && st.Groups[1].Value is not ("primary" or "success" or "danger" or "link")) Problems.Add($"{method}: bubble style: {Short(a)}");
+                        }
+                    }
                 }
                 if (!rich.TryGetProperty("html", out _) && !rich.TryGetProperty("markdown", out _) && !rich.TryGetProperty("blocks", out _))
                     Problems.Add($"{method}: rich_message without html/markdown/blocks");

@@ -13,6 +13,61 @@ namespace NIsland.Controls
     // замеряется время кадра, ловятся исключения и пустая картинка; рядом сохраняется лист превью всех стилей (PNG).
     public partial class Visualizer
     {
+        /// <summary>Проходы по всей картинке: Rust против C# на одинаковых кадрах.</summary>
+        internal static string CompareCore(int w, int h)
+        {
+            var sb = new StringBuilder();
+            var rnd = new Random(5);
+            var start = new uint[w * h];
+            for (int i = 0; i < start.Length; i++)
+            {
+                uint a = (uint)rnd.Next(256), c = (uint)rnd.Next(0x1000000);
+                start[i] = i / 40 % 3 == 0 ? 0 : a << 24 | (((c >> 16) & 255) * a / 255) << 16 | (((c >> 8) & 255) * a / 255) << 8 | (c & 255) * a / 255;
+            }
+            void One(string name, int limit, Action<Visualizer> act, Action set = null)
+            {
+                var old = (St.VizGlow, St.VizMirror, St.VizBg, St.VizBeatFlash, St.VizTrail);
+                St.VizGlow = 0; St.VizMirror = false; St.VizBg = "none"; St.VizBeatFlash = false; St.VizTrail = 50;
+                set?.Invoke();
+                (double Us, uint[] Px) Run(bool off)
+                {
+                    Core.Rust.Off = off;
+                    var v = new Visualizer { _w = w, _h = h, _px = (uint[])start.Clone(), _tmp = new uint[w * h] };
+                    v._palette = "neon"; v._t = 3.7; v._level = 0.5f; v._sinceBeat = 0.05;
+                    for (int i = 0; i < v._bands.Length; i++) v._bands[i] = 0.3f + 0.6f * (i % 7) / 7;
+                    v.BuildLut();
+                    act(v);
+                    Array.Copy(start, v._px, start.Length); v._heat = null; v._frame = 0;
+                    act(v);
+                    var res = (uint[])(v._out ?? v._px).Clone();
+                    var sw = Stopwatch.StartNew();
+                    for (int i = 0; i < 30; i++) act(v);
+                    return (sw.Elapsed.TotalMilliseconds * 1000 / 30, res);
+                }
+                try
+                {
+                    var (cs, a) = Run(true); var (rs, b) = Run(false);
+                    int max = 0, bad = 0;
+                    for (int i = 0; i < a.Length; i++)
+                    {
+                        int d = 0;
+                        for (int s = 0; s < 32; s += 8) d = Math.Max(d, Math.Abs((int)(a[i] >> s & 255) - (int)(b[i] >> s & 255)));
+                        max = Math.Max(max, d); if (d > limit) bad++;
+                    }
+                    double share = 100.0 * bad / a.Length;
+                    sb.AppendLine($"{name,-13} C# {cs,8:0.0} us   Rust {rs,8:0.0} us   x{cs / rs:0.0}   diff max {max}, beyond limit {share:0.00}%{(share > 0.5 ? "  PROBLEM" : "")}");
+                }
+                finally { Core.Rust.Off = false; (St.VizGlow, St.VizMirror, St.VizBg, St.VizBeatFlash, St.VizTrail) = old; }
+            }
+            One("fade", 0, v => v.Fade(160));
+            One("feedback", 0, v => v.Feedback(1.04, 0.05, 238));
+            One("plasma", 6, v => v.Plasma());
+            One("fire", 4, v => v.FireStyle());
+            One("glow", 0, v => v.Post(), () => St.VizGlow = 60);
+            One("all effects", 0, v => { v._scan = true; v.Post(); }, () => { St.VizGlow = 60; St.VizMirror = true; St.VizBg = "vignette"; St.VizBeatFlash = true; });
+            return sb.ToString();
+        }
+
         internal static string Bench(int w, int h, string pngPath)
         {
             var sb = new StringBuilder();

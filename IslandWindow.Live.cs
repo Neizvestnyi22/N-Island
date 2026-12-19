@@ -22,7 +22,8 @@ namespace NIsland
         Border _glint, _shine;
         Canvas _glintHost;
         (double X, double Y)? _glintTest;
-        RadialGradientBrush _lensMask;
+        double _lensW, _lensH;
+        string _lensKey;
         bool _liveHooked;
         double _mouseX = -1, _mouseY = -1, _glintX, _glintY = -1, _liveT, _rimLevel;
 
@@ -38,16 +39,8 @@ namespace NIsland
             _mascot = new Mascot { Width = 22, Height = 22, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
             CollapsedView.Children.Add(_mascot);
 
-            // линза: тот же снимок под стеклом, чуть увеличенный и видимый только у краёв — так стекло «преломляет» фон
-            _lensMask = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute };
-            _lensMask.GradientStops.Add(new GradientStop(Colors.Transparent, 0));
-            _lensMask.GradientStops.Add(new GradientStop(Colors.Transparent, 0.62));
-            _lensMask.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0, 0, 0), 1));
-            _lens = new Image
-            {
-                Stretch = Stretch.Fill, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-                Visibility = Visibility.Collapsed, OpacityMask = _lensMask, Effect = new BlurEffect { Radius = 6, RenderingBias = RenderingBias.Performance },
-            };
+            // линза: полоска у края, в которой фон изгибается (Core/GlassLens)
+            _lens = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
             RenderOptions.SetBitmapScalingMode(_lens, BitmapScalingMode.Linear);
             Stage.Children.Insert(0, _lens);
 
@@ -565,31 +558,49 @@ namespace NIsland
         //  Жидкое стекло
         // ------------------------------------------------------------------
 
-        /// <summary>Линза по краям: подогнать под текущий размер острова (вызывается из Apply на каждом кадре анимации).</summary>
+        bool LensOn => _blur && S.LiquidGlass && !S.LiteMode && S.LiquidRefract > 0 && GlassImg.Source is BitmapSource;
+
+        /// <summary>Пока остров меняет размер, линза растворяется, а на месте — считается заново под новую форму (вызывается из Apply).</summary>
         void ApplyLens(double w, double h)
         {
             if (_lens == null) return;
-            bool on = _blur && S.LiquidGlass && !S.LiteMode && GlassImg.Source != null && S.LiquidRefract > 0;
-            _lens.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            if (!on) return;
-            _lens.Source = GlassImg.Source;
-            _lens.Width = GlassImg.Width;
-            _lens.Height = GlassImg.Height;
-            double islandLeft = (Root.ActualWidth - w) / 2, islandTop = Island.Margin.Top;
-            double lx = GlassImg.Margin.Left - islandLeft, ly = -islandTop;
-            _lens.Margin = new Thickness(lx, ly, 0, 0);
-            double k = 1 + Math.Clamp(S.LiquidRefract, 0, 100) / 100.0 * 0.14;
-            double cx = w / 2 - lx, cy = h / 2 - ly;
-            _lens.RenderTransform = new ScaleTransform(k, k, cx, cy);
-            _lensMask.Center = _lensMask.GradientOrigin = new Point(cx, cy);
-            _lensMask.RadiusX = w / 2;
-            _lensMask.RadiusY = Math.Max(h / 2, 8);
-            if (_lens.Effect is BlurEffect be) be.Radius = Math.Clamp(S.BlurRadius * 0.45, 2, 30);
-            _lens.Opacity = Math.Clamp(1.05 - _bgA * 0.7, 0.25, 1);
+            if (!LensOn) { _lens.Visibility = Visibility.Collapsed; _lens.Source = null; _lensKey = null; return; }
+            if (!_ticking) { BuildLens(); return; }
+            double off = Math.Abs(w - _lensW) + Math.Abs(h - _lensH);
+            if (off < 0.5) return;
+            _lens.BeginAnimation(OpacityProperty, null);
+            _lens.Opacity = Math.Clamp(1 - off / 24, 0, 1);
+            _lens.Width = w; _lens.Height = h;
+        }
+
+        /// <summary>Посчитать линзу для текущей формы острова и снимка фона.</summary>
+        void BuildLens()
+        {
+            if (_lens == null || !LensOn) return;
+            double w = Math.Max(24, _w), h = Math.Max(4, _h), r = Radius(h);
+            bool fl = Floating || Modes.Hidden;
+            var key = $"{w:0.#},{h:0.#},{r:0.#},{fl},{_glassAt.Ticks},{S.LiquidRefract},{S.LensDispersion},{S.LensDepth},{S.LensLight},{_tbgA:0.##},{_c1}";
+            if (key == _lensKey) return;
+            try
+            {
+                var area = new Rect(GlassImg.Margin.Left - (Root.ActualWidth - w) / 2, -Island.Margin.Top, GlassImg.Width, GlassImg.Height);
+                double depth = Math.Clamp(Math.Min(S.LensDepth, Math.Min(w, h) * 0.42), 3, 60);
+                var bent = GlassLens.Bend((BitmapSource)GlassImg.Source, area, w, h, r, !fl, depth, depth * 1.7 * Math.Clamp(S.LiquidRefract, 0, 100) / 60.0,
+                    Math.Clamp(S.LensDispersion, 0, 100) / 100.0 * 0.5, Math.Clamp(S.LensLight, 0, 100) / 100.0 * 0.9, _c1, _tbgA * 0.75);
+                if (bent == null) return;
+                bool fresh = _lens.Visibility != Visibility.Visible || Math.Abs(w - _lensW) + Math.Abs(h - _lensH) > 0.5;
+                _lensKey = key; _lensW = w; _lensH = h;
+                _lens.Source = bent;
+                _lens.Width = w; _lens.Height = h;
+                _lens.Visibility = Visibility.Visible;
+                _lens.Opacity = 1;
+                if (fresh) _lens.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { FillBehavior = FillBehavior.Stop });
+            }
+            catch (Exception e) { Log.Error(e); }
         }
 
         /// <summary>Яркость и насыщенность фона под стеклом — как «вибрантность» в Apple.</summary>
-        static BitmapSource Vibrant(BitmapSource src, double sat, double lift)
+        internal static BitmapSource Vibrant(BitmapSource src, double sat, double lift)
         {
             try
             {
@@ -597,7 +608,7 @@ namespace NIsland
                 int w = conv.PixelWidth, h = conv.PixelHeight;
                 var px = new int[w * h];
                 conv.CopyPixels(px, w * 4, 0);
-                for (int i = 0; i < px.Length; i++)
+                if (!Rust.Vibrant(px, sat, lift)) for (int i = 0; i < px.Length; i++)
                 {
                     int p = px[i];
                     double r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;

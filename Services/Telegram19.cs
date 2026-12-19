@@ -26,7 +26,7 @@ namespace NIsland.Services
         DateTime _eventsAt;
 
         bool SingleWidgets => V("widgets_single") != "0";
-        bool EventsWidgetOn => V("events_widget") != "0" && !_noWidgets && Remote == null;
+        bool EventsWidgetOn => V("events_widget") != "0" && StyleMode != "plain" && Remote == null;
 
         /// <summary>Последние n сообщений с виджетом этого вида (новые первыми).</summary>
         List<long> LatestOf(string kind, int n) { lock (_widgets) return _widgets.Where(w => w.Value.Kind == kind).Select(w => w.Key).OrderByDescending(x => x).Take(n).ToList(); }
@@ -45,6 +45,7 @@ namespace NIsland.Services
                 try { await Call("deleteMessage", new { chat_id = V("chat"), message_id = id }); }
                 catch (TgError e) { Log.Info("telegram widget delete: " + e.Message); }
                 lock (_widgets) _widgets.Remove(id);
+                _cards.TryRemove(id, out _);
                 lock (_wSentAt) _wSentAt.Remove(id);
                 lock (_wBack) _wBack.Remove(id);
                 if (_menuWidget == id) _menuWidget = 0;
@@ -74,13 +75,14 @@ namespace NIsland.Services
                 if (_events.Count > 20) _events.RemoveRange(20, _events.Count - 20);
             }
             WStateDirty("events");
+            _thread.Value = await Topic("events");
             // правим тот же виджет, только если он всё ещё «События ПК» (его могли превратить в другой кнопкой «↗»)
             bool alive; lock (_widgets) alive = _eventsMsg != 0 && _widgets.TryGetValue(_eventsMsg, out var ew) && ew.Kind == "events";
             if (silent && alive && (DateTime.Now - _eventsAt).TotalMinutes < 30)
             {
                 try
                 {
-                    await Call("editMessageWidgetData", new { chat_id = V("chat"), message_id = _eventsMsg, chat_data = Wrap(_eventsMsg, WState("events")) });
+                    await PushTo(_eventsMsg, "events", () => Wrap(_eventsMsg, WState("events")));
                     return true;
                 }
                 catch (TgError e) when (e.Message.Contains("not modified")) { return true; }

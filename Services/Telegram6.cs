@@ -19,7 +19,7 @@ namespace NIsland.Services
     // =====================================================================
     public partial class TelegramHub
     {
-        static volatile bool _noWidgets;
+        static volatile bool _noWidgets;   // до перезапуска; надолго — WidgetsBlocked (Telegram20)
         // кириллица как есть (UTF-8), а не К: у состояния лимит 1024 байта
         static readonly JsonSerializerOptions WidgetJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         readonly Dictionary<long, (string Kind, DateTime Until)> _widgets = new();   // message_id → какой виджет и до когда обновлять
@@ -250,7 +250,7 @@ $('v').onclick=function(){ask('poke')};document.querySelectorAll('button').forEa
             var d = new Dictionary<string, object>
             {
                 ["pc"] = Cut(Environment.MachineName, 20), ["tm"] = DateTime.Now.ToString("HH:mm"),
-                ["w"] = w != null && (DateTime.Now - w.At).TotalHours < 3 ? $"{Math.Round(w.Temp):0}°" : "",
+                ["w"] = w != null && (DateTime.Now - w.At).TotalHours < 3 ? $"{Wx.T(w.Temp)}" : "",
                 ["cpu"] = sys.CpuPercent(), ["ram"] = sys.RamPercent(), ["bat"] = sys.HasBattery ? sys.BatteryPercent : -1, ["chg"] = sys.Charging ? 1 : 0,
                 ["vol"] = (int)Math.Round(a.Volume * 100), ["mu"] = a.Muted ? 1 : 0, ["dnd"] = Store.Settings.Mode == "dnd" ? 1 : 0,
                 ["t"] = m.HasSession ? Cut(m.TrackLine, 70) : "", ["p"] = m.IsPlaying ? 1 : 0,

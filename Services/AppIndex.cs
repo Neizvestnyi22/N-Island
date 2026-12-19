@@ -85,7 +85,7 @@ namespace NIsland.Services
             // приложения из Microsoft Store (Калькулятор, Фото, WhatsApp, Telegram из Store…) — ярлыков у них нет
             try
             {
-                using var p = Process.Start(new ProcessStartInfo("powershell.exe",
+                using var p = Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe("powershell.exe"),
                     "-NoProfile -NonInteractive -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress\"")
                 {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8,

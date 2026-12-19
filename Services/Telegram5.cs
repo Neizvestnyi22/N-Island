@@ -34,7 +34,7 @@ namespace NIsland.Services
 
         static volatile bool _noRich;   // Telegram сказал, что метод недоступен — до перезапуска шлём обычный HTML
 
-        bool RichOn => Remote == null && !_noRich && V("rich") != "0";
+        bool RichOn => Remote == null && !_noRich && StyleMode != "plain";
 
         /// <summary>Таблица для сообщений: в rich — настоящая таблица, в обычном HTML и других мессенджерах — выровненный моноширинный текст.</summary>
         static string Tbl(string[] head, IEnumerable<string[]> rows)
@@ -52,7 +52,7 @@ namespace NIsland.Services
         static List<string[]> TblData(Match m) { try { return JsonSerializer.Deserialize<List<string[]>>(m.Groups[1].Value) ?? new(); } catch { return new(); } }
 
         /// <summary>Обычный HTML Telegram: таблицы → &lt;pre&gt; с колонками.</summary>
-        public static string Legacy(string html) => TblRx.Replace(html ?? "", m =>
+        public static string Legacy(string html) => TblRx.Replace(Plainer(html ?? ""), m =>
         {
             var rows = TblData(m);
             if (rows.Count == 0) return "";
@@ -203,7 +203,7 @@ namespace NIsland.Services
         {
             try
             {
-                var psi = new ProcessStartInfo(exe, args)
+                var psi = new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args)
                 {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                     StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
@@ -455,7 +455,7 @@ namespace NIsland.Services
                         "extend" or "расширить" => "/extend", "second" or "external" or "второй" => "/external", _ => null,
                     };
                     if (mode == null) return ("Напиши так: /project pc · clone · extend · second", null);
-                    Process.Start(new ProcessStartInfo("DisplaySwitch.exe", mode) { UseShellExecute = false, CreateNoWindow = true })?.Dispose();
+                    Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe("DisplaySwitch.exe"), mode) { UseShellExecute = false, CreateNoWindow = true })?.Dispose();
                     return ("🖥 Режим экрана переключён", null);
                 }
                 case "layout":
@@ -747,7 +747,7 @@ namespace NIsland.Services
                         var cmdline = a.Uninstall.Trim();
                         var m = Regex.Match(cmdline, "^\"([^\"]+)\"\\s*(.*)$");
                         var psi = m.Success ? new ProcessStartInfo(m.Groups[1].Value, m.Groups[2].Value) : cmdline.StartsWith("MsiExec", StringComparison.OrdinalIgnoreCase)
-                            ? new ProcessStartInfo("msiexec.exe", cmdline[(cmdline.IndexOf(' ') + 1)..]) : new ProcessStartInfo("cmd.exe", "/c " + cmdline);
+                            ? new ProcessStartInfo(NIsland.Core.Sys.Exe("msiexec.exe"), cmdline[(cmdline.IndexOf(' ') + 1)..]) : new ProcessStartInfo(NIsland.Core.Sys.Exe("cmd.exe"), "/c " + cmdline);
                         psi.UseShellExecute = true;
                         Process.Start(psi)?.Dispose();
                     });

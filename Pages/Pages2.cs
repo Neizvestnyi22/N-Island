@@ -32,9 +32,22 @@ namespace NIsland.Pages
             bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
             bd.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)));
             bd.SetValue(Border.PaddingProperty, new Thickness(8, 6, 8, 6));
-            var host = new FrameworkElementFactory(typeof(ScrollViewer)) { Name = "PART_ContentHost" };
-            bd.AppendChild(host);
+            // подсказка видна, пока поле пустое
+            var box = new FrameworkElementFactory(typeof(Grid));
+            var hint = new FrameworkElementFactory(typeof(TextBlock)) { Name = "hint" };
+            hint.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Tag") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            hint.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF)));
+            hint.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+            hint.SetValue(FrameworkElement.MarginProperty, new Thickness(3, 0, 3, 0));
+            hint.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            hint.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            box.AppendChild(hint);
+            box.AppendChild(new FrameworkElementFactory(typeof(ScrollViewer)) { Name = "PART_ContentHost" });
+            bd.AppendChild(box);
             t.VisualTree = bd;
+            var empty = new Trigger { Property = TextBox.TextProperty, Value = "" };
+            empty.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "hint"));
+            t.Triggers.Add(empty);
             return t;
         }
     }
@@ -44,17 +57,20 @@ namespace NIsland.Pages
     // =====================================================================
     public class ModesPage : PageBase
     {
+        public override double ExtraHeight => 26;   // два ряда стилей
+
         readonly UniformGrid _modes = new() { Rows = 1 };
-        readonly UniformGrid _presets = new() { Rows = 1 };
+        readonly UniformGrid _presets = new();
+        readonly TextBlock _presetName = UI.Text("", 11.5);
         readonly TextBlock _modeDesc = UI.Text("", 11.5);
 
         public ModesPage()
         {
-            _modeDesc.Foreground = UI.Dim;
+            _modeDesc.Foreground = _presetName.Foreground = UI.Dim;
             Content = UI.Col(
                 UI.Grid("a,*").Add(UI.Text("Режим", 12, true, UI.Dim), _modeDesc.At(0, 1).M(10, 0, 0, 0)),
                 _modes.M(0, 4, 0, 8),
-                UI.Text("Стиль острова", 12, true, UI.Dim),
+                UI.Grid("a,*").Add(UI.Text("Стиль острова", 12, true, UI.Dim), _presetName.At(0, 1).M(10, 0, 0, 0)),
                 _presets.M(0, 4, 0, 0)).M(10, 0, 10, 0);
             S.PropertyChanged += (_, e) => { if (Visible && e.PropertyName is nameof(Settings.Mode) or nameof(Settings.Preset)) Render(); };
         }
@@ -73,11 +89,7 @@ namespace NIsland.Pages
                 {
                     CornerRadius = new CornerRadius(12), Margin = new Thickness(3), Padding = new Thickness(2, 7, 2, 7), Cursor = Cursors.Hand,
                     Background = on ? UI.Res("AccentBrush") : UI.Res("CardBrush"), ToolTip = m.Desc,
-                    Child = UI.Col(UI.Icon(m.Glyph, 15), new TextBlock
-                    {
-                        Text = m.Key == "dnd" ? "Не беспок." : m.Name, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center,
-                        Margin = new Thickness(0, 4, 0, 0),
-                    }),
+                    Child = UI.Col(UI.Icon(m.Glyph, 15), UI.Fit(UI.Text(m.Key == "dnd" ? "Не беспок." : m.Name, 10.5), HorizontalAlignment.Center).M(2, 4, 2, 0)),
                 };
                 tile.OnAccent(on);
                 tile.MouseLeftButtonUp += (_, e) => { App.Island.SetMode(mode.Key); e.Handled = true; };
@@ -86,30 +98,32 @@ namespace NIsland.Pages
             _modeDesc.Text = Modes.Current.Desc;
 
             _presets.Children.Clear();
-            _presets.Columns = Presets.All.Length;
+            _presets.Columns = 12;   // стилей больше, чем влезает в один ряд
+            _presetName.Text = Presets.Current.Name;
             foreach (var p in Presets.All)
             {
                 var preset = p;
                 bool on = S.Preset == p.Key;
                 var fill = new LinearGradientBrush(ColorUtil.Parse(p.Bg1, Colors.Black), ColorUtil.Parse(p.Bg2, Colors.Black), 45);
-                var dot = new Grid { Width = 30, Height = 30, Cursor = Cursors.Hand, ToolTip = p.Name + (p.Glass ? " · стекло" : "") };
+                var dot = new Grid { Width = 26, Height = 26, Cursor = Cursors.Hand, ToolTip = p.Name + (p.Glass ? " · стекло" : "") };
                 dot.Add(
                     new Ellipse { Fill = fill },
                     new Ellipse { Stroke = new SolidColorBrush(ColorUtil.WithAlpha(ColorUtil.Parse(p.RimColor, Colors.White), Math.Max(0.25, p.Rim))), StrokeThickness = 1.5 },
                     new Ellipse
                     {
-                        Margin = new Thickness(4, 3, 4, 14),
+                        Margin = new Thickness(4, 2, 4, 13),
                         Fill = new SolidColorBrush(Color.FromArgb((byte)(255 * Math.Max(p.Sheen, p.Glass ? 0.12 : 0)), 255, 255, 255)),
                     },
-                    new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(ColorUtil.Parse(p.Accent, Colors.White)), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
+                    new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(ColorUtil.Parse(p.Accent, Colors.White)), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
                 var ring = new Border
                 {
-                    Width = 38, Height = 38, CornerRadius = new CornerRadius(19), BorderThickness = new Thickness(2),
+                    Width = 33, Height = 33, CornerRadius = new CornerRadius(16.5), Margin = new Thickness(0, 1, 0, 1), Background = Brushes.Transparent, BorderThickness = new Thickness(2),
                     BorderBrush = on ? Brushes.White : Brushes.Transparent, Child = dot, HorizontalAlignment = HorizontalAlignment.Center,
                 };
                 ring.MouseLeftButtonUp += (_, e) => { Presets.Apply(preset); e.Handled = true; };
-                var cell = UI.Col(ring, UI.Text(I18n.T(p.Name).Split(' ')[0], 9.5, false, on ? Brushes.White : UI.Faint).HA(HorizontalAlignment.Center).M(0, 2, 0, 0));
-                _presets.Children.Add(cell);
+                ring.MouseEnter += (_, __) => _presetName.Text = preset.Name;
+                ring.MouseLeave += (_, __) => _presetName.Text = Presets.Current.Name;
+                _presets.Children.Add(ring);
             }
         }
     }
@@ -121,12 +135,13 @@ namespace NIsland.Pages
     {
         readonly StackPanel _list = new();
         readonly TextBlock _count = UI.Text("", 12, true);
+        readonly Button _clear;
 
         public CenterPage()
         {
-            var head = UI.Grid("*,a").Add(_count,
-                UI.Pill(UI.IconLabel("", "Очистить", 11), NotificationLog.Clear).At(0, 1));
-            ((Button)head.Children[1]).Padding = new Thickness(10, 3, 10, 3);
+            _clear = UI.Pill(UI.IconLabel("", "Очистить", 11), NotificationLog.Clear);
+            _clear.Padding = new Thickness(10, 3, 10, 3);
+            var head = UI.Grid("*,a").Add(_count, _clear.At(0, 1));
             var scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 0) };
             Content = UI.Grid(null, "a,*").M(8, 0, 8, 2).Add(head, scroll.At(1, 0));
             NotificationLog.Changed += () => { if (Visible) Render(); };
@@ -138,6 +153,7 @@ namespace NIsland.Pages
         void Render()
         {
             var items = NotificationLog.Items;
+            _clear.Show(items.Count > 0);
             _count.Text = items.Count == 0 ? "Уведомлений нет" : $"Уведомления · {items.Count}";
             _list.Children.Clear();
             if (items.Count == 0)
@@ -446,7 +462,9 @@ namespace NIsland.Pages
     {
         readonly TextBox _q = UI.Box("Поиск в интернете, адрес сайта или пример: 12*(3+4)");
         readonly TextBlock _hint = UI.Text("", 12);
-        readonly WrapPanel _tiles = new() { Orientation = Orientation.Vertical };
+        public override double ExtraHeight => 26;   // два ряда значков
+
+        readonly WrapPanel _tiles = new();
 
         public static void Add(IEnumerable<string> paths)
         {
@@ -466,8 +484,7 @@ namespace NIsland.Pages
             var head = UI.Grid("*,a,a").Add(_q,
                 UI.IconBtn("", () => { App.Island.Collapse(true); ColorPicker.I.Start(); }, 14, 32, "Пипетка: кликни на любой цвет экрана — HEX скопируется").At(0, 1).M(6, 0, 0, 0),
                 UI.IconBtn("", AddDialog, 13, 32, "Добавить программу, файл или папку").At(0, 2));
-            var scroll = new ScrollViewer { Content = _tiles, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            scroll.PreviewMouseWheel += (_, e) => { scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - e.Delta / 2.0); e.Handled = scroll.ScrollableWidth > 0; };
+            var scroll = new ScrollViewer { Content = _tiles, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Content = UI.Grid(null, "a,a,*").M(8, 0, 8, 0).Add(head, _hint.At(1, 0).M(4, 4, 0, 2), scroll.At(2, 0));
         }
 
@@ -549,7 +566,7 @@ namespace NIsland.Pages
                 else icon = UI.Icon(it.Target.StartsWith("http") ? "" : it.Target.StartsWith("ms-settings") ? "" : it.Target.StartsWith("shell:") ? "" : "", 24);
                 var tile = new Border
                 {
-                    Width = 78, Height = 72, CornerRadius = new CornerRadius(12), Margin = new Thickness(2), Background = Brushes.Transparent, Cursor = Cursors.Hand,
+                    Width = 78, Height = 66, CornerRadius = new CornerRadius(12), Margin = new Thickness(2), Background = Brushes.Transparent, Cursor = Cursors.Hand,
                     ToolTip = it.Target,
                     Child = UI.Col(icon.HA(HorizontalAlignment.Center),
                         new TextBlock { Text = it.Name, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, Margin = new Thickness(2, 5, 2, 0) }),

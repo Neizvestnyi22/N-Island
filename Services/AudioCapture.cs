@@ -308,6 +308,7 @@ namespace NIsland.Services
 
         unsafe void Push(IntPtr data, int frames, int ch, int block, int bits, bool isFloat)
         {
+            if (Rust.Samples(data, frames, ch, block, bits, isFloat, _ring, ref _ringPos)) return;
             byte* p = (byte*)data;
             for (int f = 0; f < frames; f++)
             {
@@ -332,6 +333,7 @@ namespace NIsland.Services
 
         void PushOne(float v)
         {
+            if (!float.IsFinite(v)) v = 0;   // битый отсчёт от драйвера иначе навсегда испортил бы сглаженные полосы
             _ring[_ringPos] = v;
             _ring[_ringPos + N] = v;   // двойной буфер: последние N отсчётов всегда лежат подряд
             _ringPos = (_ringPos + 1) % N;
@@ -344,6 +346,31 @@ namespace NIsland.Services
         void Analyze(double now)
         {
             int start = _ringPos;   // самый старый отсчёт окна
+            if (!Rust.Spectrum(_ring, start, N, _binLo, _binHi, _tilt, _raw, out double energy)) energy = Spectrum(start);
+
+            double rms = Math.Sqrt(energy / (N / 2));
+            float level = (float)Math.Clamp((20 * Math.Log10(rms + 1e-9) + 50) / 44, 0, 1);
+
+            // волна: последние 1024 отсчёта через один
+            lock (_gate)
+            {
+                for (int i = 0; i < WaveCount; i++) _wave[i] = _ring[start + N - WaveCount * 2 + i * 2];
+                for (int b = 0; b < BandCount; b++)
+                {
+                    float v = _raw[b], cur = _bands[b];
+                    cur = v > cur ? cur + (v - cur) * 0.65f : cur - (cur - v) * 0.16f;   // быстро вверх, плавно вниз
+                    _bands[b] = cur;
+                    _peaks[b] = Math.Max(_peaks[b] - 0.008f, cur);
+                }
+                Level = Level + (level - Level) * (level > Level ? 0.5f : 0.12f);
+                Frame++;
+            }
+            DetectBeat(now);
+        }
+
+        /// <summary>Спектр на C# — когда ядра на Rust нет. Возвращает энергию второй половины окна.</summary>
+        double Spectrum(int start)
+        {
             double energy = 0;
             for (int i = 0; i < N; i++)
             {
@@ -367,25 +394,31 @@ namespace NIsland.Services
                 double db = 20 * Math.Log10(m + 1e-9) + _tilt[b];
                 _raw[b] = (float)Math.Clamp((db + 68) / 58, 0, 1);
             }
+            return energy;
+        }
 
-            double rms = Math.Sqrt(energy / (N / 2));
-            float level = (float)Math.Clamp((20 * Math.Log10(rms + 1e-9) + 50) / 44, 0, 1);
-
-            // волна: последние 1024 отсчёта через один
-            lock (_gate)
+        /// <summary>Самопроверка: один и тот же звук через Rust и через C#. Захват при этом не запускается.</summary>
+        internal static string Compare()
+        {
+            var a = new AudioCapture(); var b = new AudioCapture();
+            a.SetupBands(48000); b.SetupBands(48000);
+            var rnd = new Random(7);
+            var data = new float[4800 * 2];
+            for (int i = 0; i < 4800; i++)
+                data[i * 2] = data[i * 2 + 1] = (float)(0.4 * Math.Sin(i * 0.0105) + 0.2 * Math.Sin(i * 0.13) + 0.05 * Math.Sin(i * 1.1) + rnd.NextDouble() * 0.02);
+            double worst = 0, ea = 0, eb = 0;
+            var h = GCHandle.Alloc(data, GCHandleType.Pinned);
+            try
             {
-                for (int i = 0; i < WaveCount; i++) _wave[i] = _ring[start + N - WaveCount * 2 + i * 2];
-                for (int b = 0; b < BandCount; b++)
-                {
-                    float v = _raw[b], cur = _bands[b];
-                    cur = v > cur ? cur + (v - cur) * 0.65f : cur - (cur - v) * 0.16f;   // быстро вверх, плавно вниз
-                    _bands[b] = cur;
-                    _peaks[b] = Math.Max(_peaks[b] - 0.008f, cur);
-                }
-                Level = Level + (level - Level) * (level > Level ? 0.5f : 0.12f);
-                Frame++;
+                Rust.Off = true; a.Push(h.AddrOfPinnedObject(), 4800, 2, 8, 32, true); ea = a.Spectrum(a._ringPos);
+                Rust.Off = false; b.Push(h.AddrOfPinnedObject(), 4800, 2, 8, 32, true); Rust.Spectrum(b._ring, b._ringPos, N, b._binLo, b._binHi, b._tilt, b._raw, out eb);
+                for (int i = 0; i < BandCount; i++) worst = Math.Max(worst, Math.Abs(a._raw[i] - b._raw[i]));
+                for (int i = 0; i < N * 2; i++) worst = Math.Max(worst, Math.Abs(a._ring[i] - b._ring[i]));
+                double Time(Action f) { for (int i = 0; i < 300; i++) f(); var sw = Stopwatch.StartNew(); for (int i = 0; i < 1000; i++) f(); return sw.Elapsed.TotalMilliseconds; }
+                double tc = Time(() => a.Spectrum(a._ringPos)), tr = Time(() => Rust.Spectrum(b._ring, b._ringPos, N, b._binLo, b._binHi, b._tilt, b._raw, out _));
+                return $"spectrum      C# {tc,8:0.0} us   Rust {tr,8:0.0} us   x{tc / tr:0.0}   diff {Math.Max(worst, Math.Abs(ea - eb) / Math.Max(1, ea)):0.00000}{(worst > 0.01 || a._ringPos != b._ringPos ? "  PROBLEM" : "")}";
             }
-            DetectBeat(now);
+            finally { h.Free(); Rust.Off = false; }
         }
 
         void DetectBeat(double now)

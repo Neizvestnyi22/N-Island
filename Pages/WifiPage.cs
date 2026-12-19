@@ -14,7 +14,7 @@ namespace NIsland.Pages
     /// <summary>Wi-Fi в острове: сигнал вживую (найти лучшее место в квартире), качество связи, сети рядом, устройства в сети.</summary>
     public class WifiPage : PageBase
     {
-        readonly TextBlock _bars = new() { FontSize = 22, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
+        readonly StackPanel _bars = new() { Orientation = Orientation.Horizontal, Height = 26, VerticalAlignment = VerticalAlignment.Center };
         readonly TextBlock _ssid = UI.Text("", 15, true);
         readonly TextBlock _sig = UI.Text("", 11.5);
         readonly TextBlock _band = UI.Text("", 11);
@@ -34,7 +34,7 @@ namespace NIsland.Pages
         public WifiPage()
         {
             _sig.Foreground = _band.Foreground = _speed.Foreground = _graphLabel.Foreground = UI.Dim;
-            _bars.FontFamily = new FontFamily("Segoe UI");
+            for (int i = 0; i < 4; i++) _bars.Children.Add(new Border { Width = 6, Height = 8 + i * 6, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Bottom, Background = UI.Hex("#26FFFFFF") });
             var left = UI.Col(
                 UI.Row(_bars, UI.Col(_ssid, _sig).M(10, 0, 0, 0)),
                 _band.M(0, 8, 0, 0),
@@ -66,7 +66,7 @@ namespace NIsland.Pages
             _listView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed, Content = new StackPanel() };
 
             var right = UI.Grid(null, "a,*").Add(
-                new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = tabs, HorizontalAlignment = HorizontalAlignment.Left },
+                UI.Rail(tabs, 28),
                 new Grid().Add(_signalView, _listView).At(1, 0).M(0, 6, 0, 0));
             Content = UI.Grid("a,*").M(10, 0, 8, 2).Add(left, right.At(0, 1).M(16, 0, 0, 0));
             _t.Tick += async (_, __) => { try { await Sample(); } catch (Exception e) { Log.Info("wifi page: " + e.Message); } };
@@ -92,18 +92,25 @@ namespace NIsland.Pages
 
         public override void OnHidden() => _t.Stop();
 
+        /// <summary>Четыре столбика сигнала: горят по силе, остальные — еле видны.</summary>
+        void ShowBars(int signal, Color color)
+        {
+            int n = signal <= 0 ? 0 : signal >= 75 ? 4 : signal >= 50 ? 3 : signal >= 25 ? 2 : 1;
+            var on = new SolidColorBrush(color);
+            for (int i = 0; i < 4; i++) ((Border)_bars.Children[i]).Background = i < n ? on : UI.Hex("#26FFFFFF");
+        }
+
         async System.Threading.Tasks.Task Sample()
         {
             _link = await WifiTools.Current();
             if (_link == null)
             {
-                _bars.Text = "✕";
+                ShowBars(0, Colors.White);
                 _ssid.Text = WifiTools.HasAdapter ? "Wi-Fi не подключён" : "Нет Wi-Fi адаптера";
                 _sig.Text = _band.Text = _speed.Text = "";
                 return;
             }
-            _bars.Text = WifiTools.Bars(_link.Signal);
-            _bars.Foreground = new SolidColorBrush(_link.Rssi >= -67 ? Color.FromRgb(0x30, 0xD1, 0x58) : _link.Rssi >= -75 ? Color.FromRgb(0xFF, 0xD6, 0x0A) : Color.FromRgb(0xFF, 0x45, 0x3A));
+            ShowBars(_link.Signal, _link.Rssi >= -67 ? Color.FromRgb(0x30, 0xD1, 0x58) : _link.Rssi >= -75 ? Color.FromRgb(0xFF, 0xD6, 0x0A) : Color.FromRgb(0xFF, 0x45, 0x3A));
             _ssid.Text = _link.Ssid;
             _sig.Text = $"{_link.Signal}% · {_link.Rssi} dBm · {I18n.T(WifiTools.SignalWord(_link.Rssi))}";
             _band.Text = $"{_link.Band} · канал {_link.Channel} · {_link.Standard}";

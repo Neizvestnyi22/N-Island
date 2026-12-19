@@ -129,7 +129,7 @@ namespace NIsland
                 Wide("Папка проекта", null, UI.Col(UI.Row(folder, browse.M(6, 0, 0, 0)), recent)),
                 Wide("Агент", null, agentSeg),
                 Wide("Задание", "Пусто — просто открыть агента в этой папке. «Выполнить и показать ответ» — задание без окна (claude -p, codex exec): агент работает с теми разрешениями, что у него настроены", prompt),
-                Wide("", null, UI.Col(UI.Row(launch, oneShot.M(6, 0, 0, 0)), launchRes.M(0, 4, 0, 0)))));
+                Wide(null, null, UI.Col(UI.Row(launch, oneShot.M(6, 0, 0, 0)), launchRes.M(0, 4, 0, 0)))));
             page.Children.Add(Group("Уведомления от агентов",
                 Item("Claude Code", "Добавляет в настройки Claude Code хуки: когда агент ждёт подтверждения или закончил задачу — всплывашка в острове (клик — к окну агента) и сообщение в Telegram. Твои хуки остаются, копия настроек — settings.json.nisland-backup.", Safety.Safe,
                     UI.Row(Act("Подключить", () => { var e = Agents.HookClaude(true); HookUpd(); return Task.FromResult(e ?? I18n.T("Готово ✓ Действует с новой сессии Claude Code")); }, null, true),

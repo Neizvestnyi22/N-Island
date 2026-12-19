@@ -13,8 +13,8 @@ using NIsland.Core;
 
 namespace NIsland.Services
 {
-    /// <summary>Поле настройки интеграции. Kind: text | secret | multi | bool.</summary>
-    public record HubField(string Key, string Label, string Hint = "", string Kind = "text", bool Required = true, string Default = "");
+    /// <summary>Поле настройки интеграции. Kind: text | secret | multi | bool | choice (варианты — Choices).</summary>
+    public record HubField(string Key, string Label, string Hint = "", string Kind = "text", bool Required = true, string Default = "", (string Key, string Name, string Desc)[] Choices = null);
 
     /// <summary>Строка на странице «Сервисы»: запись, кнопка действия или переключатель.</summary>
     public class HubRow
@@ -99,7 +99,7 @@ namespace NIsland.Services
         static HttpClient MakeHttp()
         {
             var h = new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
-            { Timeout = TimeSpan.FromSeconds(15) };
+            { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 64 * 1024 * 1024 };   // чужой сервер не должен забить память
             h.DefaultRequestHeaders.UserAgent.ParseAdd($"NIsland/{AppInfo.Version} (+https://github.com/Neizvestnyi22/N-Island)");
             return h;
         }
@@ -112,6 +112,7 @@ namespace NIsland.Services
             new PushoverHub(), new PushbulletHub(), new MatrixHub(), new NotionHub(), new TrelloHub(), new LinearHub(), new JiraHub(), new GitLabHub(),
             new TwitchHub(), new SteamHub(), new MastodonHub(), new BlueskyHub(), new HackerNewsHub(), new HueHub(), new StocksHub(),
             new FreeGamesHub(), new GameDealsHub(), new QuakesHub(), new SpaceWeatherHub(), new ApodHub(), new ReleasesHub(), new OnThisDayHub(),
+            new YouTubeHub(), new LaunchesHub(), new Formula1Hub(), new HolidaysHub(), new FearGreedHub(), new StatusHub(),
         };
 
         public static readonly (string Key, string Name)[] EventKinds =

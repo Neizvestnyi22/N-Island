@@ -793,7 +793,7 @@ namespace NIsland.Pages
             {
                 var path = LyricsTools.SaveLrc(M.Lyrics, M.Title, M.Artist, M.LyricsSynced);
                 App.Island.Toast("", "Текст сохранён", System.IO.Path.GetFileName(path));
-                System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose();
+                System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{path}\"")?.Dispose();
             }
             catch (Exception e) { App.Island.Toast("", "Не удалось сохранить", e.Message); }
         }
@@ -937,7 +937,7 @@ namespace NIsland.Pages
             }
             var head = UI.Grid("a,*,a").Add(
                 Small("", () => _history.Visibility = Visibility.Collapsed, "Назад", 11, 26),
-                new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = tabs, HorizontalAlignment = HorizontalAlignment.Left }.At(0, 1).M(6, 0, 0, 0),
+                UI.Rail(tabs, 26).At(0, 1).M(6, 0, 0, 0),
                 Small("", () =>
                 {
                     if (_histFav) Store.Data.Favorites.Clear(); else Store.Data.Played.Clear();

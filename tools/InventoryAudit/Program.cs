@@ -20,7 +20,7 @@ try {
  Check(InstallInventory.Inspect(new[]{Path.Combine(root,"missing")},Array.Empty<InstallInventory.ProcessInfo>(),_=>null).Files.Length==0,"empty scan");
  Check(InstallInventory.Inspect(new[]{root},Array.Empty<InstallInventory.ProcessInfo>(),_=>throw new IOException()).Files.All(f=>!f.Identified),"read error grants action");
  Check(InstallInventory.Inspect(new[]{root},Array.Empty<InstallInventory.ProcessInfo>(),_=>identity,limit:0).Truncated,"limit not reported");
- var link=Path.Combine(root,"linked");Directory.CreateSymbolicLink(link,dir);Check(InstallInventory.Linked(link),"link not detected");
+ var link=Path.Combine(root,"linked");try{Directory.CreateSymbolicLink(link,dir);}catch(IOException){using var mk=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",$"/c mklink /J \"{link}\" \"{dir}\""){CreateNoWindow=true,UseShellExecute=false});mk.WaitForExit();}Check(InstallInventory.Linked(link),"link not detected");Directory.Delete(link);
  var companion=Path.Combine(dir,"NIsland.runtimeconfig.json");File.WriteAllText(companion,"known");var reference=Path.Combine(root,"ref");Directory.CreateDirectory(reference);File.WriteAllText(Path.Combine(reference,"NIsland.runtimeconfig.json"),"known");File.WriteAllText(Path.Combine(dir,"private.txt"),"preserve");
  InstallInventory.Related Fingerprint(string path)=>new(path,"app",File.ReadAllText(path),new FileInfo(path).Length,File.GetLastWriteTimeUtc(path));
  var related=InstallInventory.RelatedFiles(selected,reference,Fingerprint);Check(related.Length==1&&related[0].Path==companion,"unknown companion included");

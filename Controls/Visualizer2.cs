@@ -133,6 +133,12 @@ namespace NIsland.Controls
             if (glow < 3 && !mirror && bg == "none" && flash <= 0 && !_scan) return _px;
             if (_out == null || _out.Length != _px.Length) _out = new uint[_px.Length];
             int w = _w, h = _h;
+            uint bgc = bg == "art" ? Mul(_lut[30], 120) : 0x0A0A0Fu;
+            if (Core.Rust.Finish(_px, _out, w, h, new Core.Rust.Post
+                {
+                    Glow = glow >= 3 ? (int)(glow / 100.0 * 1.4 * 256) : 0, Mirror = mirror ? 1 : 0, Flash = flash > 0 ? (int)(flash * 46) : 0,
+                    Scan = _scan ? 1 : 0, Back = bg == "none" ? 0 : bg == "vignette" ? 2 : 1, Color = bgc,
+                })) return _out;
             if (mirror)
                 for (int y = 0; y < h; y++)
                 {
@@ -156,7 +162,6 @@ namespace NIsland.Controls
                 }
             if (bg != "none")
             {
-                uint bgc = bg == "art" ? Mul(_lut[30], 120) : 0x0A0A0Fu;
                 if (bg == "vignette" && (_vigX == null || _vigX.Length != w || _vigY.Length != h))
                 {
                     _vigX = new int[w]; _vigY = new int[h];
@@ -329,6 +334,7 @@ namespace NIsland.Controls
                 _heat[(h - 1) * w + x] = v + jitter;
                 _heat[(h - 2) * w + x] = (v + jitter) * 0.95f;
             }
+            if (Core.Rust.Fire(_heat, _px, w, h, _lut, _palette == "art", _frame)) return;
             float cool = 0.9f / h + 0.004f;
             for (int y = 0; y < h - 2; y++)
             {
@@ -392,6 +398,7 @@ namespace NIsland.Controls
             double sc = 7.0 / Min * (1 + bass * 1.4), t = _t;
             double cxs = _w / 2.0 * sc + Math.Sin(t * 0.4) * 2, cys = _h / 2.0 * sc + Math.Cos(t * 0.3) * 2;
             int a = (int)(35 + Math.Min(1, _level * 1.5) * 200 + Math.Max(0, 1 - _sinceBeat / 0.25) * 20 * BeatK);
+            if (Core.Rust.Plasma(_px, _w, _h, _lut, new Core.Rust.PlasmaArgs { Scale = sc, Time = t, Cx = cxs, Cy = cys, Mid = mid, Alpha = a })) return;
             for (int y = 0; y < _h; y += 2)
                 for (int x = 0; x < _w; x += 2)
                 {

@@ -32,40 +32,28 @@ namespace NIsland
         readonly ScrollViewer _scroll;
         readonly Dictionary<string, Border> _navItems = new();
         string _current;
-        readonly GradientStop _bgTop = new(Color.FromRgb(0x26, 0x26, 0x2B), 0), _bgBottom = new(Color.FromRgb(0x18, 0x18, 0x1B), 1);
-        LinearGradientBrush _rootBg;
-
-        void ApplyOpacity()
-        {
-            _rootBg ??= new LinearGradientBrush(new GradientStopCollection { _bgTop, _bgBottom }, 90);
-            byte a = (byte)(255 * Math.Clamp(S.SettingsOpacity / 100.0, 0.5, 1));
-            bool amoled = S.WindowTheme == "amoled";
-            _bgTop.Color = amoled ? Color.FromArgb(a, 0, 0, 0) : Color.FromArgb(a, 0x26, 0x26, 0x2B);
-            _bgBottom.Color = amoled ? Color.FromArgb(a, 0, 0, 0) : Color.FromArgb(a, 0x18, 0x18, 0x1B);
-        }
-
         public SettingsWindow(bool center = false)
         {
             _center = center;
             ApplyOpacity();
             System.ComponentModel.PropertyChangedEventHandler h = (_, e) =>
             {
-                if (e.PropertyName is nameof(Settings.SettingsOpacity) or nameof(Settings.WindowTheme)) ApplyOpacity();
+                Dispatcher.BeginInvoke(new Action(() => OnLook(e.PropertyName)));
             };
             S.PropertyChanged += h;
             Closed += (_, __) => S.PropertyChanged -= h;
             // поле ввода фиксирует значение при потере фокуса — уводим фокус перед закрытием, чтобы ничего не потерялось
             Closing += (_, __) => { if (Keyboard.FocusedElement is TextBox tb) tb.GetBindingExpression(TextBox.TextProperty)?.UpdateSource(); };
             Title = center ? "N-Island — центр управления ноутбуком" : "N-Island — настройки";
-            Width = center ? 940 : 800;
-            Height = center ? 680 : 600;
+            Width = center ? 960 : 860;
+            Height = center ? 700 : 650;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             ResizeMode = ResizeMode.CanMinimize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Foreground = Brushes.White;
-            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+            FontFamily = Looks.Font;
             UseLayoutRounding = true;
             try { Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Assets/island.ico")); } catch { }
 
@@ -77,7 +65,7 @@ namespace NIsland
                 new("mcp", "MCP для агентов", "", "#7D5BED", McpSec),
                 new("modes", "Режимы и стиль", "", "#5E5CE6", ModesSec),
                 new("appearance", "Внешний вид", "", "#636366", Appearance),
-                new("custom", "Кастомизация", "", "#FF375F", CustomSec),
+                new("custom", "Кастомизация", "\uE70F", "#FF375F", CustomSec),
                 new("opacity", "Прозрачность", "", "#64D2FF", OpacitySec),
                 new("maint", "Обслуживание", "", "#30D158", MaintSec),
                 new("ring", "Кольцо статуса", "◎", "#30D158", Ring, "Segoe UI Symbol"),
@@ -89,14 +77,14 @@ namespace NIsland
                 new("clip", "Буфер и заметки", "", "#5E5CE6", ClipSec),
                 new("weather", "Погода и часы", "", "#0A84FF", WeatherSec),
                 new("timer", "Таймер и здоровье", "", "#FF9F0A", TimerSec),
-                new("launcher", "Запуск", "", "#FF375F", LauncherSec),
+                new("launcher", "Запуск", "\uE71D", "#FF375F", LauncherSec),
                 new("todo", "Задачи", "", "#34C759", Todo),
                 new("calendar", "Календарь", "", "#FF453A", Calendar),
                 new("pomodoro", "Помодоро", "", "#FF6B35", Pomodoro),
-                new("water", "Вода", "💧", "#0A84FF", WaterSec, "Segoe UI Emoji"),
+                new("water", "Вода", "\uEB42", "#0A84FF", WaterSec),
                 new("prayer", "Намаз", "", "#2EC4B6", Prayer),
                 new("shelf", "Полка", "", "#FFB800", Shelf),
-                new("sounds", "Звуки", "", "#FF9F0A", SoundsSec),
+                new("sounds", "Звуки", "\uEA8F", "#FF9F0A", SoundsSec),
                 new("hub", "Интеграции", "", "#32ADE6", HubSec),
                 new("vpn", "VPN", "", "#30B0C7", VpnSec),
                 new("spotlight", "Быстрый поиск", "", "#AF52DE", SpotlightSec),
@@ -109,18 +97,18 @@ namespace NIsland
             // каркас
             var root = new Border
             {
-                CornerRadius = new CornerRadius(14),
-                Background = _rootBg,
-                BorderBrush = UI.Hex("#30FFFFFF"),
+                CornerRadius = new CornerRadius(16),
+                Background = _bg,
+                BorderBrush = UI.Hex("#22FFFFFF"),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(14),
             };
-            var grid = UI.Grid("216,*");
+            var grid = UI.Grid("236,*");
 
-            var side = new Border { Background = UI.Hex("#12FFFFFF"), CornerRadius = new CornerRadius(14, 0, 0, 14) };
-            var sideDock = new DockPanel { Margin = new Thickness(10, 14, 10, 12) };
+            var side = new Border { Background = _side, CornerRadius = new CornerRadius(10), Margin = new Thickness(7, 7, 4, 7), BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1) };
+            var sideDock = new DockPanel { Margin = new Thickness(9, 9, 5, 8) };
             var lights = UI.Row(Light("#FF5F57", Close, "Закрыть"), Light("#FEBC2E", () => WindowState = WindowState.Minimized, "Свернуть").M(2, 0, 0, 0));
-            lights.Margin = new Thickness(4, 0, 0, 12);
+            lights.Margin = new Thickness(0, 0, 0, 9);
             DockPanel.SetDock(lights, Dock.Top);
             var about = center ? NavItem(new Section("about", "Как пользоваться", "", "#8E8E93", CenterHelp))
                                : NavItem(new Section("about", "О программе","", "#8E8E93", About));
@@ -128,10 +116,13 @@ namespace NIsland
             sideDock.Children.Add(lights);
             var search = SearchBox();
             DockPanel.SetDock(search, Dock.Top);
+            ((FrameworkElement)search).Margin = new Thickness(0, 0, 4, 8);
+            about.Margin = new Thickness(0, 6, 4, 0);
             sideDock.Children.Add(search);
             sideDock.Children.Add(about);
+            _nav.Margin = new Thickness(0, 0, 4, 0);
             sideDock.Children.Add(new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-            foreach (var s in _sections) _nav.Children.Add(NavItem(s));
+            FillNav();
             side.Child = sideDock;
             side.MouseLeftButtonDown += Drag;
 
@@ -145,14 +136,14 @@ namespace NIsland
             // это давало 25–35 % ядра, пока окно открыто и играет музыка.
             var shadow = new Border
             {
-                CornerRadius = new CornerRadius(14), Margin = new Thickness(14), Background = Brushes.Black, IsHitTestVisible = false,
+                CornerRadius = new CornerRadius(16), Margin = new Thickness(14), Background = Brushes.Black, IsHitTestVisible = false,
                 Effect = S.LiteMode ? null : new DropShadowEffect { BlurRadius = 26, ShadowDepth = 6, Opacity = 0.45, RenderingBias = RenderingBias.Performance },
                 CacheMode = new BitmapCache(),
             };
             // тень видна только снаружи окна: иначе чёрная подложка просвечивала бы сквозь полупрозрачный фон
             shadow.SizeChanged += (_, e) =>
             {
-                var inner = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 14, 14);
+                var inner = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 16, 16);
                 var outer = new RectangleGeometry(new Rect(-60, -60, e.NewSize.Width + 120, e.NewSize.Height + 120));
                 var clip = new CombinedGeometry(GeometryCombineMode.Exclude, outer, inner);
                 clip.Freeze();
@@ -202,48 +193,20 @@ namespace NIsland
             return hit;
         }
 
-        Border NavItem(Section s)
-        {
-            var baseColor = UI.Hex(s.Color).Color;
-            var light = Color.FromRgb((byte)Math.Min(255, baseColor.R + 40), (byte)Math.Min(255, baseColor.G + 40), (byte)Math.Min(255, baseColor.B + 40));
-            var icon = new Border
-            {
-                Width = 24, Height = 24, CornerRadius = new CornerRadius(7), Background = new LinearGradientBrush(light, baseColor, 90),
-                Child = new TextBlock
-                {
-                    Text = s.Glyph, FontFamily = new FontFamily(s.Font ?? "Segoe Fluent Icons, Segoe MDL2 Assets"),
-                    FontSize = s.Font == "Segoe UI Emoji" ? 12 : 13, Foreground = Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                },
-            };
-            var b = new Border
-            {
-                CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 1, 0, 1),
-                Background = Brushes.Transparent, Cursor = Cursors.Hand,
-                Child = UI.Row(icon, UI.Text(s.Title, 13).M(10, 0, 0, 0)),
-            };
-            b.MouseEnter += (_, __) => { if (_current != s.Key) b.Background = UI.Hex("#14FFFFFF"); };
-            b.MouseLeave += (_, __) => { if (_current != s.Key) b.Background = Brushes.Transparent; };
-            b.MouseLeftButtonUp += (_, e) => { Open(s.Key); e.Handled = true; };
-            b.Tag = s;
-            _navItems[s.Key] = b;
-            return b;
-        }
-
         public string CurrentSection => _current;
 
-        public void Open(string key)
+        public void Open(string key, bool stay = false)
         {
+            double at = stay ? _scroll.VerticalOffset : 0;
             var s = _sections.FirstOrDefault(x => x.Key == key) ?? (key == "about" ? (Section)_navItems["about"].Tag : _sections[0]);
             _current = s.Key;
             if (s.Key != "about") { if (_center) S.LastCenterSection = s.Key; else S.LastSettingsSection = s.Key; }
-            var accent = (UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue;
-            foreach (var (k, b) in _navItems)
-                b.Background = k == s.Key ? new SolidColorBrush(ColorUtil.WithAlpha(accent, 0.28)) : Brushes.Transparent;
+            MarkNav();
             var page = new StackPanel { Margin = new Thickness(24, 6, 22, 24) };
-            page.Children.Add(UI.Text(s.Title, 24, true).M(0, 0, 0, 14));
+            page.Children.Add(UI.Text(s.Title, 22, true).M(2, 6, 0, 16));
             page.Children.Add(s.Build());
             _body.Content = page;
+            if (stay) { _scroll.ScrollToVerticalOffset(at); return; }
             _scroll.ScrollToTop();
             RevealMatch();
             // раздел мягко выплывает
@@ -266,27 +229,40 @@ namespace NIsland
             var list = new StackPanel();
             for (int i = 0; i < rows.Length; i++)
             {
-                if (i > 0) list.Children.Add(new Border { Height = 1, Background = UI.Res("LineBrush"), Margin = new Thickness(14, 0, 14, 0) });
+                if (i > 0) list.Children.Add(Divider(rows[i]));
                 list.Children.Add(rows[i]);
             }
-            var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
-            if (label != null) sp.Children.Add(UI.Text(label, 12, true, UI.Dim).M(4, 0, 0, 6));
+            var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
+            if (label != null) sp.Children.Add(UI.Text(label, 12, false, UI.Dim).M(14, 0, 0, 6));
             sp.Children.Add(new Border
             {
-                Background = UI.Hex("#14FFFFFF"), CornerRadius = new CornerRadius(12), Child = list,
-                BorderBrush = new LinearGradientBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x08, 0xFF, 0xFF, 0xFF), 90),
-                BorderThickness = new Thickness(1),
+                Background = UI.Hex("#0EFFFFFF"), CornerRadius = new CornerRadius(12), Child = list, BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1),
             });
             return sp;
         }
 
+        /// <summary>Линия над строкой. Пока строка пустая (результат проверки ещё не появился) — линии тоже нет.</summary>
+        static Border Divider(UIElement below)
+        {
+            var line = new Border { Height = 1, Background = UI.Hex("#12FFFFFF"), Margin = new Thickness(14, 0, 14, 0) };
+            if (below is FrameworkElement fe)
+            {
+                void Upd() => line.Visibility = fe.Visibility == Visibility.Visible && !(fe is Panel { Children.Count: 0 }) && !(fe.IsLoaded && fe.ActualHeight < 2) ? Visibility.Visible : Visibility.Collapsed;
+                Upd();
+                fe.SizeChanged += (_, __) => Upd();
+                fe.IsVisibleChanged += (_, __) => Upd();
+            }
+            return line;
+        }
+
         static UIElement Row(string title, string desc, UIElement control)
         {
+            if (control is FrameworkElement { Tag: "wide" }) return Wide(title, desc, control);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            text.Children.Add(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new TextBlock { Text = title, FontSize = 13.5, TextWrapping = TextWrapping.Wrap });
             if (!string.IsNullOrEmpty(desc))
                 text.Children.Add(new TextBlock { Text = desc, FontSize = 12, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
-            var g = UI.Grid("*,a").M(14, 10, 14, 10).Add(text);
+            var g = UI.Grid("*,a").M(14, Looks.RowPad, 14, Looks.RowPad).Add(text);
             if (control is FrameworkElement fe)
             {
                 fe.VerticalAlignment = VerticalAlignment.Center;
@@ -308,66 +284,6 @@ namespace NIsland
             var c = new CheckBox { Style = UI.St("Switch") };
             c.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, new Binding(prop) { Source = S, Mode = BindingMode.TwoWay });
             return c;
-        }
-
-        static UIElement Seg(string prop, params (object Value, string Label)[] opts)
-        {
-            var p = P(prop);
-            var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            string group = prop + Guid.NewGuid().ToString("N");
-            foreach (var (val, label) in opts)
-            {
-                var v = val;
-                var rb = new RadioButton { Style = UI.St("Segment"), Content = label, GroupName = group, IsChecked = Equals(p.GetValue(S), v), Tag = v };
-                rb.Checked += (_, __) => { if (!Equals(p.GetValue(S), v)) p.SetValue(S, v); };
-                sp.Children.Add(rb);
-            }
-            // поменяли из острова или трея — переключатель тоже переедет
-            Follow(sp, prop, () => { foreach (RadioButton rb in sp.Children) rb.IsChecked = Equals(p.GetValue(S), rb.Tag); });
-            return new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = sp };
-        }
-
-        static UIElement Stepper(string prop, int min, int max, int step, Func<int, string> fmt, Action after = null)
-        {
-            var p = P(prop);
-            var label = UI.Text("", 13, true);
-            label.MinWidth = 64;
-            label.Margin = new Thickness(8, 0, 8, 0);   // длинные значения («Всесвітня ісламська ліга», «Основний») налезали на − и +
-            label.VerticalAlignment = VerticalAlignment.Center;
-            label.TextAlignment = TextAlignment.Center;
-            void Upd() => label.Text = fmt((int)p.GetValue(S));
-            void Change(int d)
-            {
-                int v = Math.Clamp((int)p.GetValue(S) + d, min, max);
-                p.SetValue(S, v);
-                Upd();
-                after?.Invoke();
-            }
-            Upd();
-            var minus = UI.IconBtn("", () => Change(-step), 10, 24);
-            var plus = UI.IconBtn("", () => Change(step), 10, 24);
-            minus.Background = plus.Background = UI.Hex("#2AFFFFFF");
-            minus.Template = plus.Template = RoundTemplate();
-            Follow(label, prop, Upd);   // поменяли из острова — значение в окне тоже обновится
-            // колесо мыши над значением тоже меняет его — быстрее, чем кликать
-            label.Background = Brushes.Transparent;
-            label.MouseWheel += (_, e) => { Change(e.Delta > 0 ? step : -step); e.Handled = true; };
-            label.ToolTip = I18n.T("Колесо мыши — изменить");
-            return UI.Row(minus, label, plus);
-        }
-
-        static ControlTemplate RoundTemplate()
-        {
-            var t = new ControlTemplate(typeof(Button));
-            var bd = new FrameworkElementFactory(typeof(Border));
-            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
-            bd.SetValue(Border.BackgroundProperty, UI.Hex("#2AFFFFFF"));
-            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-            cp.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            cp.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-            bd.AppendChild(cp);
-            t.VisualTree = bd;
-            return t;
         }
 
         static TextBox Input(string prop, double width = 180, Action after = null)
@@ -405,12 +321,25 @@ namespace NIsland
 
         static UIElement Wide(string title, string desc, UIElement control)
         {
-            var sp = new StackPanel { Margin = new Thickness(14, 10, 14, 10) };
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold });
-            if (!string.IsNullOrEmpty(desc)) sp.Children.Add(new TextBlock { Text = desc, FontSize = 12, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
-            if (control is FrameworkElement fe) { fe.Margin = new Thickness(0, 4, 0, 0); fe.HorizontalAlignment = HorizontalAlignment.Left; }
+            var sp = new StackPanel { Margin = new Thickness(14, Looks.RowPad, 14, Looks.RowPad) };
+            if (!string.IsNullOrEmpty(title)) sp.Children.Add(new TextBlock { Text = title, FontSize = 13.5, TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrEmpty(desc)) sp.Children.Add(new TextBlock { Text = desc, FontSize = 12, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            if (control == null) return sp;
+            if (control is FrameworkElement fe) { fe.Margin = new Thickness(0, sp.Children.Count > 0 ? 8 : 0, 0, 0); Lead(fe); }
             sp.Children.Add(control);
             return sp;
+        }
+
+        /// <summary>Содержимое широкой строки — от левого края; поля без заданной ширины занимают всю строку.</summary>
+        static void Lead(FrameworkElement fe)
+        {
+            if (fe is StackPanel { Orientation: Orientation.Vertical } col)
+            {
+                col.HorizontalAlignment = HorizontalAlignment.Stretch;
+                foreach (var c in col.Children.OfType<FrameworkElement>()) Lead(c);
+            }
+            else if (fe is TextBlock or ScrollViewer or WrapPanel or Grid || (fe is TextBox && double.IsNaN(fe.Width))) fe.HorizontalAlignment = HorizontalAlignment.Stretch;
+            else fe.HorizontalAlignment = HorizontalAlignment.Left;
         }
 
         // ------------------------------------------------------------------
@@ -488,31 +417,35 @@ namespace NIsland
             cards.Add(StyleCard("floating", "Парящая", "Висит чуть ниже края"));
 
             var colors = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var c in new[] { "#0A84FF", "#5E5CE6", "#BF5AF2", "#FF375F", "#FF9F0A", "#FFD60A", "#30D158", "#64D2FF", "#8E8E93" })
+            foreach (var c in new[] { "#0A84FF", "#5E5CE6", "#BF5AF2", "#FF375F", "#FF453A", "#FF9F0A", "#FFD60A", "#30D158", "#64D2FF", "#AC8E68", "#8E8E93", "#FFFFFF" })
             {
                 var col = c;
-                var dot = new Ellipse
+                var dot = new Ellipse { Width = 15, Height = 15, Fill = UI.Hex(c), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                var ring = new Border
                 {
-                    Width = 22, Height = 22, Fill = UI.Hex(c), Margin = new Thickness(3), Cursor = Cursors.Hand,
-                    Stroke = Brushes.White, StrokeThickness = string.Equals(S.Accent, c, StringComparison.OrdinalIgnoreCase) ? 2.5 : 0,
+                    Width = 23, Height = 23, CornerRadius = new CornerRadius(11.5), Margin = new Thickness(1), Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = dot,
+                    BorderThickness = new Thickness(2), BorderBrush = string.Equals(S.Accent, c, StringComparison.OrdinalIgnoreCase) ? Brushes.White : Brushes.Transparent,
                 };
-                dot.MouseLeftButtonUp += (_, __) =>
+                ring.MouseLeftButtonUp += (_, __) =>
                 {
                     S.Accent = col;
-                    foreach (Ellipse e in colors.Children) e.StrokeThickness = e == dot ? 2.5 : 0;
+                    foreach (Border e in colors.Children) e.BorderBrush = e == ring ? Brushes.White : Brushes.Transparent;
                 };
-                colors.Children.Add(dot);
+                colors.Children.Add(ring);
             }
 
             return Panel(
-                UI.Text("Форма чёлки", 12, true, UI.Dim).M(4, 0, 0, 6),
+                UI.Text("Форма чёлки", 12, false, UI.Dim).M(14, 0, 0, 6),
                 cards.Panel.M(0, 0, 0, 16),
                 Group(null,
                     Row("Стекло", "Матовое размытие под чёлкой", Toggle(nameof(Settings.Glass))),
                     Row("Живое стекло", "Обновлять размытый фон каждые 2–3 секунды", Toggle(nameof(Settings.LiveGlass))),
                     Row("Затемнение стекла", "Чем больше — тем темнее и читабельнее", Stepper(nameof(Settings.GlassTint), 0, 100, 5, v => v + "%")),
                     Row("Жидкое стекло", "Фон под стеклом чётче и ярче, а края его преломляют, как линза", Toggle(nameof(Settings.LiquidGlass))),
-                    Row("Преломление по краям", null, Stepper(nameof(Settings.LiquidRefract), 0, 100, 10, v => v == 0 ? "нет" : v.ToString())),
+                    Row("Преломление по краям", "Насколько сильно кромка изгибает то, что под ней", Stepper(nameof(Settings.LiquidRefract), 0, 100, 10, v => v == 0 ? "нет" : v.ToString())),
+                    Row("Ширина кромки", null, Stepper(nameof(Settings.LensDepth), 6, 40, 2, v => v + " px")),
+                    Row("Радуга на кромке", "Цвета у самого края чуть расходятся, как в настоящем стекле", Stepper(nameof(Settings.LensDispersion), 0, 100, 10, v => v == 0 ? "нет" : v + "%")),
+                    Row("Свет на кромке", "Край ловит свет сверху-слева", Stepper(nameof(Settings.LensLight), 0, 100, 5, v => v == 0 ? "нет" : v + "%")),
                     Row("Яркость цветов под стеклом", null, Stepper(nameof(Settings.GlassVibrancy), 50, 220, 10, v => v + "%"))),
                 Group("Живой остров",
                     Row("Персонаж", "Живёт в свёрнутой чёлке: танцует под музыку, спит ночью и в «Не беспокоить», удивляется уведомлениям, грустит при низком заряде",
@@ -545,7 +478,21 @@ namespace NIsland
                     Row("Анимация", "«Обычная» — стандартная пружина iOS", Seg(nameof(Settings.AnimSpeed), ("smooth", "Мягкая"), ("normal", "Обычная"), ("fast", "Быстрая")))),
                 Group("Цвет",
                     Row("Акцент", null, colors),
-                    Row("Цвет обложки", "Подсветка плеера и полосок под цвет альбома", Toggle(nameof(Settings.ArtColors)))));
+                    Row("Свой акцент", "HEX, например #FF6B35", Field(S.Accent, 110, v =>
+                    {
+                        v = "#" + v.Trim().TrimStart('#');
+                        if (System.Text.RegularExpressions.Regex.IsMatch(v, "^#[0-9A-Fa-f]{6}$")) S.Accent = v.ToUpperInvariant();
+                    }, "#0A84FF")),
+                    Row("Цвет обложки", "Подсветка плеера и полосок под цвет альбома", Toggle(nameof(Settings.ArtColors)))),
+                UI.Text("Тема окон", 12, false, UI.Dim).M(14, 0, 0, 6),
+                ThemePicker(),
+                Group("Шрифт и кнопки",
+                    Row("Шрифт", "В чёлке и во всех окнах", Seg(nameof(Settings.UiFont), Looks.Fonts.Select(f => ((object)f.Key, f.Name)).ToArray())),
+                    Row("Форма кнопок", null, Seg(nameof(Settings.ButtonShape), ("capsule", "Капсула"), ("round", "Скруглённые"), ("sharp", "Строгие"))),
+                    Row("Плотность строк", null, Seg(nameof(Settings.Density), ("compact", "Плотно"), ("normal", "Обычно"), ("roomy", "Свободно"))),
+                    Row("Значки разделов", null, Seg(nameof(Settings.NavIcons), ("accent", "Акцент"), ("mono", "Серые"), ("color", "Цветные"), ("tile", "Плитки"))),
+                    Row("Индикатор страниц", "Внизу раскрытой чёлки", Seg(nameof(Settings.PageMarks), ("dots", "Точки"), ("line", "Полоса"), ("none", "Нет"))),
+                    Row("Заголовок цветом акцента", "Название страницы в раскрытой чёлке", Toggle(nameof(Settings.TitleAccent)))));
         }
 
         UIElement StyleCard(string value, string title, string desc)
@@ -555,7 +502,7 @@ namespace NIsland
             preview.Add(new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Background = new LinearGradientBrush(Color.FromRgb(0x56, 0x4F, 0xD8), Color.FromRgb(0x2E, 0x6B, 0xE6), 30),
+                Background = UI.Hex("#4A5A68"),
             });
             var notch = new Border
             {
@@ -570,16 +517,17 @@ namespace NIsland
             preview.Add(notch);
 
             var check = UI.Icon("", 11, Brushes.White);
-            var checkBox = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Background = UI.Hex("#0A84FF"), Child = check, Visibility = sel ? Visibility.Visible : Visibility.Hidden };
+            var checkBox = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Child = check, Visibility = sel ? Visibility.Visible : Visibility.Hidden };
+            checkBox.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            check.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
             var card = new Border
             {
-                CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), Cursor = Cursors.Hand,
-                Background = UI.Hex("#14FFFFFF"), BorderThickness = new Thickness(2), BorderBrush = sel ? UI.Hex("#0A84FF") : Brushes.Transparent,
+                CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), Cursor = Cursors.Hand, Background = UI.Hex("#0EFFFFFF"),
                 Child = UI.Col(preview,
                     UI.Grid("*,a").M(2, 8, 2, 0).Add(UI.Col(UI.Text(title, 13.5, true), UI.Text(desc, 11.5, false, UI.Dim)), checkBox.At(0, 1))),
             };
-            card.MouseLeftButtonUp += (_, __) => { S.Style = value; Open("appearance"); };
-            return card;
+            card.MouseLeftButtonUp += (_, __) => { S.Style = value; Open("appearance", true); };
+            return Mark(card, sel);
         }
 
         /// <summary>Выбор анимации появления строки: чипы в несколько рядов (вариантов больше, чем влезает в одну полосу).</summary>
@@ -605,6 +553,11 @@ namespace NIsland
                 Row("Полоски в чёлке", "Пляшут справа, пока играет музыка", Toggle(nameof(Settings.Visualizer))),
                 Row("Полоски слушают звук", "Двигаются под настоящую музыку, а не случайно", Toggle(nameof(Settings.LiveBars))),
                 Row("Эквалайзер и визуализатор", "Кривая эквалайзера для всего звука Windows и 78 стилей визуализатора", UI.Pill("Открыть", () => Open("eq")))),
+            Group("Пауза сама",
+                Row("Вынули наушники", "Музыка встаёт на паузу и не заиграет на весь дом из колонок", Toggle(nameof(Settings.PauseOnUnplug))),
+                Row("Заблокировали компьютер", "Win+L или крышка ноутбука", Toggle(nameof(Settings.PauseOnLock))),
+                Row("Начался звонок", "Пауза на время разговора, после него музыка продолжится", Toggle(nameof(Settings.PauseOnCall))),
+                Wide("Пропускать треки со словами", "Через запятую — в названии или исполнителе: remix, live, реклама", Input(nameof(Settings.SkipWords), 420))),
             Group("Плеер",
                 Row("Размер обложки", null, Stepper(nameof(Settings.PlayerArtSize), 40, 80, 4, v => v + " px")),
                 Row("Подсветка под цвет обложки", "Мягкое свечение снизу плеера", Toggle(nameof(Settings.PlayerGlow))),
@@ -716,7 +669,7 @@ namespace NIsland
             Group("Напоминания",
                 Row("Напоминать пить воду", null, Toggle(nameof(Settings.WaterRemind))),
                 Row("Каждые", null, Stepper(nameof(Settings.WaterInterval), 15, 240, 15, v => v + " мин")),
-                Row("С", null, Stepper(nameof(Settings.WaterFrom), 0, 23, 1, v => v + ":00")),
+                Row("Начало", null, Stepper(nameof(Settings.WaterFrom), 0, 23, 1, v => v + ":00")),
                 Row("До", null, Stepper(nameof(Settings.WaterTo), 1, 24, 1, v => v + ":00"))));
 
         UIElement Prayer() => Panel(
@@ -759,12 +712,12 @@ namespace NIsland
                 var row = new Border
                 {
                     CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 4), Cursor = Cursors.Hand,
-                    Background = on ? UI.Hex("#2E0A84FF") : UI.Hex("#14FFFFFF"),
-                    BorderBrush = on ? UI.Hex("#0A84FF") : Brushes.Transparent, BorderThickness = new Thickness(1.5),
+                    Background = UI.Hex(on ? "#22FFFFFF" : "#0EFFFFFF"),
                     Child = UI.Grid("a,*").Add(UI.Icon(m.Glyph, 16).M(0, 0, 12, 0),
                         UI.Col(UI.Text(m.Name, 13.5, true), UI.Text(m.Desc, 12, false, UI.Dim)).At(0, 1)),
                 };
-                row.MouseLeftButtonUp += (_, __) => { App.Island.SetMode(mode.Key); Open("modes"); };
+                Mark(row, on, 1.5);
+                row.MouseLeftButtonUp += (_, __) => { App.Island.SetMode(mode.Key); Open("modes", true); };
                 modes.Children.Add(row);
             }
 
@@ -777,7 +730,7 @@ namespace NIsland
                 preview.Add(new Border
                 {
                     CornerRadius = new CornerRadius(8),
-                    Background = new LinearGradientBrush(Color.FromRgb(0x6A, 0x6F, 0xD8), Color.FromRgb(0xE0, 0x8A, 0x6B), 20),
+                    Background = new LinearGradientBrush(Color.FromRgb(0x4F, 0x6D, 0x7A), Color.FromRgb(0xB9, 0xA0, 0x83), 20),
                 });
                 var c1 = ColorUtil.Parse(p.Bg1, Colors.Black);
                 var c2 = ColorUtil.Parse(p.Bg2, Colors.Black);
@@ -797,22 +750,23 @@ namespace NIsland
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(12), Padding = new Thickness(6), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand,
-                    Background = UI.Hex("#14FFFFFF"), BorderThickness = new Thickness(2), BorderBrush = on ? UI.Hex("#0A84FF") : Brushes.Transparent,
+                    Background = UI.Hex("#0EFFFFFF"),
                     Child = UI.Col(preview, UI.Text(p.Name, 12, true).M(2, 6, 0, 0), UI.Text(p.Glass ? (p.GlassCollapsed ? "стекло везде" : "стекло") : "сплошной", 10.5, false, UI.Dim).M(2, 0, 0, 0)),
                 };
-                card.MouseLeftButtonUp += (_, __) => { Presets.Apply(preset); Open("modes"); };
+                Mark(card, on);
+                card.MouseLeftButtonUp += (_, __) => { Presets.Apply(preset); Open("modes", true); };
                 gallery.Children.Add(card);
             }
 
             return Panel(
-                UI.Text("Режим", 12, true, UI.Dim).M(4, 0, 0, 6),
+                UI.Text("Режим", 12, false, UI.Dim).M(14, 0, 0, 6),
                 modes.M(0, 0, 0, 14),
                 Group("Расписание",
                     Row("Включать сам по вечерам", "В заданные часы режим включится автоматически, а утром выключится", Toggle(nameof(Settings.AutoNight))),
                     Row("Какой режим", null, Seg(nameof(Settings.AutoNightMode), ("night", "Ночь"), ("dnd", "Не беспокоить"))),
-                    Row("С", null, Stepper(nameof(Settings.NightFrom), 0, 23, 1, v => v + ":00")),
+                    Row("Начало", null, Stepper(nameof(Settings.NightFrom), 0, 23, 1, v => v + ":00")),
                     Row("До", null, Stepper(nameof(Settings.NightTo), 0, 23, 1, v => v + ":00"))),
-                UI.Text("Пресеты стиля — 14 штук", 12, true, UI.Dim).M(4, 0, 0, 6),
+                UI.Text("Пресеты стиля", 12, false, UI.Dim).M(14, 0, 0, 6),
                 gallery,
                 Note("Пресет задаёт цвета, стекло, ободок, блик, форму и акцент. После выбора их можно подстроить в «Внешний вид»."));
         }
@@ -835,7 +789,11 @@ namespace NIsland
                 Row("Утренняя сводка", "Первый раз после 7 утра: погода на день и совет, что надеть", Toggle(nameof(Settings.WeatherMorning))),
                 Row("Опасная погода", "Гроза в ближайшие 3 часа, штормовой ветер, ночной заморозок, жара, очень высокий УФ — всплывашка и сообщение на телефон", Toggle(nameof(Settings.WeatherAlerts))),
                 Row("Другие города", "Через запятую: на странице погоды — их температура; клик — сделать основным", Input(nameof(Settings.WeatherCities), 260)),
-                Row("Вид страницы погоды", null, Seg(nameof(Settings.WeatherView), ("hours", "По часам"), ("days", "7 дней")))),
+                Row("Вид страницы погоды", null, Seg(nameof(Settings.WeatherView), ("hours", "По часам"), ("days", "По дням")))),
+            Group("Единицы",
+                Row("Температура", null, Seg(nameof(Settings.TempUnit), ("c", "°C"), ("f", "°F"))),
+                Row("Ветер", null, Seg(nameof(Settings.WindUnit), ("ms", "м/с"), ("kmh", "км/ч"), ("mph", "mph"))),
+                Row("Давление", null, Seg(nameof(Settings.PressureUnit), ("mm", "мм рт. ст."), ("hpa", "гПа")))),
             Group("Мировые часы",
                 Row("Города", "Формат: Europe/Moscow|Москва;Asia/Tokyo|Токио", Input(nameof(Settings.WorldClocks), 300))),
             Note("Погода, осадки по 15 минутам и качество воздуха — open-meteo.com, без ключей и регистрации."));
@@ -846,6 +804,8 @@ namespace NIsland
                 Row("Каждые", null, Stepper(nameof(Settings.EyeInterval), 10, 90, 5, v => v + " мин")),
                 Row("Размяться", "Напоминание встать и подвигаться", Toggle(nameof(Settings.StandUp))),
                 Row("Каждые", null, Stepper(nameof(Settings.StandInterval), 20, 180, 10, v => v + " мин"))),
+            Group("Сон для музыки",
+                Row("Плавно убавлять звук", "Последние секунды громкость мягко уходит в ноль, потом музыка встаёт на паузу, а громкость возвращается", Toggle(nameof(Settings.SleepFade)))),
             Note("Таймер, секундомер и «сон» для музыки — на странице «Таймер» в чёлке. Пока таймер идёт, оставшееся время видно справа в свёрнутой чёлке."));
 
         UIElement LauncherSec() => Panel(
@@ -928,8 +888,7 @@ namespace NIsland
                 Row("Затемнение стекла", "Для стеклянных стилей: меньше — прозрачнее", Stepper(nameof(Settings.GlassTint), 0, 100, 5, v => v + "%"))),
             Group("Окна",
                 Row("Окно настроек", null, Stepper(nameof(Settings.SettingsOpacity), 50, 100, 5, v => v + "%")),
-                Row("Тема окон", "AMOLED — чистый чёрный: на OLED-экранах экономит заряд и выглядит глубже",
-                    Seg(nameof(Settings.WindowTheme), ("dark", "Графит"), ("amoled", "AMOLED")))),
+                Row("Тема окон", "Шесть цветов фона, AMOLED — чистый чёрный", UI.Pill("Выбрать", () => Open("appearance")))),
             Note("Чем прозрачнее чёлка, тем хуже читается текст на светлом фоне — для стекла подбирай затемнение 15–35%."));
 
         UIElement MaintSec() => Panel(
@@ -952,7 +911,6 @@ namespace NIsland
             var p = P(prop);
             var name = UI.Text("", 13, true);
             name.MinWidth = 92;
-            name.TextAlignment = TextAlignment.Center;
             void Upd() => name.Text = Sound.Themes.FirstOrDefault(t => t.Key == (string)p.GetValue(S)).Name ?? "—";
             void Move(int d)
             {
@@ -963,10 +921,7 @@ namespace NIsland
                 Sound.Preview(next, repeat);
             }
             Upd();
-            var prev = UI.IconBtn("", () => Move(-1), 10, 26);
-            var nextBtn = UI.IconBtn("", () => Move(1), 10, 26);
-            prev.Template = nextBtn.Template = RoundTemplate();
-            return UI.Row(prev, name, nextBtn, UI.IconBtn("", () => Sound.Preview((string)p.GetValue(S), repeat), 12, 30, "Прослушать").M(8, 0, 0, 0));
+            return UI.Row(Joined("", name, "", () => Move(-1), () => Move(1), false), UI.IconBtn("", () => Sound.Preview((string)p.GetValue(S), repeat), 12, 30, "Прослушать").M(8, 0, 0, 0));
         }
 
         UIElement LanguageSec()
@@ -977,7 +932,6 @@ namespace NIsland
             restart.HorizontalAlignment = HorizontalAlignment.Left;
             var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 12) };
             var options = new[] { ("auto", "Как в Windows") }.Concat(I18n.Available).ToList();
-            var accent = (UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue;
             foreach (var (code, name) in options)
             {
                 var c = code;
@@ -985,19 +939,18 @@ namespace NIsland
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand,
-                    Background = active ? new SolidColorBrush(ColorUtil.WithAlpha(accent, 0.3)) : UI.Hex("#14FFFFFF"),
-                    BorderBrush = UI.Hex(active ? "#60FFFFFF" : "#1AFFFFFF"), BorderThickness = new Thickness(1),
+                    Background = UI.Hex("#0EFFFFFF"),
                     Child = UI.Col(new TextBlock { Text = code == "auto" ? I18n.T(name) : name, FontSize = 14, FontWeight = FontWeights.SemiBold, Tag = "no-translate" },
                                    UI.Text(code == "auto" ? I18n.Resolve("auto").ToUpperInvariant() : code.ToUpperInvariant(), 11, false, UI.Dim)),
                 };
+                Mark(card, active);
                 card.MouseLeftButtonUp += (_, __) =>
                 {
                     if (S.Language == c) return;
                     S.Language = c;
                     status.Text = I18n.Resolve(c) == I18n.Current ? "Язык уже такой ✓" : "Язык применится после перезапуска N-Island";
                     restart.Visibility = I18n.Resolve(c) == I18n.Current ? Visibility.Collapsed : Visibility.Visible;
-                    foreach (Border b in grid.Children) b.Background = UI.Hex("#14FFFFFF");
-                    card.Background = new SolidColorBrush(ColorUtil.WithAlpha(accent, 0.3));
+                    foreach (Border b in grid.Children) Mark(b, b == card);
                 };
                 grid.Children.Add(card);
             }
@@ -1034,12 +987,10 @@ namespace NIsland
             var hero = new Border
             {
                 CornerRadius = new CornerRadius(16), Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 16),
-                Background = new LinearGradientBrush(Color.FromArgb(0x30, 0x0A, 0x84, 0xFF), Color.FromArgb(0x18, 0xBF, 0x5A, 0xF2), 25),
-                BorderBrush = UI.Hex("#26FFFFFF"), BorderThickness = new Thickness(1),
+                Background = UI.Hex("#0EFFFFFF"), BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1),
                 Child = UI.Grid("a,*").Add(logo,
                     UI.Col(UI.Text("N-Island", 26, true), UI.Text("Версия " + AppInfo.DisplayVersion + " · Dynamic Island для Windows", 12.5, false, UI.Dim),
-                           new TextBlock { Text = AppInfo.Credits, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0),
-                                           Foreground = new LinearGradientBrush(Color.FromRgb(0x64, 0xD2, 0xFF), Color.FromRgb(0xBF, 0x5A, 0xF2), 0) })
+                           UI.Text(AppInfo.Credits, 13).M(0, 8, 0, 0))
                       .M(18, 0, 0, 0).At(0, 1)),
             };
             var update = new TextBlock { FontSize = 12.5, Foreground = UI.Hex("#9FD0FF"), TextWrapping = TextWrapping.Wrap };

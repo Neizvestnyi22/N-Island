@@ -332,7 +332,7 @@ namespace NIsland.Services
                     {
                         try
                         {
-                            using var p = Process.Start(new ProcessStartInfo("sc.exe", $"{(on ? "start" : "stop")} \"{service}\"") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                            using var p = Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe("sc.exe"), $"{(on ? "start" : "stop")} \"{service}\"") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
                             await Task.Run(() => p?.WaitForExit(15000));
                             return null;
                         }
@@ -517,7 +517,7 @@ namespace NIsland.Services
                 {
                     using var p = new Process
                     {
-                        StartInfo = new ProcessStartInfo(exe, args)
+                        StartInfo = new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args)
                         {
                             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
@@ -539,7 +539,7 @@ namespace NIsland.Services
 
         static void Start(string exe, string args)
         {
-            try { using var _ = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true }); }
+            try { using var _ = Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args) { UseShellExecute = false, CreateNoWindow = true }); }
             catch (Exception e) { Log.Info("vpn start: " + e.Message); }
         }
 

@@ -103,8 +103,19 @@ namespace NIsland.Services
         //  Минимальный HTTP/1.1 (без HttpListener — тому нужны права администратора на порт)
         // ------------------------------------------------------------------
 
+        static int _open;
+
         static async Task Serve(TcpClient client, CancellationToken ct)
         {
+            // не больше 32 соединений сразу, простаивающее закрывается само
+            if (Interlocked.Increment(ref _open) > 32) { Interlocked.Decrement(ref _open); client.Dispose(); return; }
+            try { await ServeCore(client, ct); } finally { Interlocked.Decrement(ref _open); }
+        }
+
+        static async Task ServeCore(TcpClient client, CancellationToken stop)
+        {
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            var ct = idle.Token;
             using (client)
             {
                 client.ReceiveTimeout = 30000;
@@ -113,6 +124,7 @@ namespace NIsland.Services
                 {
                     while (!ct.IsCancellationRequested)
                     {
+                        idle.CancelAfter(TimeSpan.FromMinutes(10));
                         var head = await ReadHead(stream, ct);
                         if (head == null) return;
                         var lines = head.Split("\r\n");
@@ -121,7 +133,9 @@ namespace NIsland.Services
                         var headers = lines.Skip(1).Where(l => l.Contains(':')).GroupBy(l => l[..l.IndexOf(':')].Trim().ToLowerInvariant())
                                            .ToDictionary(g => g.Key, g => g.First()[(g.First().IndexOf(':') + 1)..].Trim());
                         int len = headers.TryGetValue("content-length", out var cl) && int.TryParse(cl, out var n) ? n : 0;
-                        var body = len > 0 ? await ReadBody(stream, Math.Min(len, 4 * 1024 * 1024), ct) : "";
+                        // лишнее не обрезаем: хвост такого запроса разобрался бы как следующий запрос
+                        if (len is < 0 or > 4 * 1024 * 1024 || headers.ContainsKey("transfer-encoding")) return;
+                        var body = len > 0 ? await ReadBody(stream, len, ct) : "";
                         var (status, type, payload, extra) = await Route(req[0], req[1], headers, body);
                         var bytes = Encoding.UTF8.GetBytes(payload ?? "");
                         var sb = new StringBuilder($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 202 ? "Accepted" : status == 401 ? "Unauthorized" : status == 403 ? "Forbidden" : status == 405 ? "Method Not Allowed" : "Error")}\r\n");
@@ -168,7 +182,7 @@ namespace NIsland.Services
             if (p != "/mcp") return (404, "text/plain", "not found", null);
             // защита от DNS-rebinding: страница в браузере не должна достучаться до острова
             // (раньше «http://localhost.evil.com» проходил проверку StartsWith — теперь сравниваем сам хост)
-            if (h.TryGetValue("origin", out var origin) && origin != "null" && !IsLocalOrigin(origin))
+            if (h.TryGetValue("origin", out var origin) && !IsLocalOrigin(origin))
                 return (403, "text/plain", "forbidden origin", null);
             if (h.TryGetValue("host", out var host) && !IsLocalHost(host))
                 return (403, "text/plain", "forbidden host", null);
@@ -511,7 +525,7 @@ namespace NIsland.Services
                     // ссылки — уровень «Управление»; файлы и программы запускают код — только при уровне «Настройка острова»
                     bool web = Regex.IsMatch(t, @"^https?://", RegexOptions.IgnoreCase);
                     if (!web && S.McpLevel < 2) return "Открывать файлы и программы можно только с уровнем доступа «" + LevelName(2) + "». Ссылки https:// — можно";
-                    await Ui(() => SystemService.Run(t));
+                    await Ui(() => { if (web) SystemService.OpenWeb(t); else SystemService.Run(t); });
                     return "Открыто: " + t;
                 }),
             new("focus_window", "Окно на передний план", "Вывести на передний план окно, в заголовке которого есть этот текст.", 1, Schema(("title", "string", "часть заголовка", true)),

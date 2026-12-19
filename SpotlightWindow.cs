@@ -82,13 +82,10 @@ namespace NIsland
             _footer.Foreground = UI.Hex("#80FFFFFF");
             var footer = UI.Grid("*,a").M(18, 6, 18, 10).Add(_footer,
                 UI.Text("↑↓ выбрать · Enter открыть · Tab — спросить ИИ · Esc закрыть", 11, false, UI.Hex("#70FFFFFF")).At(0, 1));
-            var amoled = S.WindowTheme == "amoled";
             _card = new Border
             {
                 CornerRadius = new CornerRadius(18), Margin = new Thickness(24),
-                Background = new LinearGradientBrush(amoled ? Color.FromArgb(0xF4, 0, 0, 0) : Color.FromArgb(0xEE, 0x22, 0x22, 0x28),
-                                                     amoled ? Color.FromArgb(0xF4, 0, 0, 0) : Color.FromArgb(0xF2, 0x16, 0x16, 0x1B), 90),
-                BorderBrush = new LinearGradientBrush(Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF), 90),
+                Background = new SolidColorBrush(Color.FromArgb(0xF2, Looks.Bg.R, Looks.Bg.G, Looks.Bg.B)), BorderBrush = UI.Hex("#26FFFFFF"),
                 BorderThickness = new Thickness(1),
                 Effect = S.LiteMode ? null : new DropShadowEffect { BlurRadius = 40, ShadowDepth = 10, Opacity = 0.55, RenderingBias = RenderingBias.Performance },
                 Child = UI.Col(head, new Border { Height = 1, Background = UI.Hex("#18FFFFFF") }, _answer, _list.M(8, 6, 8, 0), footer),

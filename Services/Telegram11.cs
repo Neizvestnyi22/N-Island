@@ -143,7 +143,7 @@ namespace NIsland.Services
             if (exe == null) return (T("Защитник Windows не найден (может, стоит другой антивирус)"), false);
             return await Task.Run(() =>
             {
-                var psi = new System.Diagnostics.ProcessStartInfo(exe, "-Scan -ScanType 1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                var psi = new System.Diagnostics.ProcessStartInfo(NIsland.Core.Sys.Exe(exe), "-Scan -ScanType 1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 using var p = System.Diagnostics.Process.Start(psi);
                 var outp = p.StandardOutput.ReadToEndAsync();
                 if (!p.WaitForExit(40 * 60 * 1000)) { try { p.Kill(true); } catch { } return (T("Проверка Защитником не уложилась в 40 минут"), false); }

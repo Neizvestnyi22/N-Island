@@ -28,6 +28,9 @@ if (-not (Test-Path $eqFile) -or (Get-FileHash $eqFile -Algorithm SHA256).Hash -
     if ((Get-FileHash $eqFile -Algorithm SHA256).Hash -ne $eqSha) { Remove-Item $eqFile -Force; throw "Equalizer APO: SHA-256 не совпал — файл не тот" }
 }
 
+# Ядро на Rust собирает сам проект; в релизной сборке оно обязано быть, иначе пользователи молча получат медленный вариант.
+if ($Only -ne "x86" -and -not (Test-Path "$env:USERPROFILE\.cargo\bin\cargo.exe")) { throw "Нужен Rust: https://rustup.rs (ставится в папку пользователя)" }
+
 function Build($rid, $self, $suffix) {
     $out = "obj\dist-$rid$suffix"
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }

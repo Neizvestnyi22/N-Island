@@ -29,7 +29,7 @@ namespace NIsland.Services
         /// <summary>Последний виджет, открытый из меню /widgets, — его и обновляем при следующем выборе.</summary>
         long _menuWidget;
 
-        static string[] Cats() => WKinds.Where(k => k.Key != "menu").Select(k => k.Group).Distinct().ToArray();
+        string[] Cats() => WKinds.Where(Shown).Select(k => k.Group).Distinct().ToArray();
 
         readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> _hubPage = new();
         int HubPage(long msgId) => _hubPage.GetValueOrDefault(msgId, 0);
@@ -39,15 +39,16 @@ namespace NIsland.Services
         {
             var cats = Cats();
             bool root = cat < 0 || cat >= cats.Length;
-            var list = root ? Array.Empty<WKind>() : WKinds.Where(k => k.Group == cats[cat] && k.Key != "menu").ToArray();
+            var list = root ? Array.Empty<WKind>() : WKinds.Where(k => k.Group == cats[cat] && Shown(k)).ToArray();
+            int per = _asCard.Value ? 14 : 6;   // у сообщения нет предела высоты
             int count = root ? cats.Length : list.Length;
-            int pages = Math.Max(1, (count + 5) / 6);
+            int pages = Math.Max(1, (count + per - 1) / per);
             page = Math.Clamp(page, 0, pages - 1);
-            var d = Card("menu", root ? "🧩 Все виджеты" : "🧩 " + T(cats[cat]), (page + 1) + "/" + pages + " · " + T("↗ — отдельное сообщение"));
+            var d = Card("menu", root ? _asCard.Value ? "🧩 Все карточки" : "🧩 Все виджеты" : "🧩 " + T(cats[cat]), _asCard.Value ? pages > 1 ? (page + 1) + "/" + pages : null : (page + 1) + "/" + pages + " · " + T("↗ — отдельное сообщение"));
             var buttons = root
-                ? cats.Select((c, i) => Bt(T(c) + " · " + WKinds.Count(k => k.Group == c && k.Key != "menu"), "cat|" + i)).ToArray()
-                : list.Select(k => Bt(k.Name + (IsCard(k.Key) ? "" : " ↗"), "go|" + k.Key)).ToArray();
-            foreach (var pair in buttons.Skip(page * 6).Take(6).Chunk(2)) Btns(d, pair);
+                ? cats.Select((c, i) => Bt(T(c) + " · " + WKinds.Count(k => k.Group == c && Shown(k)), "cat|" + i)).ToArray()
+                : list.Select(k => Bt(k.Name + (_asCard.Value || IsCard(k.Key) ? "" : " ↗"), "go|" + k.Key)).ToArray();
+            foreach (var pair in buttons.Skip(page * per).Take(per).Chunk(2)) Btns(d, pair);
             if (pages > 1)
             {
                 var nav = new List<object[]>();
@@ -72,10 +73,11 @@ namespace NIsland.Services
             {
                 var n = JsonNode.Parse(st)!.AsObject();
                 var prev = stack[^1];
-                var label = prev == "menu" ? T("⬅ Все виджеты") : "⬅ " + (WK(prev)?.Name ?? T("Назад"));
+                var label = prev == "menu" ? T(_asCard.Value ? "⬅ Все карточки" : "⬅ Все виджеты") : "⬅ " + (WK(prev)?.Name ?? T("Назад"));
                 if (n["b"] is not JsonArray b) n["b"] = b = new JsonArray();
                 b.Add(new JsonArray(new JsonArray(Cut(label, 26), "nav")));
                 var s = n.ToJsonString(WidgetJson);
+                if (_asCard.Value) return s;
                 while (System.Text.Encoding.UTF8.GetByteCount(s) > 1000 && n["r"] is JsonArray r && r.Count > 1) { r.RemoveAt(r.Count - 1); s = n.ToJsonString(WidgetJson); }
                 return WidgetPolicy.FitState(s);
             }
@@ -131,7 +133,7 @@ namespace NIsland.Services
                     return Wrap(msgId, Fit(MenuState(_hubCat.GetValueOrDefault(msgId, -1), HubPage(msgId))));
                 case "go" when WK(arg) != null:
                 {
-                    if (IsCard(arg) && msgId != 0) return Morph(msgId, "menu", arg);
+                    if ((_asCard.Value ? HasCard(arg) && (WFlag(arg) is not { } gneed || Flag(gneed)) : IsCard(arg)) && msgId != 0) return Morph(msgId, "menu", arg);
                     var ok = await SendW(arg);
                     var d = MenuState(_hubCat.GetValueOrDefault(msgId, -1), HubPage(msgId));
                     d["e"] = ok ? T("🧩 Виджет — ниже в чате") : T("Виджеты недоступны в этом Telegram");
@@ -152,14 +154,14 @@ namespace NIsland.Services
         {
             int live; lock (_widgets) live = _widgets.Count(w => w.Value.Until > DateTime.Now);
             var cats = Cats();
-            var sb = new StringBuilder($"🧩 <b>{T(title ?? "Виджеты в чате")}</b>\n" +
-                T("Интерактивные мини-приложения прямо в сообщении (Bot API 10.4): нажимаешь — меняется на ПК, данные обновляются сами.") +
-                $"\n\n{T("Всего")}: {WKinds.Length} · {T("живых сейчас")}: {live} · /widget имя\n" +
-                T("Выбранный виджет обновляет последний открытый отсюда — новые сообщения не копятся (кроме ↗ — у них своё оформление)."));
-            var rows = new List<object[]> { Row(B("🧩 Все виджеты в одном", "wg:menu")) };
-            foreach (var ch in cats.Select((c, i) => B($"{T(c)} · {WKinds.Count(k => k.Group == c && k.Key != "menu")}", "wg:@c:" + i)).Chunk(2)) rows.Add(ch.ToArray());
+            var sb = new StringBuilder($"🧩 <b>{T(title ?? (WidgetsOn ? "Виджеты в чате" : "Карточки ПК"))}</b>\n" +
+                T(WidgetsOn ? "Интерактивные мини-приложения прямо в сообщении (Bot API 10.4): нажимаешь — меняется на ПК, данные обновляются сами." : "Живые сообщения: данные обновляются сами, кнопки управляют ПК.") +
+                $"\n\n{T("Всего")}: {WKinds.Count(Shown)} · {T("живых сейчас")}: {live} · /widget имя\n" +
+                T(WidgetsOn ? "Выбранный виджет обновляет последний открытый отсюда — новые сообщения не копятся (кроме ↗ — у них своё оформление)." : "Карточка открывается в этом же сообщении — чат не засоряется."));
+            var rows = new List<object[]> { Row(B(WidgetsOn ? "🧩 Все виджеты в одном" : "🧩 Все карточки в одной", "wg:menu")) };
+            foreach (var ch in cats.Select((c, i) => B($"{T(c)} · {WKinds.Count(k => k.Group == c && Shown(k))}", "wg:@c:" + i)).Chunk(2)) rows.Add(ch.ToArray());
             rows.Add(Row(B("🔄 Обновить живые", "wg:!ref"), B("⏹ Остановить обновления", "wg:!stop")));
-            rows.Add(Row(B("⬅️ Назад", "nav:main")));
+            rows.Add(Row(B("🎨 Вид сообщений", "nav:style"), B("⬅️ Назад", "nav:main")));
             return (sb.ToString(), K(rows.ToArray()));
         }
 
@@ -167,15 +169,20 @@ namespace NIsland.Services
         {
             var cats = Cats();
             if (ci < 0 || ci >= cats.Length) return WidgetsCats();
-            var list = WKinds.Where(k => k.Group == cats[ci] && k.Key != "menu").ToList();
-            var rows = list.Select(k => B(k.Name + (IsCard(k.Key) ? "" : " ↗"), "wg:" + k.Key)).Chunk(2).Select(c => c.ToArray()).ToList();
+            var list = WKinds.Where(k => k.Group == cats[ci] && Shown(k)).ToList();
+            var rows = list.Select(k => B(k.Name + (!WidgetsOn || IsCard(k.Key) ? "" : " ↗"), "wg:" + k.Key)).Chunk(2).Select(c => c.ToArray()).ToList();
             rows.Add(Row(B("⬅️ Категории", "wg:@c:-1"), B("🧩 Все в одном", "wg:menu")));
-            return ($"🧩 <b>{H(T(cats[ci]))}</b> · {list.Count}\n" + T("Нажми — виджет откроется (или обновится последний открытый отсюда)."), K(rows.ToArray()));
+            return ($"🧩 <b>{H(T(cats[ci]))}</b> · {list.Count}\n" + T(WidgetsOn ? "Нажми — виджет откроется (или обновится последний открытый отсюда)." : "Нажми — карточка откроется здесь же."), K(rows.ToArray()));
         }
 
         /// <summary>Виджет из меню /widgets: карточку — в последний виджет из меню (на месте), иначе новым сообщением.</summary>
-        async Task<string> OpenFromMenu(string kind)
+        async Task<string> OpenFromMenu(string kind, long msgId = 0)
         {
+            if (!WidgetsOn)
+            {
+                if (WFlag(kind) is { } fl && Need(fl) is { } no) return no;
+                return await CardInPlace(kind, msgId) || await SendCard(kind) ? "" : T("Для этого виджета карточки нет");
+            }
             long target = _menuWidget;
             string cur = null;
             if (target != 0) lock (_widgets) cur = _widgets.TryGetValue(target, out var w) ? w.Kind : null;
@@ -184,7 +191,7 @@ namespace NIsland.Services
                 try
                 {
                     var st = Morph(target, cur, kind);
-                    await Call("editMessageWidgetData", new { chat_id = V("chat"), message_id = target, chat_data = st });
+                    await PushTo(target, kind, () => st);
                     return T("🧩 Обновил виджет выше: ") + (WK(kind)?.Name ?? kind);
                 }
                 catch (TgError e) { Log.Info("telegram widget morph: " + e.Message); lock (_widgets) _widgets.Remove(target); _menuWidget = 0; }

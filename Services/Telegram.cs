@@ -51,8 +51,11 @@ namespace NIsland.Services
             new HubField("open_links", "Ссылки сразу открывать на ПК", "Прислал боту ссылку — она открывается в браузере ПК. Подозрительные (проверка на фишинг) — только после подтверждения. Нужно «Управление с телефона»", "bool", Required: false, Default: "1"),
             new HubField("events_widget", "Уведомления виджетом", "События ПК, вход и блокировка, лимиты, IP, загрузки, будильник, нагрузка — одним виджетом «🔔 События ПК»: важные приходят новым (со звуком, прежний убирается), тихие обновляют тот же. Тревоги защитника — всегда сообщением", "bool", Required: false, Default: "1"),
             new HubField("widgets_single", "Один виджет каждого вида", "Новый виджет заменяет прежний такой же — старое сообщение удаляется, чат не засоряется", "bool", Required: false, Default: "1"),
-            new HubField("widgets_default", "Отвечать виджетами", "Где можно — виджетом, а не сообщением: 64 команды без аргументов (/music, /weather, /todos, /timer, /vpn…) и 23 экрана меню (музыка, звук, экран, питание, сеть…). Если Telegram виджет не примет — обычное сообщение", "bool", Required: false, Default: "0"),
-            new HubField("rich", "Новое оформление сообщений", "Rich Messages из Bot API 10: заголовки, таблицы, ответы ИИ с разметкой. Если Telegram их не примет — обычный текст", "bool", Required: false, Default: "1"),
+            new HubField("widgets_default", "Отвечать виджетами", "Где можно — виджетом, а не сообщением: больше ста команд без аргументов (/music, /weather, /todos, /timer, /vpn…) и 23 экрана меню (музыка, звук, экран, питание, сеть…). Если Telegram виджет не примет — обычное сообщение", "bool", Required: false, Default: "0"),
+            new HubField("style", "Как отправлять сообщения", "Вид сообщений бота. Меняется и в самом боте: /style", "choice", Required: false, Default: "rich", Choices: Styles),
+            new HubField("btn_in", "Кнопки внутри сообщения", "Цветные кнопки прямо в пузыре (Bot API 10.3). Выключено — обычные кнопки под сообщением", "bool", Required: false, Default: "1"),
+            new HubField("topics", "Темы в чате", "События ПК, ИИ и экран — в отдельных ветках чата с ботом (Bot API 10.5)", "bool", Required: false, Default: "0"),
+            new HubField("react", "Реакции на команды", "👌 на команде — выполнено, 👀 — бот ещё работает", "bool", Required: false, Default: "1"),
             new HubField("kbd", "Кнопки внизу чата", "Пульт, Статус, Музыка, Экран, Окна, Блок", "bool", Required: false, Default: "1"),
             new HubField("quiet", "Тихие часы", "например 23-8 — сообщения в это время приходят без звука", Required: false),
         };
@@ -86,6 +89,14 @@ namespace NIsland.Services
         internal Task<string> TestCallback(string data) => Task.Run(() => Callback(data, 1));
 
         async Task<JsonElement> Call(string method, object body, CancellationToken ct = default)
+        {
+            if (Remote == null && _thread.Value > 0)
+                try { return await CallCore(method, Threaded(method, body), ct); }
+                catch (TgError e) when (ThreadGone(e.Message)) { }
+            return await CallCore(method, body, ct);
+        }
+
+        async Task<JsonElement> CallCore(string method, object body, CancellationToken ct)
         {
             if (Remote is { } rc)
             {
@@ -166,7 +177,11 @@ namespace NIsland.Services
             if (translate) html = Tr(html);
             silent |= QuietNow();
             // Bot API 10.1: rich-сообщение целиком (до 32 768 символов) с заголовками и таблицами
-            if (RichOn && html.Length < 30000 && await SendRich(new { html = ToRichHtml(html) }, keys, silent, replyTo) is long rid) return rid;
+            if (RichOn && html.Length < 30000)
+            {
+                var bubble = BubbleOn ? CardRenderer.Bubble(keys) : null;   // кнопки внутри пузыря (Bot API 10.3)
+                if (await SendRich(new { html = ToRichHtml(html) + bubble }, bubble != null ? null : keys, silent, replyTo) is long rid) return rid;
+            }
             html = Legacy(html);
             long id = 0;
             var parts = Split(html, 4000);
@@ -193,9 +208,11 @@ namespace NIsland.Services
         async Task Edit(long msgId, string html, object keys, bool recreate = true)
         {
             html = Tr(html);
+            ForgetCard(msgId);
             if (RichOn && html.Length < 30000)
             {
-                try { await Call("editMessageText", new { chat_id = V("chat"), message_id = msgId, rich_message = new { html = ToRichHtml(html) }, reply_markup = keys }); return; }
+                var bubble = BubbleOn ? CardRenderer.Bubble(keys) : null;
+                try { await Call("editMessageText", new { chat_id = V("chat"), message_id = msgId, rich_message = new { html = ToRichHtml(html) + bubble }, reply_markup = bubble != null ? null : keys }); return; }
                 catch (TgError e) when (e.Message.Contains("not modified")) { return; }
                 catch (TgError) { }   // сообщение было обычным или фото — правим текстом
             }
@@ -213,13 +230,24 @@ namespace NIsland.Services
             using var form = new MultipartFormDataContent { { new StringContent(V("chat")), "chat_id" } };
             if (caption != null) { form.Add(new StringContent(Legacy(Tr(caption))), "caption"); form.Add(new StringContent("HTML"), "parse_mode"); }
             if (keys != null) form.Add(new StringContent(JsonSerializer.Serialize(keys, JsonOpts)), "reply_markup");
+            if (_thread.Value > 0) form.Add(new StringContent(_thread.Value.ToString()), "message_thread_id");
             if (QuietNow()) form.Add(new StringContent("true"), "disable_notification");
             if(method=="sendDocument")form.Add(new StringContent("true"),"disable_content_type_detection");
             form.Add(file, field, fileName);
             if (TestSink != null) { TestSink(method, JsonSerializer.Serialize(new { file = fileName, caption, reply_markup = keys }, JsonOpts)); return 7; }
             using var resp = await Big.PostAsync(Api(method), form);
             var raw = await resp.Content.ReadAsStringAsync();
-            if (!resp.IsSuccessStatusCode) throw new TgError(Integrations.Snip(raw), (int)resp.StatusCode);
+            if (!resp.IsSuccessStatusCode)
+            {
+                if (_thread.Value > 0 && ThreadGone(raw))   // тему удалили — файл уходит в общий чат, как и текст
+                {
+                    var again = new ByteArrayContent(await file.ReadAsByteArrayAsync());
+                    again.Headers.ContentType = file.Headers.ContentType;
+                    _thread.Value = 0;
+                    return await Upload(method, field, again, fileName, caption, keys);
+                }
+                throw new TgError(Integrations.Snip(raw), (int)resp.StatusCode);
+            }
             using var document=JsonDocument.Parse(raw);
             if(!document.RootElement.TryGetProperty("ok",out var uploaded)||!uploaded.GetBoolean()||!document.RootElement.TryGetProperty("result",out var result)||!result.TryGetProperty("message_id",out var mid)||!mid.TryGetInt64(out var sentId))
                 throw new TgError("Не удалось подтвердить отправку файла. Проверь чат перед повтором.",(int)resp.StatusCode);
@@ -336,8 +364,8 @@ namespace NIsland.Services
 
         static readonly (string Cmd, string Desc)[] Commands =
         {
-            ("menu", "Пульт ПК кнопками"), ("widget", "Живой пульт-виджет в чате"), ("widgets", "Все виджеты (59)"), ("pet", "Персонаж острова в чате"), ("status", "Состояние ПК"), ("music", "Музыка и кнопки"), ("vol", "Громкость: /vol 40"),
-            ("screenshot", "Снимок экрана"), ("windows", "Открытые окна"), ("keys", "Клавиши и мышь"), ("type", "Напечатать текст на ПК"),
+            ("menu", "Пульт ПК кнопками"), ("rules", "Автоматика: макросы, повторы, события"), ("widgets", "Все карточки"), ("pet", "Персонаж острова в чате"), ("status", "Состояние ПК"), ("music", "Музыка и кнопки"), ("vol", "Громкость: /vol 40"),
+            ("screenshot", "Снимок экрана"), ("tap", "Нажать на экране ПК"), ("rec", "Видео экрана: /rec 15"), ("dl", "Скачать на ПК: /dl ссылка"), ("my", "Мои кнопки"), ("chart", "Графики"), ("style", "Вид сообщений"), ("windows", "Открытые окна"), ("keys", "Клавиши и мышь"), ("type", "Напечатать текст на ПК"),
             ("files", "Файлы на ПК"), ("search", "Найти файл: /search отчёт"), ("top", "Что грузит ПК"), ("power", "Питание: сон, выключение"),
             ("lock", "Заблокировать ПК"), ("sysinfo", "О компьютере"), ("ip", "IP, Wi-Fi и VPN"), ("weather", "Погода"),
             ("ttn", "Посылки Новой почты"), ("note", "В заметки: /note текст"), ("todo", "Задача: /todo текст"),
@@ -363,6 +391,7 @@ namespace NIsland.Services
             // уведомления — виджетом «🔔 События ПК» (тихие — правкой того же виджета), если виджеты недоступны — сообщением
             if (await PushEvent(e.Kind, Emoji(e.Kind), e.Title, e.Text, null, e.Kind is "track" or "notify")) { Status = "Отправлено " + DateTime.Now.ToString("HH:mm"); return; }
             var text = $"{Emoji(e.Kind)} <b>{H(e.Title)}</b>" + (e.Text != "" ? "\n" + H(e.Text) : "");
+            _thread.Value = await Topic("events");
             await Message(text, e.Kind == "track" ? MusicKeys() : null, silent: e.Kind is "track" or "notify");
             Status = "Отправлено " + DateTime.Now.ToString("HH:mm");
         }
@@ -379,13 +408,14 @@ namespace NIsland.Services
             ("📸 Экран", "screenshot"), ("🪟 Окна", "windows"), ("🔒 Блок", "lock"),
         };
 
-        static object ReplyKeys() => new
+        object ReplyKeys() => new
         {
             keyboard = new[]
             {
                 ReplyButtons.Take(3).Select(b => new { text = T(b.Label) }).ToArray(),
                 ReplyButtons.Skip(3).Select(b => new { text = T(b.Label) }).ToArray(),
-            },
+                My.TakeLast(3).Select(b => new { text = b.Label }).ToArray(),
+            }.Where(r => r.Length > 0).ToArray(),
             resize_keyboard = true,
             is_persistent = true,
         };
@@ -412,6 +442,7 @@ namespace NIsland.Services
             _loopTask = Task.Run(async () =>
             {
                 int fails = 0;
+                StartAuto(ct);  // макросы, повторы и события
                 HookPcSync();   // изменения на ПК сами обновляют виджеты и пульты в чате
                 try { await SetCommands();Greet(); }catch(Exception e){Log.Info("telegram init: "+e.Message);}
                 long.TryParse(St("offset"),out var offset);
@@ -522,6 +553,7 @@ namespace NIsland.Services
                 var data = Integrations.S(cq, "data");
                 App.Island?.MascotReact("curious", 1.2);   // нажали кнопку в Telegram
                 long msgId = cm.TryGetProperty("message_id", out var mi) ? mi.GetInt64() : 0;
+                _thread.Value = cm.TryGetProperty("message_thread_id", out var cth) && cth.TryGetInt64(out var cthId) ? cthId : 0;
                 string answer;
                 try { answer = await Callback(data, msgId); }
                 catch (Exception e) { answer = "⚠️ " + Cut(e.Message, 180); Log.Info("telegram button: " + e.Message); }
@@ -529,9 +561,12 @@ namespace NIsland.Services
                 return;
             }
             if (!u.TryGetProperty("message", out var m) || m.GetProperty("chat").GetProperty("id").ToString() != V("chat")) return;   // чужие чаты не слушаем
+            // вписан ID группы: события туда идут, но управлять ПК участники группы не могут — только личный чат владельца
+            if (!m.TryGetProperty("from", out var author) || !author.TryGetProperty("id", out var authorId) || authorId.ToString() != V("chat")) return;
             var text = Integrations.S(m, "text").Trim();
             App.Island?.MascotReact("wave", 1.6);   // пришла команда из Telegram — персонаж машет
             _lastMsgId = m.TryGetProperty("message_id", out var lm) ? lm.GetInt64() : 0;
+            _thread.Value = m.TryGetProperty("message_thread_id", out var th) && th.TryGetInt64(out var thId) ? thId : 0;   // ответ — в ту же тему
             if (await ForwardPicked(m, text)) return;
             if (text == "")
             {
@@ -549,7 +584,7 @@ namespace NIsland.Services
                 var cmd = (sp > 0 ? text[1..sp] : text[1..]).ToLowerInvariant();
                 if (cmd.Contains('@')) cmd = cmd[..cmd.IndexOf('@')];
                 var cargs = sp > 0 ? text[(sp + 1)..].Trim() : "";
-                var cres = await Command(cmd, cargs);
+                var cres = await Reacted(_lastMsgId, () => Command(cmd, cargs));
                 if (cres?.Html != null)
                 {
                     long mid = await Message(cres.Value.Html, cres.Value.Keys);
@@ -565,6 +600,9 @@ namespace NIsland.Services
                 return;
             }
             var btn = ReplyButtons.FirstOrDefault(b => b.Label == text || T(b.Label) == text);
+            // свои кнопки нижней клавиатуры (/my)
+            string mine; lock (_autoGate) mine = My.FirstOrDefault(b => b.Label == text)?.Line;
+            if (btn.Cmd == null && mine != null) { var rr = await Reacted(_lastMsgId, async () => (await RunLine(mine), (object)null)); if (rr?.Html is { Length: > 0 } rh) await Message(rh); return; }
             if (btn.Cmd != null) { var response=await Command(btn.Cmd, "");if(response?.Html!=null){long id=await Message(response.Value.Html,response.Value.Keys);if(MenuOfCommand(btn.Cmd) is {} mn)TrackMenu(mn,id);}return; }
             // ссылки: только ссылка — сразу открывается в браузере ПК (подозрительная — после подтверждения), в тексте — кнопки «Открыть на ПК»
             try { if (await HandleLinks(text)) return; } catch (Exception e) { Log.Info("telegram links: " + e.Message); }
@@ -583,6 +621,30 @@ namespace NIsland.Services
                 Notify("Telegram", text, link ? text : null);
                 Integrations.RaiseChanged();
             });
+        }
+
+        /// <summary>«+10», «-5», «40%» → значение 0…100; null — не число.</summary>
+        internal static int? Relative(string arg, int now)
+        {
+            arg = (arg ?? "").Trim().TrimEnd('%').Replace('−', '-');
+            if (!int.TryParse(arg, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var n)) return null;
+            return Math.Clamp(arg[0] is '+' or '-' ? now + n : n, 0, 100);
+        }
+
+        /// <summary>Реакция на команду: 👀 — ещё работает, 👌 — выполнено без текста, 🤷 — не вышло.</summary>
+        async Task<(string Html, object Keys)?> Reacted(long msgId, Func<Task<(string Html, object Keys)?>> run)
+        {
+            if (Remote != null || msgId <= 0 || !Flag("react")) return await run();
+            var work = run();
+            bool slow = await Task.WhenAny(work, Task.Delay(1500)) != work;
+            if (slow) _ = React(msgId, "👀");
+            try
+            {
+                var r = await work;
+                if (slow || r?.Html == null) _ = React(msgId, r?.Html == null ? "👌" : null);
+                return r;
+            }
+            catch { _ = React(msgId, "🤷"); throw; }
         }
 
         Task Reply((string Html, object Keys)? r) => r?.Html != null ? Message(r.Value.Html, r.Value.Keys) : Task.CompletedTask;
@@ -617,6 +679,9 @@ namespace NIsland.Services
                 case "menu": case "panel": case "pult": return await Menu("main");
                 case "help": return (HelpText(), K(Row(B("🎛 Открыть пульт", "nav:main"))));
                 case "settings": case "set": return await Menu("set");
+                case "style": case "view":
+                    if (arg != "" && Styles.Any(s => s.Key == arg.ToLowerInvariant())) { SetField(this, "style", arg.ToLowerInvariant()); _noRich = false; }
+                    return StyleMenu();
                 case "keyboard":
                     await Message("Кнопки внизу чата включены", ReplyKeys());
                     return null;
@@ -648,8 +713,7 @@ namespace NIsland.Services
                 case "vol": case "volume":
                     if (arg == "") return await Menu("sound");
                     if ((no = Need("control")) != null) return (no, null);
-                    if (!int.TryParse(arg.TrimEnd('%'), out var v)) return ("Напиши так: /vol 40", null);
-                    v = Math.Clamp(v, 0, 100);
+                    if (Relative(arg, (int)Math.Round(AudioService.I.Volume * 100)) is not int v) return ("Напиши так: /vol 40 или /vol +10", null);
                     int actual=await Ui(() => {AudioService.I.SetVolume(v / 100.0);return (int)Math.Round(AudioService.I.Volume*100);});
                     return ($"🔊 Громкость {actual}%", null);
                 case "mute":
@@ -669,12 +733,15 @@ namespace NIsland.Services
                 // --- экран
                 case "screenshot": case "screen": case "shot":
                     if ((no = Need("screen")) != null) return (no, null);
+                    // /screenshot 5s — снимок через 5 секунд, /screenshot all — все мониторы альбомом
+                    if (arg is "all" or "все") return await AllScreens();
+                    if (Regex.Match(arg, @"^(\d{1,2})\s*(s|с|сек)$") is { Success: true } dl) { await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, int.Parse(dl.Groups[1].Value)))); arg = ""; }
                     await Screenshot(arg is "win" or "window" or "окно" ? -1 : int.TryParse(arg, out var scr) ? scr : 0, arg == "png");
                     return null;
                 case "brightness": case "bri":
                     if (arg == "") return await Menu("screen");
                     if ((no = Need("control")) != null) return (no, null);
-                    if (!int.TryParse(arg.TrimEnd('%'), out var bri)) return ("Напиши так: /brightness 70", null);
+                    if (Relative(arg, SystemService.I.GetBrightness() ?? 50) is not int bri) return ("Напиши так: /brightness 70 или /brightness -20", null);
                     SystemService.I.SetBrightness(Math.Clamp(bri, 0, 100));
                     return ($"🔆 Яркость {Math.Clamp(bri, 0, 100)}%", null);
                 case "monitor":
@@ -716,7 +783,13 @@ namespace NIsland.Services
                 case "key": case "hotkey":
                     if ((no = Need("input")) != null) return (no, null);
                     if (arg == "") return ("Напиши так: /key ctrl+c  ·  /key alt+tab  ·  /key f5", null);
-                    return (PcControl.Hotkey(arg) is { } kerr ? "⚠️ " + H(kerr) : "⌨️ Нажато: " + H(arg), null);
+                    // несколько сочетаний подряд: /key ctrl+a ctrl+c
+                    foreach (var combo in Regex.Replace(arg, @"\s*\+\s*", "+").Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries).Take(12))
+                    {
+                        if (PcControl.Hotkey(combo) is { } kerr) return ("⚠️ " + H(kerr), null);
+                        await Task.Delay(60);
+                    }
+                    return ("⌨️ Нажато: " + H(arg), null);
                 case "type":
                     if ((no = Need("input")) != null) return (no, null);
                     if (arg == "") { Await("type"); return ($"⌨️ Напиши текст — он напечатается в активном окне ({H(Cut(PcControl.ActiveTitle(), 60))}). «отмена» — передумал", null); }
@@ -893,6 +966,7 @@ namespace NIsland.Services
                     return (await Shell(cmd == "ps", arg), null);
                 default:
                     if (cmd is "widget" or "widgets" or "pet") return await WidgetsCommand(cmd, arg);
+                    if (await Command8(cmd, arg) is { } r8) return r8;
                     if (await Command7(cmd, arg) is { } r7) return r7;
                     if (Commands7.Any(c => c.Cmd == cmd)) return null;   // снимок уже отправлен
                     if (await Command6(cmd, arg) is { } r6) return r6;
@@ -911,39 +985,26 @@ namespace NIsland.Services
         string HelpText()
         {
             string Lock(string flag) => Flag(flag) ? "" : " 🔐";
-            return "<b>N-Island — пульт ПК</b>\n/menu — всё кнопками\n\n" +
-                   "<b>Состояние</b>\n/status · /top · /sysinfo · /disk · /battery · /wifi · /ip · /ping\n\n" +
-                   "<b>Музыка и звук</b>" + Lock("control") + "\n/music · /play /pause /next /prev · /vol 40 · /mute · /mic · /eq bass · /lyrics\n\n" +
-                   "<b>Экран</b>\n/screenshot (1, 2, win, png)" + Lock("screen") + " · /brightness 70 · /monitor off · /theme · картинка с подписью /wallpaper\n\n" +
-                   "<b>Окна и программы</b>" + Lock("apps") + "\n/windows · /kill имя · /open notepad · /url сайт\n\n" +
-                   "<b>Клавиатура и мышь</b>" + Lock("input") + "\n/keys · /mouse · /key ctrl+c · /type текст\n\n" +
-                   "<b>Файлы</b>" + Lock("files") + "\n/files · /search имя · /ls папка · /get путь · пришли файл — сохранится на ПК\n\n" +
-                   "<b>Питание</b>" + Lock("power") + "\n/lock · /sleep · /hibernate · /restart · /shutdown · /shutdown 30 · /logoff · /cancel\n\n" +
-                   "<b>Полезное</b>\n/note · /todo · /remind 30 текст · /remind 18:30 текст · /timer 10 · /clip · /copy · /say · /speak · /find · /cam · /where" +
-                   "\n/weather · /ttn · /ai вопрос · /mode · /dnd · /awake · /ram · /dns\n\n" +
-                   "<b>Консоль и ИИ-агенты</b>" + Lock("shell") + "\n/cmd ipconfig · /ps Get-Date · /agents · /agent задание (Claude Code, Codex…)\n\n" +
-                   "<b>✨ Новое</b>\n/do громкость 30 и выключи экран — умная команда обычными словами\n/now — трек с обложкой · /live — живая панель · /watch — живой экран" + Lock("screen") + " · /scene — сценарии\n" +
-                   "/in 10m /lock · /at 23:30 /shutdown 1 · /jobs · /cliphist · /history · /health · /av\n" +
-                   "/tr en текст · /calc 2*21 · /qr текст · /speed · /radio · /wake MAC · /startup · /pin · /seek 1:30 · /shuffle · /repeat\n" +
-                   "🎙 Голосовое боту — прозвучит на ПК (с подписью /save — сохранится файлом)\n\n" +
-                   "<b>🧰 Ещё 66 команд</b>\n" +
-                   "Система: /cpu · /mem · /gpu · /idle · /active · /monitors · /ports · /conns · /usb · /eject E · /bin · /temp · /cleantemp · /boot · /pending · /update · /service имя · /bathealth · /diskhealth · /flushdns · /netusage · /wifiscan · /lan\n" +
-                   "Сайты: /http сайт · /ssl · /whois · /dig · /ipinfo IP · /link ссылка · /trace · /port хост 443 · /unshort\n" +
-                   "Утилиты: /conv 100 usd uah · /wiki · /clock Tokyo · /days 31.12 · /moon · /sun · /tomorrow · /password · /uuid · /hash · /b64 · /roll · /coin · /sw · /pomo · /sleeptimer 30 · /water\n" +
-                   "Дела: /notes · /todos · /done 2 · /deltodo 2 · /notif · /clipclear\n" +
-                   "Окна и звук: /close · /maximize · /minimize · /minall · /appvol · /volup · /voldown · /like · /desklyrics · /viz · /mascot · /icons · /restartapp\n\n" +
-                   "<b>🧭 Браузер</b>\nПришли ссылку — откроется на ПК · /browser — пульт · /tabs — вкладки · /tab next · /back · /reload · /web котики · /incognito сайт · /links · /fav · /scroll down · /zoom in\n" +
-                   "/pagefind слово · /typein текст · /pageshot · /pagelink · /summary — кратко о странице · /fromclip · /video ff · /closebrowser\n\n" +
-                   "<b>📊 Отслеживание</b>\n/screentime · /week · /sessions · /batlog · /traffic · /wifilog · /usblog · /iplog · /downloads · /notifstats · /speedlog · /temps · /ramtop · /timeline · /report 21:00\n\n" +
-                   "<b>🎛 Контроль</b>\n/limits · /limit chrome 120 · /focusmode 25 · /watchproc steam · /alarm 07:30 Подъём · /alarms · /miclevel 70 · /wallnext · /awakefor 2 · /loadalert cpu 90 · /fixes\n" +
-                   "/prayer · /agenda · /shelf · /news · /privacy · /cleanscan\n\n" +
-                   "<b>🧩 " + T("Виджеты Telegram") + "</b>\n/widgets · " + WKinds.Length + " · /widget counter · /widget player · /widget timer · /pet\n\n" +
-                   "<b>🖥 Программы и Windows</b>\n" +
-                   "/installed · /appinfo имя · /launch · /quit · /relaunch · /focus · /hang · /freeze · /unfreeze · /priority · /appmute · /appcpu · /autostart · /uninstall\n" +
-                   "/upgrades · /upgrade id · /wsearch · /winstall id · /winset · /project · /layout · /caps · /saver · /emptybin · /recent · /printers · /printq\n" +
-                   "/events · /crashes · /bsod · /hotfix · /firewall · /wdstatus · /users · /shares · /drivers · /usbdev · /audiodev · /outdev · /batreport · /clipimg · /sysreport\n" +
-                   "Wi-Fi: /wifihealth · /wifiq · /channels · /reconnect · /forget сеть · /router\n\n" +
-                   "/settings — что присылать на телефон\n🔐 — выключено, включается только на ПК";
+            // каждый раздел сворачивается: вся справка помещается на экран телефона
+            static string Sec(string title, string body) => "<details><summary>" + T(title) + "</summary>" + string.Join("\n", body.Split('\n').Select(T)) + "</details>\n";
+            return "📖 <b>N-Island — пульт ПК</b>\n/menu — всё кнопками · /style — вид сообщений\n\n" +
+                   Sec("✨ Новое в 2.6", "/macro кино = /vol 30; /dnd — цепочка команд\n/every 08:00 /weather — повторять\n/when battery &lt; 20 /saver — по событию\n/tap — нажать на экране ПК\n/rec 15 — видео экрана\n/shots — снимки всех мониторов\n/ocr — текст с экрана\n/dl ссылка — скачать на ПК\n/du папка — что занимает место\n/askpc вопрос — спросить того, кто за ПК\n/chart — график нагрузки, сети, погоды\n/my — свои кнопки\n/diag — проверка бота") +
+                   Sec("📊 Состояние", "/status · /top · /sysinfo · /disk · /battery · /wifi · /ip · /ping\n/cpu · /mem · /gpu · /temps · /health · /uptime · /idle · /active") +
+                   Sec("🎵 Музыка и звук" + Lock("control"), "/music · /now · /play /pause /next /prev · /seek 1:30 · /shuffle · /repeat · /like\n/vol 40 · /vol +10 · /mute · /mic · /mixer · /appvol · /eq bass · /lyrics · /history") +
+                   Sec("🖥 Экран" + Lock("screen"), "/screenshot (1, 2, win, png, all, 5s) · /shots · /rec 15 · /watch · /tap · /ocr\n/brightness 70 · /brightness -20 · /monitor off · /theme · картинка с подписью /wallpaper") +
+                   Sec("🪟 Окна и программы" + Lock("apps"), "/windows · /kill имя · /open notepad · /url сайт · /close · /maximize · /minimize · /minall\n/installed · /appinfo имя · /launch · /quit · /relaunch · /focus · /hang · /freeze · /unfreeze · /priority · /appmute · /appcpu · /autostart · /uninstall\n/upgrades · /upgrade id · /wsearch · /winstall id") +
+                   Sec("⌨️ Клавиатура и мышь" + Lock("input"), "/keys · /mouse · /tap · /key ctrl+a ctrl+c · /type текст · /caps · /layout") +
+                   Sec("📁 Файлы" + Lock("files"), "/files · /search имя · /ls папка · /get путь (папка придёт архивом) · /du папка · /dl ссылка\nпришли файл — сохранится на ПК") +
+                   Sec("⚡ Питание" + Lock("power"), "/lock · /sleep · /hibernate · /restart · /shutdown · /shutdown 30 · /logoff · /cancel") +
+                   Sec("🤖 Автоматика", "/rules · /macro · /every · /when · /my\n/in 10m /lock · /at 23:30 /shutdown 1 · /jobs · /scene — сценарии\n/do громкость 30 и выключи экран — обычными словами") +
+                   Sec("🧭 Браузер", "Пришли ссылку — откроется на ПК\n/browser · /tabs · /tab next · /back · /reload · /web котики · /incognito сайт · /links · /fav · /scroll down · /zoom in\n/pagefind слово · /typein текст · /pageshot · /pagelink · /summary · /fromclip · /video ff · /closebrowser") +
+                   Sec("🧰 Полезное", "/note · /notes · /todo · /todos · /done 2 · /remind 30 текст · /remind 18:30 текст · /timer 10 · /pomo · /sw · /alarm 07:30 Подъём\n/clip · /copy · /cliphist · /say · /speak · /askpc · /find · /cam · /where · /weather · /ttn · /mode · /dnd · /awake · /ram · /dns\n/tr en текст · /calc 2*21 · /conv 100 usd uah · /qr текст · /wiki · /clock Tokyo · /days 31.12 · /moon · /sun · /password · /uuid · /hash · /b64 · /roll · /coin\n🎙 Голосовое боту — прозвучит на ПК") +
+                   Sec("📈 Отслеживание", "/screentime · /week · /sessions · /batlog · /traffic · /wifilog · /usblog · /iplog · /downloads · /notifstats · /speedlog · /ramtop · /timeline · /chart · /report 21:00\n/limits · /limit chrome 120 · /focusmode 25 · /watchproc steam · /loadalert cpu 90 · /awakefor 2 · /privacy · /cleanscan · /agenda · /news") +
+                   Sec("🌐 Сеть и сайты", "/speed · /radio · /wifihealth · /wifiq · /channels · /wifiscan · /reconnect · /forget сеть · /router · /lan · /wake MAC · /ports · /conns\n/http сайт · /ssl · /whois · /dig · /ipinfo IP · /link ссылка · /trace · /port хост 443 · /unshort") +
+                   Sec("🛠 Windows", "/av · /winset · /project · /saver · /emptybin · /recent · /printers · /printq · /events · /crashes · /bsod · /hotfix · /firewall · /wdstatus · /users · /shares · /drivers · /usbdev · /audiodev · /outdev · /batreport · /sysreport · /startup · /service имя · /cleantemp") +
+                   Sec("🧠 ИИ и консоль" + Lock("shell"), "/ai вопрос · /model · /agents · /agent задание (Claude Code, Codex…)\n/cmd ipconfig · /ps Get-Date") +
+                   Sec("🧩 Карточки", "/widgets — все · /widget player · /widget timer · /pet") +
+                   "\n<i>/settings — что присылать на телефон · 🔐 — включается только на ПК</i>";
         }
 
         // ------------------------------------------------------------------
@@ -963,10 +1024,14 @@ namespace NIsland.Services
                           Row(B("⚙️ Система", "nav:sys"), B("⚡ Питание", "nav:power"), B("🌐 Сеть", "nav:net")),
                           Row(B("🧰 Полезное", "nav:tools"), B("🧠 ИИ", "nav:ai"), B("🎬 Сценарии", "nav:scenes")),
                           Row(B("📡 Живая панель", "do2:live"), B("✨ Ещё", "nav:more"), B("🔧 Настройки", "nav:set")),
-                          Row(B("🎲 Игры", "game:menu")),
-                          Row(B("🧩 Виджеты", "nav:widgets"), B("🧭 Браузер", "nav:browser"), B("🔄 Обновить", "nav:main"))));
+                          Row(B("⚡ Автоматика", "nav:auto"), B("⭐ Моё", "nav:my"), B("🎲 Игры", "game:menu")),
+                          Row(B("🧩 Карточки", "nav:widgets"), B("🧭 Браузер", "nav:browser"), B("🔄 Обновить", "nav:main"))));
                 case "widgets":
                     return WidgetsMenu();
+                case "style":
+                    return StyleMenu();
+                case "auto": return AutoMenu();
+                case "my": return MyMenu(false);
                 case "browser":
                     return (await BrowserPanel(), BrowserKeys());
 
@@ -1208,7 +1273,8 @@ namespace NIsland.Services
                     var rows = Grid(Integrations.EventKinds.Select(k => B((ev.Contains(k.Key) ? "✅ " : "▫️ ") + k.Name, "ev:" + k.Key)), 2).ToList();
                     rows.Add(Row(B((Flag("boot") ? "✅" : "▫️") + " ПК включился", "fl:boot"), B((Flag("unlock") ? "✅" : "▫️") + " Вход и разблокировка", "fl:unlock")));
                     rows.Add(Row(B((Flag("aitext") ? "✅" : "▫️") + " Текст → ИИ", "fl:aitext"), B((Flag("kbd") ? "✅" : "▫️") + " Кнопки внизу", "fl:kbd")));
-                    rows.Add(Row(B("🔐 Разрешения", "nav:perm"), B("⬅️ Назад", "nav:main")));
+                    rows.Add(Row(B("🎨 Вид сообщений", "nav:style"), B("🔐 Разрешения", "nav:perm")));
+                    rows.Add(Row(B("⬅️ Назад", "nav:main")));
                     return ("🔧 <b>Что присылать на телефон</b>\nНажми, чтобы включить или выключить" +
                             (V("quiet") is { Length: > 0 } q ? $"\n🌙 Тихие часы: {H(q)}" : ""), K(rows.ToArray()));
                 }
@@ -1246,6 +1312,7 @@ namespace NIsland.Services
         async Task<string> Callback(string data, long msgId)
         {
             if (string.IsNullOrEmpty(data) || data == "noop") return "";
+            if (data.StartsWith("cw:", StringComparison.Ordinal)) return await CardTap(data[3..], msgId);   // у карточек «|» — часть операции
             string back = null;
             int bar = data.IndexOf('|');
             if (bar > 0) { back = data[(bar + 1)..]; data = data[..bar]; }
@@ -1271,12 +1338,14 @@ namespace NIsland.Services
             {
                 case "nav":
                 {
-                    if (await MenuAsWidget(rest)) return "🧩";
+                    if (await MenuAsWidget(rest, msgId)) return "";
                     var (h, k) = await Menu(rest);
                     await Edit(msgId, h, k);
                     TrackMenu(rest, msgId);
                     return "";
                 }
+                case "st": return await StyleTap(rest, msgId);
+                case "pc2": return await Tap8(rest, msgId);
                 case "status!":
                     await Edit(msgId, await Task.Run(StatusText), K(Row(B("🔄 Обновить", "status!"), B("🎛 Пульт", "nav:main"))));
                     return "";

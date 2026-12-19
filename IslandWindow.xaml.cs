@@ -103,6 +103,7 @@ namespace NIsland
         public IslandWindow()
         {
             InitializeComponent();
+            FontFamily = Looks.Font;
             Width = WinW;
             Height = WinH;
             _bg = new LinearGradientBrush(new GradientStopCollection { _s1, _s2 }, new Point(0, 0), new Point(1, 1));
@@ -390,7 +391,7 @@ namespace NIsland
             };
             t.SleepFired += () =>
             {
-                if (MediaService.I.IsPlaying) MediaService.I.TogglePlay();
+                _ = MediaRules.FadeAndPause();
                 Toast("", "Сон: музыка на паузе", "Спокойной ночи");
             };
 
@@ -843,7 +844,7 @@ namespace NIsland
             else
             {
                 PageTitle.Text = Current?.Title ?? "";
-                PageTitle.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                if (S.TitleAccent) PageTitle.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); else PageTitle.Foreground = Brushes.White;
                 PageTitle.Cursor = null;
                 PageTitle.ToolTip = null;
             }
@@ -875,6 +876,17 @@ namespace NIsland
         void RenderDots(bool icons)
         {
             Dots.Children.Clear();
+            if (S.PageMarks == "none" && !icons) return;
+            // «линия»: тонкая дорожка, на ней — где мы среди страниц
+            if (S.PageMarks == "line" && !(icons && S.PageIcons) && _pages.Count > 1)
+            {
+                double part = Math.Max(10, 84.0 / _pages.Count);
+                var track = new Grid { Width = 84, Height = 16, Background = Brushes.Transparent };
+                track.Children.Add(new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)) });
+                track.Children.Add(new Border { Height = 3, Width = part, CornerRadius = new CornerRadius(1.5), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness((84 - part) * _idx / (_pages.Count - 1), 0, 0, 0) });
+                Dots.Children.Add(track);
+                return;
+            }
             // страниц бывает 20+: точками показываем окно из 9 вокруг текущей, крайние меньше (как в iOS); иконки при наведении — все
             const int Win = 9;
             bool window = !(icons && S.PageIcons) && _pages.Count > Win;
@@ -1179,6 +1191,7 @@ namespace NIsland
                 ActImageBrush.ImageSource = null;
             }
             if (!GlassNow) DropGlass();
+            BuildLens();
         }
 
         int Px(double v) => (int)Math.Round(v * _dpi);
@@ -1254,6 +1267,7 @@ namespace NIsland
                 _glassW = w - 2 * (BubW + BubGap + 24);
                 _glassAt = DateTime.Now;
                 _blur = true;
+                if (!_ticking) BuildLens();
             }
             catch (Exception e) { Log.Error(e); }
         }
@@ -1364,18 +1378,17 @@ namespace NIsland
             else if (S.RightSlot != "auto") text = S.RightSlot switch
             {
                 "battery" => sys.HasBattery ? (sys.Charging ? "⚡" : "") + sys.BatteryPercent + "%" : "",
-                "weather" => WeatherService.Cached is { } ww ? $"{WeatherService.Describe(ww.Code).Icon} {Math.Round(ww.Temp)}°" : "",
+                "weather" => WeatherService.Cached is { } ww ? $"{WeatherService.Describe(ww.Code).Icon} {Wx.T(ww.Temp)}" : "",
                 "net" => "↓" + NetSpeed.Fmt(NetSpeed.Down),
                 "date" => DateTime.Now.ToString("d MMM", Fmt.Ru).Replace(".", ""),
                 "ram" => SystemService.I.RamPercent() + "% ОЗУ",
                 _ => "",
             };
-            else if (S.WeatherInNotch && WeatherService.Cached is { } w) text = $"{WeatherService.Describe(w.Code).Icon} {Math.Round(w.Temp)}°";
+            else if (S.WeatherInNotch && WeatherService.Cached is { } w) text = $"{WeatherService.Describe(w.Code).Icon} {Wx.T(w.Temp)}";
             else if (S.NetInNotch) text = "↓" + NetSpeed.Fmt(NetSpeed.Down);
             else text = sys.HasBattery && S.ShowBattery ? (sys.Charging ? "⚡" : "") + sys.BatteryPercent + "%" : "";
             if (S.Mode == "minimal" && !c.InCall && !t.Running) text = "";
             if (S.VpnInNotch && Vpn.Active && S.Mode != "minimal") text = "🔒 " + text;
-            // идёт воздушная тревога в «моём месте» — красный значок, пока не будет отбоя
             ColRight.Text = text;
             if (color is Color col) ColRight.Foreground = new SolidColorBrush(col);
             else ColRight.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
@@ -1449,7 +1462,7 @@ namespace NIsland
             var sys = SystemService.I;
             HeadBattery.Text = sys.HasBattery && S.ShowBattery ? (sys.Charging ? "⚡" : "") + sys.BatteryPercent + "%" : "";
             if (S.NetInNotch || S.RightSlot == "net" || (Current?.Key == "quick" && _mode == Mode.Expanded)) NetSpeed.Sample();
-            HeadExtra.Text = WeatherService.Cached is { } w ? $"{WeatherService.Describe(w.Code).Icon} {Math.Round(w.Temp)}°" : "";
+            HeadExtra.Text = WeatherService.Cached is { } w ? $"{WeatherService.Describe(w.Code).Icon} {Wx.T(w.Temp)}" : "";
             UpdateRight();
             UpdateNotchProgress();
             if (CallService.I.InCall && _mode == Mode.Expanded) UpdateTitle();
@@ -1702,7 +1715,21 @@ namespace NIsland
                     Apply();
                     break;
                 case nameof(Settings.LiquidRefract):
+                case nameof(Settings.LensDispersion):
+                case nameof(Settings.LensDepth):
+                case nameof(Settings.LensLight):
                     Apply();
+                    break;
+                case nameof(Settings.UiFont):
+                    FontFamily = Looks.Font;
+                    break;
+                case nameof(Settings.PageMarks):
+                case nameof(Settings.TitleAccent):
+                    UpdateTitle();
+                    RenderDots(false);
+                    break;
+                case nameof(Settings.TempUnit):
+                    UpdateCollapsed();
                     break;
                 case nameof(Settings.IslandGlint):
                 case nameof(Settings.BeatRim):

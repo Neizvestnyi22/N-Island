@@ -232,7 +232,7 @@ namespace NIsland.Services
         //  Что занимает диск
         // ------------------------------------------------------------------
 
-        static long DirSize(string dir, int maxMs, out bool partial)
+        internal static long DirSize(string dir, int maxMs, out bool partial)
         {
             long sum = 0;
             partial = false;
@@ -241,6 +241,7 @@ namespace NIsland.Services
             {
                 // облачные заглушки (Google Drive, OneDrive) показывают полный размер, но места на диске не занимают
                 var skip = FileAttributes.ReparsePoint | FileAttributes.Offline | (FileAttributes)0x40000 | (FileAttributes)0x400000;
+                if (Rust.DirSize(dir, skip, true, maxMs, out var t)) { partial = t.Partial != 0; return t.Bytes; }
                 foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = skip }))
                 {
                     // большие разрежённые файлы (кэши, диски виртуальных машин) реально занимают меньше, чем их «длина»

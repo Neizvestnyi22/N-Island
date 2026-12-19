@@ -248,6 +248,9 @@ namespace NIsland.Services
         public int Code;
         public List<(DateTime Day, double Max, double Min, int Code)> Days = new();
         public DateTime At;
+        /// <summary>На сколько часы города отличаются от часов ПК: прогноз приходит в местном времени города.</summary>
+        public TimeSpan Shift;
+        public DateTime Now => DateTime.Now + Shift;
         // 1.7: подробности
         public double Gusts, Pressure, Precip;
         public bool IsDay = true;
@@ -259,7 +262,8 @@ namespace NIsland.Services
         public int? Aqi;
         public double? Pm25;
         // 1.8: ещё подробности
-        public double DewPoint, Visibility = -1, Cloud;
+        public double DewPoint, Visibility = -1, Cloud, WindDir;
+        public double? YesterdayMax;
         public List<double> DayGust = new(), DayPrecip = new();
         /// <summary>Пыльца, зёрен/м³ (только Европа): берёза, злаки, амброзия, ольха, полынь.</summary>
         public Dictionary<string, double> Pollen = new();
@@ -376,10 +380,10 @@ namespace NIsland.Services
                 var (lat, lon, name) = geo.Value;
                 var url = string.Format(CultureInfo.InvariantCulture,
                     "https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}" +
-                    "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,weather_code,surface_pressure,precipitation,is_day,dew_point_2m,visibility,cloud_cover" +
+                    "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,weather_code,surface_pressure,precipitation,is_day,wind_direction_10m,dew_point_2m,visibility,cloud_cover" +
                     "&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=25" +
                     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max,wind_gusts_10m_max,precipitation_sum" +
-                    "&minutely_15=precipitation&forecast_minutely_15=9&timezone=auto&forecast_days=7&wind_speed_unit=ms",
+                    "&minutely_15=precipitation&forecast_minutely_15=9&timezone=auto&past_days=1&forecast_days=7&wind_speed_unit=ms",
                     lat, lon);
                 var aqTask = AirQuality(lat, lon);
                 using var d = JsonDocument.Parse(await Http.GetStringAsync(url));
@@ -396,9 +400,14 @@ namespace NIsland.Services
                     Code = cur.GetProperty("weather_code").GetInt32(),
                     At = DateTime.Now,
                 };
+                if (d.RootElement.TryGetProperty("utc_offset_seconds", out var off) && off.TryGetInt32(out int offSec))
+                    w.Shift = TimeSpan.FromSeconds(offSec) - TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
                 var daily = d.RootElement.GetProperty("daily");
                 var times = daily.GetProperty("time");
-                for (int i = 0; i < times.GetArrayLength(); i++)
+                // первый день — вчерашний: нужен только для «теплее, чем вчера»
+                int first = times.GetArrayLength() > 7 ? 1 : 0;
+                if (first == 1) w.YesterdayMax = Num(daily, "temperature_2m_max", 0);
+                for (int i = first; i < times.GetArrayLength(); i++)
                 {
                     w.Days.Add((DateTime.Parse(times[i].GetString(), CultureInfo.InvariantCulture),
                         daily.GetProperty("temperature_2m_max")[i].GetDouble(),
@@ -412,12 +421,13 @@ namespace NIsland.Services
                 w.DewPoint = Num(cur, "dew_point_2m");
                 w.Visibility = cur.TryGetProperty("visibility", out var vis) && vis.ValueKind == JsonValueKind.Number ? vis.GetDouble() / 1000 : -1;
                 w.Cloud = Num(cur, "cloud_cover");
+                w.WindDir = Num(cur, "wind_direction_10m");
                 w.Gusts = Num(cur, "wind_gusts_10m");
                 w.Pressure = Num(cur, "surface_pressure") * 0.750062;   // гПа → мм рт. ст.
                 w.Precip = Num(cur, "precipitation");
                 w.IsDay = Num(cur, "is_day") > 0.5 || !cur.TryGetProperty("is_day", out _);
-                if (daily.TryGetProperty("sunrise", out var sr) && DateTime.TryParse(sr[0].GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var r0)) w.Sunrise = r0;
-                if (daily.TryGetProperty("sunset", out var ss) && DateTime.TryParse(ss[0].GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var s0)) w.Sunset = s0;
+                if (daily.TryGetProperty("sunrise", out var sr) && DateTime.TryParse(sr[first].GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var r0)) w.Sunrise = r0;
+                if (daily.TryGetProperty("sunset", out var ss) && DateTime.TryParse(ss[first].GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var s0)) w.Sunset = s0;
                 if (d.RootElement.TryGetProperty("hourly", out var hourly))
                 {
                     var ht = hourly.GetProperty("time");
@@ -509,6 +519,39 @@ namespace NIsland.Services
             return (d > 0 ? $"Завтра теплее на {Math.Round(d)}°" : $"Завтра холоднее на {Math.Round(-d)}°") + rain;
         }
 
+        /// <summary>Сравнение с вчерашним днём (null — почти так же или неизвестно).</summary>
+        public static string VersusYesterday(WeatherNow w)
+        {
+            if (w?.YesterdayMax is not double y || w.Days.Count == 0) return null;
+            double d = w.Days[0].Max - y;
+            return Math.Abs(d) < 2 ? "Почти как вчера" : d > 0 ? $"Теплее, чем вчера, на {Math.Round(d)}°" : $"Холоднее, чем вчера, на {Math.Round(-d)}°";
+        }
+
+        /// <summary>Лучшее время выйти: самый приятный двухчасовой промежуток до конца дня (сухо, слабее осадки, ближе к 20°). Вечером и ночью — null.</summary>
+        public static string BestWalk(WeatherNow w)
+        {
+            if (w == null) return null;
+            var now = w.Now;
+            var h = w.Hours.Where(x => x.T > now.AddMinutes(-30) && x.T.Date == now.Date && x.T.Hour is >= 8 and <= 21).ToList();
+            if (h.Count < 4 || h.Max(x => x.Rain) < 30) return null;   // весь день сухо — выбирать нечего
+            int best = -1; double score = double.MaxValue;
+            for (int i = 0; i + 1 < h.Count; i++)
+            {
+                double s = h[i].Rain + h[i + 1].Rain + Math.Abs((h[i].Temp + h[i + 1].Temp) / 2 - 20) * 1.5 + (h[i].Code >= 95 || h[i + 1].Code >= 95 ? 200 : 0);
+                if (s < score) { score = s; best = i; }
+            }
+            if (best < 0 || h[best].Rain >= 50) return null;
+            return $"Лучше выйти с {h[best].T:HH:mm} до {h[best].T.AddHours(2):HH:mm}";
+        }
+
+        /// <summary>Убрать значок-эмодзи в начале строки: на самой странице погоды он лишний.</summary>
+        public static string NoEmoji(string s)
+        {
+            int i = 0;
+            while (i < (s ?? "").Length && !char.IsLetterOrDigit(s[i])) i++;
+            return i == 0 ? s : s[i..];
+        }
+
         // другие города — свой маленький кэш, основной город не трогаем
         static readonly Dictionary<string, (DateTime At, double Temp, int Code, string Name)> Others = new(StringComparer.OrdinalIgnoreCase);
 
@@ -544,7 +587,7 @@ namespace NIsland.Services
         {
             if (w?.Minutes == null || w.Minutes.Count == 0) return null;
             string what = w.Temp <= 0 ? "Снег" : "Дождь";
-            var now = DateTime.Now;
+            var now = w.Now;
             var next = w.Minutes.Where(m => m.T.AddMinutes(15) > now).ToList();
             if (next.Count == 0) return null;
             bool wetNow = next[0].Mm >= 0.05 || w.Precip >= 0.1;
@@ -571,12 +614,12 @@ namespace NIsland.Services
             else if (w.Feels <= 3) list.Add("🧥 Холодно — тёплая куртка");
             else if (w.Feels <= 12) list.Add("🧥 Прохладно — куртка или худи");
             else if (w.Feels >= 30) list.Add("🥵 Жарко — вода и лёгкая одежда");
-            if (w.Gusts >= 14) list.Add($"💨 Сильный ветер, порывы до {Math.Round(w.Gusts)} м/с");
+            if (w.Gusts >= 14) list.Add($"💨 Сильный ветер, порывы до {Wx.Wind(w.Gusts)}");
             double uv = w.DayUv.Count > 0 ? w.DayUv[0] : 0;
             if (uv >= 6) list.Add($"🧴 UV {uv:0} — нужен крем от солнца и очки");
             if (w.Aqi is int a && a > 60) list.Add($"😷 Воздух {AqiText(a).Text} — меньше гуляй, проветривай реже");
-            if (Math.Abs(w.Pressure - 760) >= 12 && w.Pressure > 0) list.Add($"🌡 Давление {(w.Pressure > 760 ? "повышенное" : "пониженное")}: {Math.Round(w.Pressure)} мм рт. ст.");
-            if (w.Days.Count > 0 && w.Days[0].Min <= 0 && w.Temp > 0) list.Add($"🧊 Ночью заморозок до {Math.Round(w.Days[0].Min)}° — гололёд утром");
+            if (Math.Abs(w.Pressure - 760) >= 12 && w.Pressure > 0) list.Add($"🌡 Давление {(w.Pressure > 760 ? "повышенное" : "пониженное")}: {Wx.Pressure(w.Pressure)}");
+            if (w.Days.Count > 0 && w.Days[0].Min <= 0 && w.Temp > 0) list.Add($"🧊 Ночью заморозок до {Wx.T(w.Days[0].Min)} — гололёд утром");
             if (w.Visibility >= 0 && w.Visibility < 1) list.Add($"🌫 Туман: видимость {w.Visibility * 1000:0} м — осторожно на дороге");
             if (PollenText(w) is { } pl && pl.Color is "#FF9F0A" or "#FF453A") list.Add("🤧 Высокая " + pl.Text.Replace("пыльца: ", "пыльца ") + " — аллергикам лучше реже выходить");
             if (Tomorrow(w) is { } tm) list.Add("📅 " + tm);
@@ -587,12 +630,12 @@ namespace NIsland.Services
         public static (string Key, string Title, string Sub)? Danger(WeatherNow w)
         {
             if (w == null) return null;
-            var now = DateTime.Now;
+            var now = w.Now;
             var soon = w.Hours.Where(h => h.T > now && h.T < now.AddHours(3)).ToList();
             if (soon.Any(h => h.Code >= 95)) return ("storm", "⛈ Скоро гроза", "В ближайшие 3 часа — гроза. Убери вещи с балкона, выключи из розетки чувствительную технику");
-            if (w.DayGust.Count > 0 && w.DayGust[0] >= 17 && now.Hour < 20) return ("wind", $"💨 Сегодня штормовой ветер до {Math.Round(w.DayGust[0])} м/с", "Держись подальше от деревьев и рекламных щитов");
-            if (now.Hour is >= 17 and < 22 && w.Days.Count > 1 && w.Days[1].Min <= -1 && w.Temp > 0) return ("frost", $"🧊 Ночью заморозок до {Math.Round(w.Days[1].Min)}°", "Утром гололёд — осторожно на дороге и тротуаре");
-            if (now.Hour is >= 8 and < 13 && w.Days.Count > 0 && w.Days[0].Max >= 33) return ("heat", $"🥵 Жара до {Math.Round(w.Days[0].Max)}°", "Пей больше воды, в 12–16 лучше в тени");
+            if (w.DayGust.Count > 0 && w.DayGust[0] >= 17 && now.Hour < 20) return ("wind", $"💨 Сегодня штормовой ветер до {Wx.Wind(w.DayGust[0])}", "Держись подальше от деревьев и рекламных щитов");
+            if (now.Hour is >= 17 and < 22 && w.Days.Count > 1 && w.Days[1].Min <= -1 && w.Temp > 0) return ("frost", $"🧊 Ночью заморозок до {Wx.T(w.Days[1].Min)}", "Утром гололёд — осторожно на дороге и тротуаре");
+            if (now.Hour is >= 8 and < 13 && w.Days.Count > 0 && w.Days[0].Max >= 33) return ("heat", $"🥵 Жара до {Wx.T(w.Days[0].Max)}", "Пей больше воды, в 12–16 лучше в тени");
             if (now.Hour is >= 9 and < 12 && w.DayUv.Count > 0 && w.DayUv[0] >= 8) return ("uv", $"☀ Очень высокий УФ: {w.DayUv[0]:0}", "Крем SPF 30+, очки и головной убор");
             return null;
         }
@@ -644,7 +687,7 @@ namespace NIsland.Services
                     var adv = Advice(w);
                     App.Island?.ShowActivity(new Activity
                     {
-                        Kind = "event", Glyph = Describe(d.Code).Icon, GlyphFont = "Segoe UI Emoji", Title = $"Сегодня {Math.Round(d.Max)}° / {Math.Round(d.Min)}° · {Describe(d.Code).Text}",
+                        Kind = "event", Glyph = Describe(d.Code).Icon, GlyphFont = "Segoe UI Emoji", Title = $"Сегодня {Wx.T(d.Max)} / {Wx.T(d.Min)} · {Describe(d.Code).Text}",
                         Sub = adv.Count > 0 ? adv[0] : w.City, Seconds = 9, Wide = true, Page = "weather",
                     });
                 }
@@ -672,6 +715,16 @@ namespace NIsland.Services
             _ => ("🌡", "—"),
         };
 
+        /// <summary>Города из списка по умолчанию — на языке интерфейса; свои названия остаются как написаны.</summary>
+        static string CityName(string s) => (I18n.Current, s) switch
+        {
+            ("ru", _) => s,
+            ("uk", "Токио") => "Токіо",
+            ("uk", _) => s,
+            (_, "Москва") => "Moscow", (_, "Лондон") => "London", (_, "Нью-Йорк") => "New York", (_, "Токио") => "Tokyo",
+            _ => s,
+        };
+
         public static List<(string Name, DateTime Time)> WorldClocks()
         {
             var list = new List<(string, DateTime)>();
@@ -681,7 +734,7 @@ namespace NIsland.Services
                 try
                 {
                     var tz = TimeZoneInfo.FindSystemTimeZoneById(kv[0].Trim());
-                    list.Add((kv.Length > 1 ? kv[1].Trim() : kv[0].Split('/').Last(), TimeZoneInfo.ConvertTime(DateTime.Now, tz)));
+                    list.Add((kv.Length > 1 ? CityName(kv[1].Trim()) : kv[0].Split('/').Last().Replace('_', ' '), TimeZoneInfo.ConvertTime(DateTime.Now, tz)));
                 }
                 catch { }
             }

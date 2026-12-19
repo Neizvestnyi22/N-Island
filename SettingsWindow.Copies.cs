@@ -65,7 +65,7 @@ namespace NIsland
             }
             var scanButton=UI.Pill("Проверить",()=>{_=Scan();});
             var pickButton=UI.Pill("Выбрать EXE",()=>{var d=new Microsoft.Win32.OpenFileDialog{Filter="Windows executable|*.exe"};if(d.ShowDialog(this)==true)_=Scan(d.FileName);});
-            var controls=UI.Row(scanButton,pickButton);
+            var controls=UI.Row(scanButton,pickButton.M(8,0,0,0));
             var content=UI.Col(controls,status,rows);
             var section=Wide("Точная проверка копий", "Проверяются папка программы, Рабочий стол, Загрузки, Документы и LocalAppData Programs, глубина до 3 папок. Это не поиск по всему диску. Ничего не удаляется автоматически.",content);
             return Group("Копии и процессы",section);

@@ -17,6 +17,7 @@ class Hub{
  public static Fake Net=new();public static HttpClient Long=new(Net),Big=new(Net);
  public RemoteReply Remote=null;public Func<string,string,string> TestSink=null;
  public static JsonSerializerOptions JsonOpts=new();static string V(string s)=>"42";static string Api(string m)=>"https://unit.test/"+m;static string Legacy(string s)=>s;static string Tr(string s)=>s;static bool QuietNow()=>false;static void ObserveReply(string m,object b,JsonElement r){}
+ static readonly AsyncLocal<long> _thread=new();static object Threaded(string m,object b)=>b;static bool ThreadGone(string s)=>s.Contains("thread not found");public static void Topic(long id)=>_thread.Value=id;
  class TgError:Exception{public int Code,RetryAfter;public TgError(string m,int c,int r=0):base(m){Code=c;RetryAfter=r;}}
  public Task<JsonElement> TestCall(string m)=>Call(m,new{});public Task<long> TestUpload(byte[] b,string name)=>Upload("sendDocument","document",new ByteArrayContent(b),name);
 '''
@@ -28,6 +29,7 @@ Hub.Net.Responses.Enqueue(()=>new HttpResponseMessage(HttpStatusCode.TooManyRequ
 Check(BotRetryPolicy.Delay(1,429,17).TotalSeconds==17,"retry_after lost");Check(BotRetryPolicy.Delay(10).TotalSeconds==30,"backoff cap");Check(!BotRetryPolicy.MayRetry("sendWidget")&&!BotRetryPolicy.MayRetry("sendDocument"),"unsafe replay permitted");
 foreach(var extension in new[]{".pdf",".docx",".png",".mp3",".mp4",".zip",".xyz"}){var data=Enumerable.Range(0,256).Select(i=>(byte)i).ToArray();long id=await h.TestUpload(data,"Оригинал"+extension);Check(id==777&&Hub.Net.Files.Last().SequenceEqual(data),"file bytes changed "+extension);Check(Hub.Net.DocumentFlag&&Hub.Net.Filename.Contains(extension),"native document metadata "+extension);}
 Hub.Net.Responses.Enqueue(()=>new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\\"ok\\":false,\\"description\\":\\"failed\\"}")});try{await h.TestUpload(new byte[]{1},"bad.pdf");throw new Exception("false success");}catch(Exception e){Check(e.Message.Contains("подтвердить"),"failed upload accepted");}
+Hub.Net.Responses.Enqueue(()=>new HttpResponseMessage(HttpStatusCode.BadRequest){Content=new StringContent("{\\"ok\\":false,\\"description\\":\\"Bad Request: message thread not found\\"}")});Hub.Topic(5);before=Hub.Net.Calls;Check(await h.TestUpload(new byte[]{9,8,7},"topic.pdf")==777&&Hub.Net.Calls==before+2&&Hub.Net.Files.Last().SequenceEqual(new byte[]{9,8,7}),"file lost with a deleted topic");Hub.Topic(0);
 Check(Equalizer.Preamp(new double[]{0,0})==0,"flat attenuated");Equalizer.S.EqAutoGain=false;Check(Equalizer.Preamp(new double[]{-3,-5})==0,"cuts attenuated unnecessarily");Check(Equalizer.Preamp(new double[]{6,3})==-6.5,"safe headroom changed");Equalizer.S.EqKeepLevel=true;Check(Equalizer.Preamp(new double[]{6,3})==0,"explicit level mode attenuated");Equalizer.S.EqBoost=0;Check(Equalizer.Preamp(new double[]{0})==0,"silent gain introduced");Equalizer.S.EqBoost=99;Check(Equalizer.Preamp(new double[]{0})==12,"boost cap");
 Console.WriteLine($"PASS {checks} transport/native-file/EQ checks using actual methods; fake HTTP only, no Telegram or audio hardware.");}}
 '''

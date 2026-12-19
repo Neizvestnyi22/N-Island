@@ -223,7 +223,7 @@ namespace NIsland.Services
                 if (u.SumsUrl != null)
                 {
                     var sums = await DownloadText(u.SumsUrl, IsGitHub(u.SumsApiUrl) ? u.SumsApiUrl : null);
-                    var line = sums.Split('\n').FirstOrDefault(l => l.TrimEnd().EndsWith(u.AssetName, StringComparison.OrdinalIgnoreCase));
+                    var line = sums.Split('\n').FirstOrDefault(l => l.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: 2 } w && w[1].TrimStart('*').Equals(u.AssetName, StringComparison.OrdinalIgnoreCase));
                     if (line == null) return "В SHA256SUMS.txt нет этого файла — обновление отменено";
                     var expected = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
                     string actual;
@@ -257,7 +257,7 @@ namespace NIsland.Services
                 // 5. перезапуск: новая копия дождётся, пока эта закроется
                 Log.Info($"update: {AppInfo.Version} → {u.Version} ({u.AssetName})");
                 Store.Flush();
-                Process.Start(new ProcessStartInfo(exe, "--restart --autostart --settings about") { UseShellExecute = false });
+                Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), "--restart --autostart --settings about") { UseShellExecute = false });
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(App.Quit));
                 return null;
             }

@@ -24,7 +24,7 @@ namespace NIsland
                     new TextBlock { Text = I18n.T(k), FontSize = 12, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap },
                     new TextBox
                     {
-                        Text = v ?? "", FontSize = 12.5, Foreground = Brushes.White, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+                        Text = I18n.T(v ?? ""), FontSize = 12.5, Foreground = Brushes.White, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
                         IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(0), Tag = "no-translate",
                     }.At(0, 1));
                 sp.Children.Add(g);
@@ -34,6 +34,7 @@ namespace NIsland
 
         static TextBlock Info(string text, string color = null) => new()
         {
+            Style = HideEmpty,
             Text = I18n.T(text), FontSize = 12.5, Foreground = color != null ? UI.Hex(color) : UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 6, 14, 6),
         };
 
@@ -363,7 +364,7 @@ namespace NIsland
                 ipRes));
 
             // пароль
-            var pass = new PasswordBox { Width = 300, Foreground = Brushes.White, CaretBrush = Brushes.White, Background = UI.Hex("#1FFFFFFF"), BorderThickness = new Thickness(0), Padding = new Thickness(8, 5, 8, 5), FontSize = 12.5 };
+            var pass = new PasswordBox { Width = 300 };
             var passRes = Info("");
             page.Children.Add(Group("Утечка пароля",
                 Wide("Пароль", "Проверю по базе Have I Been Pwned (миллиарды утёкших паролей). Пароль никуда не отправляется: наружу уходят только первые 5 символов его хэша.",
@@ -406,7 +407,7 @@ namespace NIsland
                              var file = dlg.FileName;
                              photoRes.Children.Add(UI.Pill("Сохранить копию без метаданных", () =>
                              {
-                                 try { var outp = Osint.StripPhoto(file, m.Orientation); App.Island?.Toast("", "Чистая копия сохранена", System.IO.Path.GetFileName(outp)); System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{outp}\"")?.Dispose(); }
+                                 try { var outp = Osint.StripPhoto(file, m.Orientation); App.Island?.Toast("", "Чистая копия сохранена", System.IO.Path.GetFileName(outp)); System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{outp}\"")?.Dispose(); }
                                  catch (Exception e) { App.Island?.Toast("", "Не получилось", e.Message); }
                              }, true).HA(HorizontalAlignment.Left).M(14, 0, 0, 10));
                          }

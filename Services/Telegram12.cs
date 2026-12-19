@@ -32,7 +32,7 @@ namespace NIsland.Services
         static readonly Dictionary<string, DateTime> _wLastTap = new();
         static readonly HashSet<string> RepeatableHeads = new() { "vu", "vd", "mv", "bu", "bd", "w", "k", "add", "back", "fwd", "c", "#", "left", "right", "space" };
 
-        static bool DoubleTap(long msgId, string data)
+        internal static bool DoubleTap(long msgId, string data)
         {
             var parts = data.Split(':');
             var head = parts.Length >= 3 ? parts[2].Split('|')[0] : parts.Length == 2 ? parts[1] : data;

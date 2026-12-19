@@ -596,7 +596,7 @@ namespace NIsland.Services
                 foreach (var p in Process.GetProcessesByName("explorer")) { try { p.Kill(); } catch { } }
                 Task.Delay(1500).ContinueWith(_ =>
                 {
-                    if (Process.GetProcessesByName("explorer").Length == 0) Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
+                    if (Process.GetProcessesByName("explorer").Length == 0) Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe("explorer.exe")) { UseShellExecute = true });
                 });
                 return null;
             }

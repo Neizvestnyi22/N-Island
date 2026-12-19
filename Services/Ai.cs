@@ -181,8 +181,27 @@ namespace NIsland.Services
                                        $"Сегодня {DateTime.Now:dd.MM.yyyy}, {DateTime.Now:HH:mm}, {DateTime.Now.ToString("dddd", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))}.");
             var persona = Personas.FirstOrDefault(x => x.Key == S.AiPersona);
             if (!string.IsNullOrEmpty(persona?.Prompt)) sb.Append("\n\n").Append(persona.Prompt);
+            if (S.AiLength == "short") sb.Append("\n\nОтвечай очень коротко: одно-три предложения, без списков, если без них можно.");
+            else if (S.AiLength == "long") sb.Append("\n\nОтвечай развёрнуто: объясняй шаги и причины, приводи примеры.");
+            if (S.AiContext) sb.Append("\n\nЧто сейчас на компьютере пользователя (упоминай, только если это относится к вопросу): ").Append(PcContext());
             if (!string.IsNullOrWhiteSpace(S.AiSystem)) sb.Append("\n\nИнструкции пользователя: ").Append(S.AiSystem.Trim());
             return sb.ToString();
+        }
+
+        /// <summary>Короткая сводка для ИИ. Названия треков приходят от чужих программ — обрезаем и убираем переводы строк.</summary>
+        internal static string PcContext()
+        {
+            static string Clean(string s) { s = System.Text.RegularExpressions.Regex.Replace(s ?? "", @"\s+", " ").Trim(); return s.Length > 120 ? s[..120] : s; }
+            var parts = new List<string>();
+            var m = MediaService.I;
+            if (m.IsPlaying && !string.IsNullOrWhiteSpace(m.Title)) parts.Add($"играет трек «{Clean(m.Title)}»" + (string.IsNullOrWhiteSpace(m.Artist) ? "" : $", исполнитель «{Clean(m.Artist)}»"));
+            if (WeatherService.Cached is { } w) parts.Add($"погода в городе {Clean(w.City)}: {Wx.T(w.Temp)}, {WeatherService.Describe(w.Code).Text}");
+            var pc = SystemService.I;
+            if (pc.HasBattery) parts.Add($"заряд {pc.BatteryPercent}%" + (pc.Charging ? ", заряжается" : ""));
+            parts.Add("режим острова: " + Modes.Current.Name);
+            var todo = Store.Data.Todos?.Count(t => !t.Done) ?? 0;
+            if (todo > 0) parts.Add("невыполненных задач: " + todo);
+            return string.Join("; ", parts) + ".";
         }
 
         // ------------------------------------------------------------------

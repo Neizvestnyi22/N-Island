@@ -117,6 +117,7 @@ if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load
         /// <summary>Одно состояние на вид раз в 1,5 с — для всех живых копий этого вида.</summary>
         string WStateCached(string kind)
         {
+            if (_asCard.Value) return WState(kind);   // у карточки своё состояние, без предела в 1 КБ
             lock (_wsCache) if (_wsCache.TryGetValue(kind, out var c) && (DateTime.Now - c.At).TotalSeconds < 1.5) return c.State;
             var s = WState(kind);
             lock (_wsCache) _wsCache[kind] = (DateTime.Now, s);
@@ -205,8 +206,8 @@ if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load
             var qid = Integrations.S(q, "id");
             string from = q.TryGetProperty("from", out var f) && f.TryGetProperty("id", out var fid) ? fid.ToString() : "";
             var results = new List<object>();
-            // Bot API 10.4 production does not allow widgets in inline answers.
-            // Do not expose local PC state outside the owner's private chat.
+            // Виджеты в инлайне не принимаются, а состояние ПК наружу не отдаём: хозяину — трек, погода и время, чужим — пусто.
+            if (from != "" && from == V("chat")) results = await InlineResults(Integrations.S(q, "query"));
             try { await Call("answerInlineQuery", new { inline_query_id = qid, results, cache_time = 0, is_personal = true }); }
             catch (TgError e) { Log.Info("telegram inline: " + e.Message); }
         }

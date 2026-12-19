@@ -59,7 +59,7 @@ namespace NIsland.Services
                 sb.Append($"\n🎵 {(m.IsPlaying ? "▶" : "⏸")} {H(Cut(m.TrackLine, 60))}");
                 if (live && m.HasTime) sb.Append($"\n<code>{TrackBar(m.Position, m.Duration)}</code>");
             }
-            if (WeatherService.Cached is { } w && (DateTime.Now - w.At).TotalHours < 3) sb.Append($"\n🌦 {Math.Round(w.Temp):0}° · {H(w.City)}");
+            if (WeatherService.Cached is { } w && (DateTime.Now - w.At).TotalHours < 3) sb.Append($"\n🌦 {Wx.T(w.Temp)} · {H(w.City)}");
             if (Vpn.Active) sb.Append(" · 🔒 VPN");
             if (Store.Settings.Mode != "normal") sb.Append($"\n🌙 {H(T(Modes.Current.Name))}");
             return sb.ToString();
@@ -273,7 +273,7 @@ namespace NIsland.Services
                 case "more":
                     return ("✨ <b>Ещё возможности</b>", K(
                         Row(B("📡 Живая панель", "do2:live"), B("🎥 Живой экран", "do2:watch")),
-                        Row(B("🎬 Сценарии", "nav:scenes"), B("🗓 По расписанию", "nav:jobs")),
+                        Row(B("🎬 Сценарии", "nav:scenes"), B("⚡ Автоматика", "nav:auto")),
                         Row(B("📋 История буфера", "nav:clips"), B("🎧 Что играло", "nav:history")),
                         Row(B("🩺 Здоровье ПК", "do2:health"), B("🛡 Защитник", "nav:av")),
                         Row(B("🚀 Скорость сети", "do2:speed"), B("📶 Wi-Fi и Bluetooth", "nav:radio")),
@@ -295,7 +295,7 @@ namespace NIsland.Services
                     var sb = new StringBuilder("🗓 <b>Команды по расписанию</b>\n");
                     if (jobs.Count == 0) sb.Append("Пусто. Примеры:\n/in 10m /lock — заблокировать через 10 минут\n/in 1h /music — показать музыку через час\n/at 23:30 /shutdown 1 — выключить в 23:31\n/at 7:00 /vol 60");
                     foreach (var j in jobs) sb.Append($"\n⏰ {j.At:HH:mm}{(j.At.Date != DateTime.Today ? " (" + j.At.ToString("d MMM", Fmt.Ru) + ")" : "")} — <code>/{H(j.Cmd)} {H(Cut(j.Arg, 40))}</code>");
-                    sb.Append("\n\nЖивут, пока работает N-Island.");
+                    sb.Append("\n\n<i>Переживают перезапуск. Повторять каждый день или по событию — /rules</i>");
                     var rows = jobs.Take(8).Select(j => Row(B($"✖ {j.At:HH:mm} /{Cut(j.Cmd, 14)}", "jb:" + j.Id))).ToList();
                     rows.Add(Row(B("🔄", "nav:jobs"), B("⬅️ Назад", "nav:more")));
                     return (sb.ToString(), K(rows.ToArray()));
@@ -385,6 +385,7 @@ namespace NIsland.Services
                 {
                     Job j;
                     lock (Jobs) { j = Jobs.FirstOrDefault(x => x.Id == rest); if (j != null) Jobs.Remove(j); }
+                    SaveJobs();
                     j?.Cts.Cancel();
                     var (h, k) = (await Menu2("jobs")).Value;
                     await Edit(msgId, h, k);
@@ -613,19 +614,28 @@ namespace NIsland.Services
             var cmd = (sp > 0 ? line[..sp] : line).ToLowerInvariant();
             var carg = sp > 0 ? line[(sp + 1)..].Trim() : "";
             if (cmd is "in" or "at" or "jobs") return "Расписание внутри расписания не поддерживается";
-            Job job;
-            lock (Jobs)
-            {
-                if (Jobs.Count >= 20) return "Запланировано уже 20 команд — отмени лишние: /jobs";
-                job = new Job { Id = (++_jobN).ToString(), Cmd = cmd, Arg = carg, At = when, Cts = new CancellationTokenSource() };
-                Jobs.Add(job);
-            }
+            lock (Jobs) if (Jobs.Count >= 20) return "Запланировано уже 20 команд — отмени лишние: /jobs";
+            AddJob(cmd, carg, when);
+            SaveJobs();
+            return $"🗓 <code>/{H(cmd)} {H(Cut(carg, 60))}</code> выполнится в {when:HH:mm}" + (when.Date != DateTime.Today ? " " + when.ToString("d MMM", Fmt.Ru) : "") +
+                   $" (через {Fmt.Time(when - DateTime.Now)})";
+        }
+
+        void AddJob(string cmd, string carg, DateTime when)
+        {
+            var job = new Job { Cmd = cmd, Arg = carg, At = when, Cts = new CancellationTokenSource() };
+            lock (Jobs) { job.Id = (++_jobN).ToString(); Jobs.Add(job); }
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    await Task.Delay(when - DateTime.Now, job.Cts.Token);
+                    var wait = when - DateTime.Now;
+                    await Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, job.Cts.Token);
+                    // ПК спал дольше, чем надо: «выключить в 23:00» утром уже не нужно
+                    bool late = (DateTime.Now - when).TotalMinutes > 15;
                     lock (Jobs) Jobs.Remove(job);
+                    SaveJobs();
+                    if (late) { await Message($"⏰ Пропущено, пока ПК спал: <code>/{H(job.Cmd)} {H(Cut(job.Arg, 60))}</code> ({when:HH:mm})", silent: true); return; }
                     Toast("Команда из Telegram по расписанию", "/" + job.Cmd + " " + Cut(job.Arg, 40));
                     var r = await Command(job.Cmd, job.Arg);
                     await Message($"⏰ <i>По расписанию:</i> <code>/{H(job.Cmd)} {H(Cut(job.Arg, 60))}</code>\n" + (r?.Html ?? "✓"), r?.Keys);
@@ -633,8 +643,6 @@ namespace NIsland.Services
                 catch (OperationCanceledException) { }
                 catch (Exception e) { try { await Message("⚠️ По расписанию: " + H(e.Message)); } catch { } }
             });
-            return $"🗓 <code>/{H(cmd)} {H(Cut(carg, 60))}</code> выполнится в {when:HH:mm}" + (when.Date != DateTime.Today ? " " + when.ToString("d MMM", Fmt.Ru) : "") +
-                   $" (через {Fmt.Time(when - DateTime.Now)})";
         }
 
         // ------------------------------------------------------------------

@@ -70,7 +70,7 @@ namespace NIsland.Services
         /// <summary>Музыка заиграла или сменился трек — плеер и текст песни снова живые (последние два каждого), даже если их живые минуты прошли.</summary>
         void RestartMediaLive()
         {
-            if (!MediaService.I.IsPlaying || _noWidgets) return;
+            if (!MediaService.I.IsPlaying) return;
             foreach (var k in new[] { "player", "lyrics" })
                 foreach (var id in LatestOf(k, 2)) Live(id, k);
         }
@@ -107,8 +107,7 @@ namespace NIsland.Services
             if (Remote != null || !Enabled || !Ready || string.IsNullOrEmpty(V("chat"))) return;
 
             // виджеты: последние 3 каждого вида
-            if (!_noWidgets)
-                foreach (var kind in kinds)
+            foreach (var kind in kinds)
                 {
                     List<long> ids;
                     lock (_widgets) ids = _widgets.Where(w => w.Value.Kind == kind).Select(w => w.Key).OrderByDescending(x => x).Take(3).ToList();
@@ -122,7 +121,7 @@ namespace NIsland.Services
                         lock (_pushedKey) if (_pushedKey.TryGetValue(id, out var was) && was == key) continue;
                         try
                         {
-                            await Call("editMessageWidgetData", new { chat_id = V("chat"), message_id = id, chat_data = Wrap(id, st) });
+                            await PushTo(id, kind, () => Wrap(id, CardMsg(id) ? WState(kind) : st));
                             lock (_pushedKey) { _pushedKey[id] = key; if (_pushedKey.Count > 200) _pushedKey.Remove(_pushedKey.Keys.Min()); }
                         }
                         catch (TgError e) when (e.Message.Contains("not modified")) { lock (_pushedKey) _pushedKey[id] = key; }

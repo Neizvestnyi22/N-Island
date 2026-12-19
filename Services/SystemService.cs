@@ -34,13 +34,22 @@ namespace NIsland.Services
         }
 
         // ---------- CPU / RAM ----------
+        readonly object _cpuGate = new();
+        readonly System.Diagnostics.Stopwatch _cpuAt = new();
+        int _cpuLast;
+
         public int CpuPercent()
         {
-            if (!Native.GetSystemTimes(out var idle, out var kernel, out var user)) return 0;
-            long di = idle - _idle, dk = kernel - _kernel, du = user - _user;
-            _idle = idle; _kernel = kernel; _user = user;
-            long total = dk + du;
-            return total <= 0 ? 0 : (int)Math.Clamp(100.0 * (total - di) / total, 0, 100);
+            lock (_cpuGate)
+            {
+                // нагрузку спрашивают сразу несколько мест (остров, бот, сторож): на отрезке в пару миллисекунд получался бы случайный 0 или 100 %
+                if (_cpuAt.IsRunning && _cpuAt.ElapsedMilliseconds < 700) return _cpuLast;
+                if (!Native.GetSystemTimes(out var idle, out var kernel, out var user)) return _cpuLast;
+                long di = idle - _idle, total = kernel - _kernel + user - _user;
+                _idle = idle; _kernel = kernel; _user = user;
+                _cpuAt.Restart();
+                return _cpuLast = total <= 0 ? 0 : (int)Math.Clamp(100.0 * (total - di) / total, 0, 100);
+            }
         }
 
         public int RamPercent()

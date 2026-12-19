@@ -33,7 +33,7 @@ namespace NIsland.Pages
             var icon = new Border
             {
                 Width = 52, Height = 52, CornerRadius = new CornerRadius(16),
-                Background = new LinearGradientBrush(Color.FromRgb(0x5A, 0xC8, 0xFA), Color.FromRgb(0x32, 0x7A, 0xE6), 90),
+                Background = UI.Res("CardBrush"),
                 Child = UI.Icon("", 22, Brushes.White),
             };
             var text = new TextBlock

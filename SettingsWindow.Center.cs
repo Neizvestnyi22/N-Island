@@ -41,7 +41,7 @@ namespace NIsland
             new("perf", "Скорость", "", "#FFB800", PerfSec),
             new("power", "Питание и батарея", "", "#34C759", PowerSec),
             new("files", "Файлы и диски", "", "#FFB800", FilesSec),
-            new("net", "Интернет и Wi-Fi", "", "#64D2FF", NetSec),
+            new("net", "Интернет и Wi-Fi", "\uE774", "#64D2FF", NetSec),
             new("apps", "Программы", "", "#FF375F", AppsSec),
             new("tune", "Вид Windows", "", "#BF5AF2", TuneSec),
             new("fix", "Починить", "", "#FF453A", FixSec),
@@ -77,27 +77,11 @@ namespace NIsland
         //  Поиск по разделам (и в настройках, и в центре)
         // ------------------------------------------------------------------
 
-        UIElement SearchBox()
-        {
-            var box = UI.Box("Поиск", double.NaN);
-            box.Margin = new Thickness(0, 0, 0, 10);
-            box.TextChanged += (_, __) => Filter(box.Text.Trim());
-            box.KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Enter)
-                {
-                    var first = _nav.Children.OfType<Border>().FirstOrDefault(b => b.Visibility == Visibility.Visible);
-                    if (first?.Tag is Section s) Open(s.Key);
-                }
-                else if (e.Key == Key.Escape && box.Text != "") { box.Text = ""; e.Handled = true; }
-            };
-            return box;
-        }
-
         void Filter(string q)
         {
             if (q.Length > 0 && _searchIndex == null) BuildIndex();
             _query = q;
+            bool any = false;
             foreach (var b in _nav.Children.OfType<Border>())
             {
                 if (b.Tag is not Section s) continue;
@@ -105,7 +89,10 @@ namespace NIsland
                 bool ok = q.Length == 0 || s.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || I18n.T(s.Title).Contains(q, StringComparison.OrdinalIgnoreCase)
                           || (_searchIndex.TryGetValue(s.Key, out var text) && text.Contains(q, StringComparison.OrdinalIgnoreCase));
                 b.Visibility = ok ? Visibility.Visible : Visibility.Collapsed;
+                any |= ok;
             }
+            // подписи групп при поиске мешают: остаётся просто список найденного
+            foreach (var t in _nav.Children.OfType<TextBlock>()) t.Show(t == _noMatch ? !any : q.Length == 0);
         }
 
         string _query = "";
@@ -225,8 +212,24 @@ namespace NIsland
             return g;
         }
 
+        static Style _hideEmpty;
+        /// <summary>Строка состояния без текста не занимает места.</summary>
+        static Style HideEmpty
+        {
+            get
+            {
+                if (_hideEmpty != null) return _hideEmpty;
+                var s = new Style(typeof(TextBlock), Application.Current.TryFindResource(typeof(TextBlock)) as Style);
+                var t = new Trigger { Property = TextBlock.TextProperty, Value = "" };
+                t.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+                s.Triggers.Add(t);
+                return _hideEmpty = s;
+            }
+        }
+
         static TextBlock Status() => new()
         {
+            Style = HideEmpty,
             FontSize = 12.5, Foreground = UI.Hex("#9FD0FF"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 4, 12),
         };
 
@@ -324,7 +327,7 @@ namespace NIsland
             page.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(16), Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 12),
-                Background = new LinearGradientBrush(Color.FromArgb(0x2A, 0x0A, 0x84, 0xFF), Color.FromArgb(0x14, 0x5E, 0x5C, 0xE6), 30),
+                Background = UI.Hex("#0EFFFFFF"),
                 BorderBrush = UI.Hex("#26FFFFFF"), BorderThickness = new Thickness(1),
                 Child = UI.Grid("a,*").Add(ring, heroText.At(0, 1)),
             });
@@ -346,16 +349,16 @@ namespace NIsland
                 var track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = UI.Hex("#22FFFFFF"), Child = fill, Margin = new Thickness(0, 8, 0, 0) };
                 tiles.Children.Add(new Border
                 {
-                    CornerRadius = new CornerRadius(12), Background = UI.Hex("#14FFFFFF"), Padding = new Thickness(12, 10, 12, 12), Margin = new Thickness(0, 0, 8, 0),
-                    BorderBrush = UI.Hex("#1AFFFFFF"), BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(12), Background = UI.Hex("#0EFFFFFF"), Padding = new Thickness(12, 10, 12, 12), Margin = new Thickness(0, 0, 8, 0),
+                    BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1),
                     Child = UI.Col(UI.Row(UI.Icon(glyph, 12, UI.Dim), UI.Text(label, 11.5, false, UI.Dim).M(6, 0, 0, 0)), v, track),
                 });
                 return (v, fill);
             }
             var cpu = Tile("Процессор", "");
             var ram = Tile("Память", "");
-            var disk = Tile("Диск", "");
-            var bat = Tile("Батарея", "");
+            var disk = Tile("Свободно", "");
+            var bat = Tile(SystemService.I.Charging ? "Заряжается" : "Батарея", "");
             page.Children.Add(tiles);
             void Set((TextBlock Value, Border Fill) t, string text, double frac)
             {
@@ -371,8 +374,8 @@ namespace NIsland
                 Set(ram, r + "%", r / 100.0);
                 var root = System.IO.Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd('\\');
                 var d = Maint.Disks().FirstOrDefault(x => string.Equals(x.Name, root, StringComparison.OrdinalIgnoreCase));
-                if (d != null) Set(disk, "своб. " + Maint.Size(d.Free), 1 - (double)d.Free / Math.Max(1, d.Total));
-                if (sys.HasBattery) Set(bat, (sys.Charging ? "⚡" : "") + sys.BatteryPercent + "%", sys.BatteryPercent / 100.0);
+                if (d != null) Set(disk, Maint.Size(d.Free), 1 - (double)d.Free / Math.Max(1, d.Total));
+                if (sys.HasBattery) Set(bat, sys.BatteryPercent + "%", sys.BatteryPercent / 100.0);
                 else Set(bat, "от сети", 1);
             }
             _live?.Stop();
@@ -391,10 +394,10 @@ namespace NIsland
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand,
-                    Background = active ? new SolidColorBrush(ColorUtil.WithAlpha((UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue, 0.3)) : UI.Hex("#14FFFFFF"),
-                    BorderBrush = UI.Hex("#1AFFFFFF"), BorderThickness = new Thickness(1), ToolTip = explain,
+                    Background = active ? new SolidColorBrush(ColorUtil.WithAlpha((UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue, 0.3)) : UI.Hex("#0EFFFFFF"),
+                    BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1), ToolTip = explain,
                     Child = UI.Col(UI.Row(UI.Icon(glyph, 15), UI.Text(title, 13.5, true).M(8, 0, 0, 0)),
-                                   new TextBlock { Text = explain, FontSize = 11, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), MaxHeight = 30, TextTrimming = TextTrimming.CharacterEllipsis }),
+                                   new TextBlock { Text = explain, FontSize = 11, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }),
                 };
                 card.MouseLeftButtonUp += (_, __) =>
                 {
@@ -565,7 +568,7 @@ namespace NIsland
             page.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(14), Padding = new Thickness(16), Margin = new Thickness(0, 0, 0, 12),
-                Background = new LinearGradientBrush(Color.FromArgb(0x2A, 0x5E, 0x5C, 0xE6), Color.FromArgb(0x12, 0x30, 0xD1, 0x58), 20),
+                Background = UI.Hex("#0EFFFFFF"),
                 BorderBrush = UI.Hex("#26FFFFFF"), BorderThickness = new Thickness(1),
                 Child = UI.Col(UI.Text($"Защита включена: {on} из {total}", 17, true),
                     new TextBlock { Text = "Здесь только официальные настройки и политики Windows — без взлома и замены системных файлов. " +
@@ -671,7 +674,7 @@ namespace NIsland
             }
             page.Children.Add(Group("Режим питания",
                 Item("Производительность ↔ батарея", "То же, что ползунок «Режим питания» в параметрах Windows 11, только быстрее.", Safety.Safe,
-                     new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = modes },
+                     UI.Rail(modes),
                      "«Производительность» быстрее, но ноутбук сильнее греется и быстрее разряжается.")));
             page.Children.Add(status);
             page.Children.Add(Group("Ускорение Windows",
@@ -750,10 +753,10 @@ namespace NIsland
                 Item("Сигнал при заряде", "Литий-ионные батареи медленнее изнашиваются, если не держать их на 100%. Чёлка подскажет, когда можно отключить зарядку.",
                      Safety.Safe, Toggle(nameof(Settings.BatteryAlertHigh))),
                 Item("Сигналить при", null, null, Stepper(nameof(Settings.BatteryHigh), 60, 100, 5, v => v + "%")),
-                Item("Сам переключать режим питания", "Подключил зарядку — производительность, отключил — экономия. Работает в фоне.", Safety.Safe,
+                Item("Сам переключать режим питания", "Подключил зарядку — производительность, отключил — экономия. Работает в фоне. «Авто» ниже значит именно это.", Safety.Safe,
                      Toggle(nameof(Settings.AutoPlan))),
-                Item("От зарядки", null, null, Seg(nameof(Settings.PlanOnAc), ("perf", "Производ."), ("balanced", "Баланс"), ("saver", "Экономия"))),
-                Item("От батареи", null, null, Seg(nameof(Settings.PlanOnDc), ("saver", "Экономия"), ("balanced", "Баланс"), ("perf", "Производ.")))));
+                Item("От зарядки", null, null, Seg(nameof(Settings.PlanOnAc), ("", "Авто"), ("perf", "Производ."), ("balanced", "Баланс"), ("saver", "Экономия"))),
+                Item("От батареи", null, null, Seg(nameof(Settings.PlanOnDc), ("", "Авто"), ("saver", "Экономия"), ("balanced", "Баланс"), ("perf", "Производ.")))));
 
             UIElement Times(string what, bool battery) => UI.Row(new[] { (1, "1 мин"), (5, "5"), (10, "10"), (15, "15"), (30, "30"), (0, "никогда") }
                 .Select(x => (UIElement)UI.Pill(x.Item2, () => { Tweaks.SetTimeout(what, battery, x.Item1); status.Text = "Сохранено ✓"; }).M(0, 0, 4, 0)).ToArray());
@@ -787,7 +790,7 @@ namespace NIsland
             }).M(0, 0, 4, 0)).ToArray());
             page.Children.Add(Group("Таймер",
                 Wide("Что сделать", "Например, уснуть после фильма или выключиться после загрузки. За минуту до срабатывания чёлка предупредит.",
-                     new Border { Background = UI.Hex("#22FFFFFF"), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = acts, HorizontalAlignment = HorizontalAlignment.Left }),
+                     UI.Rail(acts)),
                 Wide("Через", null, minutes),
                 Item("Состояние", null, null, UI.Row(timerState, UI.Pill("Отменить", () => { Laptop.CancelOff(); timerState.Text = "Отменён"; }).M(10, 0, 0, 0)))));
             return page;
@@ -919,7 +922,7 @@ namespace NIsland
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(4), Cursor = Cursors.Hand,
-                    Background = UI.Hex("#14FFFFFF"), BorderBrush = UI.Hex("#1AFFFFFF"), BorderThickness = new Thickness(1),
+                    Background = UI.Hex("#0EFFFFFF"), BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1),
                     Child = UI.Col(UI.Text(p.Name, 13, true), new TextBlock { Text = p.Explain, FontSize = 11, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap }),
                 };
                 card.MouseLeftButtonUp += async (_, __) =>
@@ -1076,13 +1079,9 @@ namespace NIsland
 
             var mouseVal = UI.Text(Tweaks.MouseSpeed.ToString(), 13, true);
             mouseVal.MinWidth = 30;
-            mouseVal.TextAlignment = TextAlignment.Center;
             void Mouse(int d) { Tweaks.MouseSpeed = Tweaks.MouseSpeed + d; mouseVal.Text = Tweaks.MouseSpeed.ToString(); }
-            var minus = UI.IconBtn("", () => Mouse(-1), 10, 24);
-            var plus = UI.IconBtn("", () => Mouse(1), 10, 24);
-            minus.Template = plus.Template = RoundTemplate();
             page.Children.Add(Group("Мышь и обои",
-                Item("Скорость указателя", "1 — медленно, 20 — очень быстро, 10 — по умолчанию", null, UI.Row(minus, mouseVal, plus)),
+                Item("Скорость указателя", "1 — медленно, 20 — очень быстро, 10 — по умолчанию", null, Joined("\uE949", mouseVal, "\uE710", () => Mouse(-1), () => Mouse(1))),
                 Item("Обои дня Bing в 4K", "Красивая фотография дня каждый день — нажми, когда захочешь новую", null,
                      Act("Поставить", Tweaks.BingWallpaper, status)),
                 Item("Свои обои", null, null, UI.Pill("Выбрать файл", () =>
@@ -1138,7 +1137,7 @@ namespace NIsland
             }), UI.Pill("Отчёт о батарее", () => _ = Tweaks.OpenBatteryReport())));
             _ = Laptop.Passport().ContinueWith(t => Dispatcher.Invoke(() =>
             {
-                data = t.Result;
+                data = t.Result.Select(d => (I18n.T(d.Name), I18n.T(d.Value ?? ""))).ToList();
                 rows.Children.Clear();
                 foreach (var (name, value) in data)
                     rows.Children.Add(UI.Grid("170,*").M(14, 7, 14, 7).Add(UI.Text(name, 12.5, false, UI.Dim),

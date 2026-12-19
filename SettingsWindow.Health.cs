@@ -152,7 +152,7 @@ namespace NIsland
                                 UI.Col(new TextBlock { Text = name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Tag = "no-translate", TextWrapping = TextWrapping.Wrap }, bar.M(0, 3, 0, 0),
                                        hint == null ? null : UI.Text(hint, 11, false, UI.Dim)),
                                 UI.Text(Maint.Size(bytes), 12.5, true).At(0, 1).M(10, 0, 8, 0),
-                                pth == null ? null : UI.Pill("Открыть", () => System.Diagnostics.Process.Start("explorer.exe", System.IO.File.Exists(pth) ? $"/select,\"{pth}\"" : $"\"{pth}\"")?.Dispose()).At(0, 2));
+                                pth == null ? null : UI.Pill("Открыть", () => System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), System.IO.File.Exists(pth) ? $"/select,\"{pth}\"" : $"\"{pth}\"")?.Dispose()).At(0, 2));
                             duBox.Children.Add(row);
                         }
                         return null;
@@ -224,7 +224,7 @@ namespace NIsland
                 UI.Col(new TextBlock { Text = f.Name + (mark != null ? "  · " + I18n.T(mark) : ""), FontSize = 12, Tag = "no-translate", TextTrimming = TextTrimming.CharacterEllipsis },
                        new TextBlock { Text = f.DirectoryName, FontSize = 10.5, Foreground = UI.Dim, Tag = "no-translate", TextTrimming = TextTrimming.CharacterEllipsis }),
                 UI.Text(Maint.Size(f.Length), 12, true).At(0, 1).M(8, 0, 8, 0),
-                UI.Pill("Показать", () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose()).At(0, 2),
+                UI.Pill("Показать", () => System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{path}\"")?.Dispose()).At(0, 2),
                 UI.Pill("В корзину", () =>
                 {
                     try { PcControl.Recycle(path); host.Children.Remove(row); App.Island.Toast("", "В корзине", System.IO.Path.GetFileName(path)); }
