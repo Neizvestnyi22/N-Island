@@ -1,6 +1,7 @@
 //! Покадровые проходы визуализатора по всей картинке: след, «эхо», плазма, огонь.
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Plasma {
     pub scale: f64,
     pub time: f64,

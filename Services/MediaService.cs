@@ -119,6 +119,7 @@ namespace NIsland.Services
         public void ResetAppOffset() { Store.Data.AppLyricOffsets.Remove(AppName ?? ""); Store.SaveData(); UpdateLyricIndex(true); }
         /// <summary>Строка появляется чуть раньше, чем её начнут петь (глаз успевает прочитать).</summary>
         static TimeSpan Lead => TimeSpan.FromMilliseconds(Math.Clamp(Store.Settings.LyricsLeadMs, 0, 1000));
+        internal static double LeadSeconds => Lead.TotalSeconds;
 
         public void AdjustOffset(double seconds)
         {

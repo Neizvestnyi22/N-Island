@@ -264,7 +264,7 @@ namespace NIsland.Services
                     for (int c = 0; c < cols; c++)
                     {
                         if (r == skins.Length && c >= hats.Length) continue;
-                        var m = new NIsland.Controls.Mascot { Width = S - 12, Height = S - 12, Skin = r < skins.Length ? skins[r].Key : "blob", Hat = r < skins.Length ? "none" : hats[c].Key, IdleAnims = false };
+                        var m = new NIsland.Controls.Mascot { Width = S - 12, Height = S - 12, Skin = r < skins.Length ? skins[r].Key : "blob", Hat = r < skins.Length ? "none" : hats[c].Key, IdleAnims = false, Flat = true };
                         m.Mood = r < skins.Length ? moods[c].Key : "idle";
                         m.Measure(new System.Windows.Size(S - 12, S - 12));
                         m.Arrange(new System.Windows.Rect(0, 0, S - 12, S - 12));
@@ -281,10 +281,78 @@ namespace NIsland.Services
             img.Render(dv);
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
             enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
-            using (var fs = File.Create(Path.ChangeExtension(output, ".png"))) enc.Save(fs);
+            using (var fs = File.Create(Path.ChangeExtension(output, null) + "-flat.png")) enc.Save(fs);
             sb.AppendLine($"moods={moods.Length} skins={skins.Length} hats={hats.Length}");
+            SolidSheet(output, sb);
             File.WriteAllText(output, sb.ToString());
             return 0;
+        }
+
+        /// <summary>Трёхмерный персонаж: все настроения и шапки, переходы между настроениями, время кадра.</summary>
+        static void SolidSheet(string output, StringBuilder sb)
+        {
+            const int S = 170, cols = 10;
+            var moods = NIsland.Controls.Mascot.MoodNames;
+            var skins = NIsland.Controls.Mascot.Skins;
+            var hats = NIsland.Controls.Mascot.Hats;
+            var accent = System.Windows.Media.Color.FromRgb(0x30, 0xD5, 0xFF);
+            if (!Rust.On) { sb.AppendLine("PROBLEM: ядра нет — " + Rust.Why); return; }
+            void Sheet(string name, (string Skin, string Hat, string Mood, string Label)[] list)
+            {
+                int rows = (list.Length + cols - 1) / cols;
+                var dv = new System.Windows.Media.DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x12, 0x12, 0x18)), null, new System.Windows.Rect(0, 0, cols * S, rows * (S + 14)));
+                    for (int i = 0; i < list.Length; i++)
+                    {
+                        var it = list[i];
+                        var img = NIsland.Controls.MascotRig.Shot(it.Skin, it.Hat, it.Mood, NIsland.Controls.MascotRig.OwnColor(it.Skin), accent, S, 1.15 + i % 3 * 0.12, winter: false);
+                        double x = i % cols * S, y = i / cols * (S + 14);
+                        if (img == null) { sb.AppendLine($"PROBLEM: не нарисован {it.Skin}/{it.Hat}/{it.Mood}"); continue; }
+                        var px = new int[S * S];
+                        img.CopyPixels(px, S * 4, 0);
+                        int solid = px.Count(v => (uint)v >> 24 > 200);
+                        if (solid < S * S / 10) sb.AppendLine($"PROBLEM: почти пусто {it.Skin}/{it.Hat}/{it.Mood}: {solid}");
+                        dc.DrawImage(img, new System.Windows.Rect(x, y + 14, S, S));
+                        dc.DrawText(new System.Windows.Media.FormattedText(it.Label, System.Globalization.CultureInfo.InvariantCulture, System.Windows.FlowDirection.LeftToRight,
+                            new System.Windows.Media.Typeface("Segoe UI"), 12, System.Windows.Media.Brushes.Gray, 1), new System.Windows.Point(x + 6, y + 2));
+                    }
+                }
+                var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(cols * S, rows * (S + 14), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                bmp.Render(dv);
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                using var fs = File.Create(Path.ChangeExtension(output, null) + name);
+                enc.Save(fs);
+            }
+            Sheet("-moods.png", moods.Select((m, i) => (skins[i % skins.Length].Key, "auto", m.Key, m.Key)).ToArray());
+            Sheet("-hats.png", hats.Skip(1).SelectMany((h, i) => new[] { (skins[(i * 3) % skins.Length].Key, h.Key, "idle", h.Key), (skins[(i * 3 + 5) % skins.Length].Key, h.Key, "happy", h.Key) }).ToArray());
+
+            // переходы: случайная череда настроений на размере островка — кадр всегда есть и персонаж не пропадает
+            var rnd = new Random(5);
+            var rig = new NIsland.Controls.MascotRig(3) { Accent = accent };
+            int w = 44, h = 38, bad = 0, frames = 0;
+            var buf = new int[w * h];
+            var times = new System.Collections.Generic.List<double>();
+            for (int i = 0; i < 160; i++)
+            {
+                var mood = moods[rnd.Next(moods.Length)].Key;
+                rig.Skin = skins[rnd.Next(skins.Length)].Key;
+                rig.Jump = rnd.NextDouble(); rig.Spin = rnd.Next(3) == 0 ? rnd.NextDouble() : 0; rig.Level = rnd.NextDouble();
+                if (i % 9 == 0) rig.Burst(0, 20);
+                for (int k = 0; k < 6; k++)
+                {
+                    rig.Step(k == 3 ? 0.25 : 0.033, mood);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    bool ok = rig.Draw(buf, w, h, 11, 22, 24);
+                    times.Add(sw.Elapsed.TotalMilliseconds);
+                    frames++;
+                    if (!ok || buf.Count(v => (uint)v >> 24 > 200) < 120) { bad++; if (bad < 5) sb.AppendLine($"PROBLEM: кадр {rig.Skin}/{mood} ok={ok}"); }
+                }
+            }
+            times.Sort();
+            sb.AppendLine($"solid: frames={frames} bad={bad} median={times[times.Count / 2]:0.00} ms p95={times[times.Count * 95 / 100]:0.00} ms");
         }
 
         /// <summary>Задание администратора: хеш, вложения, запуск cmd (без UAC — в обычном процессе), подмена файла.</summary>
@@ -371,6 +439,7 @@ namespace NIsland.Services
                 }
                 sb.Append(NIsland.Controls.Visualizer.CompareCore(640, 360));
                 sb.AppendLine(AudioCapture.Compare());
+                sb.AppendLine(Antivirus.CompareMarks());
                 // папка Windows\System32\drivers: много файлов, читается без прав администратора
                 foreach (var dir in new[] { Path.Combine(Environment.SystemDirectory, "drivers"), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
                 {

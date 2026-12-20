@@ -133,6 +133,7 @@ namespace NIsland
                 new() { Key = "pomodoro", Title = "Помодоро", Glyph = "", On = () => S.PgPomodoro, Make = () => new PomodoroPage() },
                 new() { Key = "weather", Title = "Погода", Glyph = "", On = () => S.PgWeather, Make = () => new WeatherPage() },
                 new() { Key = "water", Title = "Вода", Glyph = "💧", GlyphFont = "Segoe UI Emoji", On = () => S.PgWater, Make = () => new WaterPage() },
+                new() { Key = "pet", Title = "Персонаж", Glyph = "\uE76E", On = () => S.PgPet, Make = () => new PetPage() },
                 new() { Key = "clipboard", Title = "Буфер обмена", Glyph = "", On = () => S.PgClipboard, Make = () => new ClipboardPage() },
                 new() { Key = "notes", Title = "Заметки", Glyph = "", On = () => S.PgNotes, Make = () => new NotesPage() },
                 new() { Key = "translate", Title = "Перевод", Glyph = "", On = () => S.PgTranslate, Make = () => new TranslatePage() },
@@ -1706,6 +1707,9 @@ namespace NIsland
                 case nameof(Settings.MascotDance):
                 case nameof(Settings.MascotReactPc):
                 case nameof(Settings.MascotNight):
+                case nameof(Settings.MascotFlat):
+                case nameof(Settings.MascotFollow):
+                case nameof(Settings.MascotItems):
                     UpdateMascot();
                     Retarget();
                     break;
@@ -1743,6 +1747,7 @@ namespace NIsland
                 case nameof(Settings.PgTodo):
                 case nameof(Settings.PgPomodoro):
                 case nameof(Settings.PgWater):
+                case nameof(Settings.PgPet):
                 case nameof(Settings.PgPrayer):
                 case nameof(Settings.PgShelf):
                 case nameof(Settings.PgQuick):

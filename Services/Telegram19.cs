@@ -172,16 +172,17 @@ namespace NIsland.Services
         static long _clockFix;
         static DateTime _clockAt = DateTime.MinValue;
 
-        /// <summary>На сколько миллисекунд часы ПК отстают от точного времени (по заголовку Date сервера Telegram, раз в 6 часов).</summary>
+        /// <summary>На сколько миллисекунд часы ПК отстают от точного времени (по серверу точного времени, иначе — по заголовку Date Telegram; раз в 6 часов).</summary>
         static long PcClockFix()
         {
-            if ((DateTime.Now - _clockAt).TotalHours > 6)
+            if (TestSink == null && (DateTime.Now - _clockAt).TotalHours > 6)
             {
                 _clockAt = DateTime.Now;
                 _ = Task.Run(async () =>
                 {
                     try
                     {
+                        if (await NetClock.Offset() is long exact) { _clockFix = Math.Abs(exact) > 30 ? exact : 0; return; }
                         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
                         var t0 = DateTimeOffset.UtcNow;
                         using var res = await http.SendAsync(new HttpRequestMessage(HttpMethod.Head, "https://api.telegram.org/"));

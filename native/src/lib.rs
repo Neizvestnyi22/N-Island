@@ -1,7 +1,7 @@
 //! Быстрое ядро N-Island.
 //!
 //! Здесь только то, что считает много чисел подряд: пиксели стекла и визуализатора, спектр звука, уменьшение кадра
-//! для записи экрана, обход папок. Интерфейс, сеть и всё остальное остаются на C#.
+//! для записи экрана, персонаж, обход папок, поиск признаков в файлах. Интерфейс, сеть и всё остальное остаются на C#.
 //!
 //! Правила границы с C#:
 //! * функции возвращают 1 — готово, 0 — не получилось (тогда C# считает сам);
@@ -15,14 +15,16 @@
 mod audio;
 mod disk;
 mod glass;
+mod mascot;
 mod post;
 mod scale;
+mod scan;
 mod viz;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Меняется вместе с сигнатурами: C# сверяет и не пользуется ядром от другой версии.
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 3;
 
 fn guard(f: impl FnOnce() -> bool) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(false) as i32
@@ -32,7 +34,7 @@ fn guard(f: impl FnOnce() -> bool) -> i32 {
 /// по 8 пикселей за раз. Какой вариант запускать, решается на месте, поэтому старые процессоры тоже работают.
 macro_rules! fast {
     ($f:path, $($a:ident : $t:ty),+) => {{
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         {
             #[target_feature(enable = "avx2")]
             fn wide($($a: $t),+) {
@@ -67,6 +69,22 @@ unsafe fn view_mut<'a, T>(p: *mut T, len: usize) -> Option<&'a mut [T]> {
     Some(unsafe { std::slice::from_raw_parts_mut(p, len) })
 }
 
+/// Одна структура от C#. Копируется: в 32-битной программе C# выравнивает её только по 4 байта.
+unsafe fn load<T: Copy>(p: *const T) -> Option<T> {
+    // SAFETY: не пустой указатель на живую структуру; выравнивание не требуется
+    (!p.is_null()).then(|| unsafe { p.read_unaligned() })
+}
+
+/// Записать одно значение по указателю C# (без требований к выравниванию).
+unsafe fn store<T>(p: *mut T, v: T) -> bool {
+    if p.is_null() {
+        return false;
+    }
+    // SAFETY: как выше
+    unsafe { p.write_unaligned(v) };
+    true
+}
+
 /// Размер картинки в пикселях; None — нулевая, отрицательная или нелепо большая.
 fn area(w: i32, h: i32) -> Option<(usize, usize, usize)> {
     if !(1..=32768).contains(&w) || !(1..=32768).contains(&h) {
@@ -95,8 +113,8 @@ pub unsafe extern "C" fn ni_vibrant(px: *mut u32, len: i32, sat: f64, lift: f64)
 pub unsafe extern "C" fn ni_bend(src: *const u32, sw: i32, sh: i32, dst: *mut u32, w: i32, h: i32, p: *const glass::Lens) -> i32 {
     guard(|| {
         let (Some((sw, sh, sn)), Some((w, h, n))) = (area(sw, sh), area(w, h)) else { return false };
-        let (Some(src), Some(dst), Some(p)) = (unsafe { view(src, sn) }, unsafe { view_mut(dst, n) }, unsafe { view(p, 1) }) else { return false };
-        glass::bend(src, sw, sh, dst, w, h, &p[0])
+        let (Some(src), Some(dst), Some(p)) = (unsafe { view(src, sn) }, unsafe { view_mut(dst, n) }, unsafe { load(p) }) else { return false };
+        glass::bend(src, sw, sh, dst, w, h, &p)
     })
 }
 
@@ -125,8 +143,8 @@ pub unsafe extern "C" fn ni_feedback(src: *const u32, dst: *mut u32, w: i32, h: 
 pub unsafe extern "C" fn ni_plasma(px: *mut u32, w: i32, h: i32, lut: *const u32, p: *const viz::Plasma) -> i32 {
     guard(|| {
         let Some((w, h, n)) = area(w, h) else { return false };
-        let (Some(px), Some(lut), Some(p)) = (unsafe { view_mut(px, n) }, unsafe { view(lut, 256) }, unsafe { view(p, 1) }) else { return false };
-        let p = &p[0];
+        let (Some(px), Some(lut), Some(p)) = (unsafe { view_mut(px, n) }, unsafe { view(lut, 256) }, unsafe { load(p) }) else { return false };
+        let p = &p;
         fast!(viz::plasma, px: &mut [u32], w: usize, h: usize, lut: &[u32], p: &viz::Plasma)
     })
 }
@@ -149,9 +167,25 @@ pub unsafe extern "C" fn ni_fire(heat: *mut f32, px: *mut u32, w: i32, h: i32, l
 pub unsafe extern "C" fn ni_post(px: *const u32, out: *mut u32, w: i32, h: i32, p: *const post::Post) -> i32 {
     guard(|| {
         let Some((w, h, n)) = area(w, h) else { return false };
-        let (Some(px), Some(out), Some(p)) = (unsafe { view(px, n) }, unsafe { view_mut(out, n) }, unsafe { view(p, 1) }) else { return false };
-        let p = &p[0];
+        let (Some(px), Some(out), Some(p)) = (unsafe { view(px, n) }, unsafe { view_mut(out, n) }, unsafe { load(p) }) else { return false };
+        let p = &p;
         fast!(post::run, px: &[u32], out: &mut [u32], w: usize, h: usize, p: &post::Post)
+    })
+}
+
+// ---------------------------------------------------------------- персонаж
+
+/// Нарисовать персонажа: `px` — BGRA с умноженной прозрачностью, `bits` — летающие значки (сердечки, ноты, капли…).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_mascot(px: *mut u32, w: i32, h: i32, pose: *const mascot::Pose, bits: *const mascot::Bit, count: i32) -> i32 {
+    guard(|| {
+        let Some((w, h, n)) = area(w, h) else { return false };
+        if w > 2048 || h > 2048 || !(0..=mascot::MAX_BITS as i32).contains(&count) {
+            return false;
+        }
+        let (Some(px), Some(pose)) = (unsafe { view_mut(px, n) }, unsafe { load(pose) }) else { return false };
+        let bits = if count == 0 { &[][..] } else { let Some(b) = (unsafe { view(bits, count as usize) }) else { return false }; b };
+        mascot::draw(px, w, h, &pose, bits)
     })
 }
 
@@ -183,10 +217,13 @@ pub unsafe extern "C" fn ni_spectrum(x: *const f32, n: i32, lo: *const i32, hi: 
             return false;
         }
         let b = bands as usize;
-        let (Some(x), Some(lo), Some(hi), Some(tilt)) = (unsafe { view(x, n as usize) }, unsafe { view(lo, b) }, unsafe { view(hi, b) }, unsafe { view(tilt, b) }) else { return false };
-        let (Some(raw), Some(energy)) = (unsafe { view_mut(raw, b) }, unsafe { view_mut(energy, 1) }) else { return false };
-        energy[0] = audio::spectrum(x, lo, hi, tilt, raw);
-        true
+        if tilt.is_null() {
+            return false;
+        }
+        let (Some(x), Some(lo), Some(hi), Some(raw)) = (unsafe { view(x, n as usize) }, unsafe { view(lo, b) }, unsafe { view(hi, b) }, unsafe { view_mut(raw, b) }) else { return false };
+        // SAFETY: `bands` чисел по указателю; массив double в 32-битной программе бывает выровнен по 4 байта
+        let tilt: Vec<f64> = (0..b).map(|i| unsafe { tilt.add(i).read_unaligned() }).collect();
+        unsafe { store(energy, audio::spectrum(x, lo, hi, &tilt, raw)) }
     })
 }
 
@@ -206,6 +243,29 @@ pub unsafe extern "C" fn ni_shrink_flip(src: *const u8, sw: i32, sh: i32, stride
     })
 }
 
+// ---------------------------------------------------------------- проверка файлов
+
+/// Какие слова из списка есть в файле (см. `scan::words`): бит на слово.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_words(data: *const u8, len: i32, list: *const u8, list_len: i32, found: *mut u64) -> i32 {
+    guard(|| {
+        if !(1..=8192).contains(&list_len) {
+            return false;
+        }
+        let (Some(data), Some(list)) = (unsafe { view(data, len.max(0) as usize) }, unsafe { view(list, list_len as usize) }) else { return false };
+        let Some(v) = scan::words(data, list) else { return false };
+        unsafe { store(found, v) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_entropy(data: *const u8, len: i32, out: *mut f64) -> i32 {
+    guard(|| {
+        let Some(data) = (unsafe { view(data, len.max(0) as usize) }) else { return false };
+        unsafe { store(out, scan::entropy(data)) }
+    })
+}
+
 // ---------------------------------------------------------------- диск
 
 /// Сколько занимает папка. `skip` — атрибуты, которые пропускаем; `real` — большие разрежённые файлы считать по месту на диске.
@@ -215,8 +275,7 @@ pub unsafe extern "C" fn ni_dir_size(path: *const u16, len: i32, skip: u32, real
         if !(1..=32767).contains(&len) {
             return false;
         }
-        let (Some(path), Some(out)) = (unsafe { view(path, len as usize) }, unsafe { view_mut(out, 1) }) else { return false };
-        out[0] = disk::size(path, skip, real != 0, max_ms.max(1) as u64);
-        true
+        let Some(path) = (unsafe { view(path, len as usize) }) else { return false };
+        unsafe { store(out, disk::size(path, skip, real != 0, max_ms.max(1) as u64)) }
     })
 }

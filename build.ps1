@@ -29,7 +29,10 @@ if (-not (Test-Path $eqFile) -or (Get-FileHash $eqFile -Algorithm SHA256).Hash -
 }
 
 # Ядро на Rust собирает сам проект; в релизной сборке оно обязано быть, иначе пользователи молча получат медленный вариант.
-if ($Only -ne "x86" -and -not (Test-Path "$env:USERPROFILE\.cargo\bin\cargo.exe")) { throw "Нужен Rust: https://rustup.rs (ставится в папку пользователя)" }
+if (-not (Test-Path "$env:USERPROFILE\.cargo\bin\cargo.exe")) { throw "Нужен Rust: https://rustup.rs (ставится в папку пользователя)" }
+# 32-битное ядро собирает отдельный набор Rust (имя — в NIsland.csproj, Rust32)
+$rust32 = ([xml](Get-Content "$PSScriptRoot\NIsland.csproj" -Raw)).SelectSingleNode("//Rust32").InnerText
+if ((!$Only -or $Only -eq "x86") -and -not (Test-Path "$env:USERPROFILE\.rustup\toolchains\$rust32")) { throw "Для 32-битной сборки: rustup toolchain install $rust32 --profile minimal --force-non-host" }
 
 function Build($rid, $self, $suffix) {
     $out = "obj\dist-$rid$suffix"

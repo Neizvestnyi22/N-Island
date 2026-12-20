@@ -60,7 +60,7 @@ namespace NIsland
 
         static readonly (string Title, string[] Keys)[] MainGroups =
         {
-            ("Остров", new[] { "general", "appearance", "modes", "custom", "opacity", "display", "ring", "hud", "sounds", "language" }),
+            ("Остров", new[] { "general", "appearance", "modes", "custom", "mascot", "opacity", "display", "ring", "hud", "sounds", "language" }),
             ("Музыка", new[] { "music", "eq", "visual" }),
             ("ИИ", new[] { "ai", "agents", "mcp" }),
             ("Связь", new[] { "calls", "hub", "vpn" }),

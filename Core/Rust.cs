@@ -4,14 +4,14 @@ using System.Runtime.InteropServices;
 namespace NIsland.Core
 {
     /// <summary>
-    /// Быстрое ядро на Rust (папка native): стекло, проходы визуализатора, спектр, кадры записи экрана, размер папок.
-    /// Каждый метод возвращает false, если ядра нет (32-битная сборка, файл не на месте) или оно отказалось считать, —
+    /// Быстрое ядро на Rust (папка native): стекло, проходы визуализатора, спектр, кадры записи экрана, размер папок, персонаж в 3D, поиск признаков в файлах.
+    /// Каждый метод возвращает false, если ядра нет (файл не на месте, сборка для ARM) или оно отказалось считать, —
     /// тогда вызывающий считает сам прежним кодом на C#. Поэтому без ядра программа работает так же, только медленнее.
     /// </summary>
     public static unsafe class Rust
     {
         const string Dll = "nisland_core";
-        const uint Abi = 1;
+        const uint Abi = 3;
 
         static bool? _ok;
 
@@ -104,6 +104,47 @@ namespace NIsland.Core
         }
 
         // ------------------------------------------------------------------
+        //  Персонаж
+        // ------------------------------------------------------------------
+
+        public const int MaxBits = 48;
+
+        /// <summary>Поза персонажа. Порядок полей — как в native/src/mascot.rs.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Pose
+        {
+            public float Scale, Cx, Cy, Time;
+            public int Skin, Hat, Glasses, Prop;
+            public uint Tint, Accent;
+            public float Alpha, Glow, Yaw, Pitch, Roll, X, Y, Squash;
+            public int EyeL, EyeR;
+            public float OpenL, OpenR, Eye, LookX, LookY, Lid, LidAng, Lower, Brow, BrowY, BrowL, BrowR, MouthW, MouthC;
+            public float MouthO, MouthWave, MouthX, Tongue, Teeth, Blush, Lx, Ly, Lz, Rx, Ry, Rz, FootL, FootR;
+            public float EarL, EarR, Tail, HatY, Shadow, Scarf;
+
+            /// <summary>Смешать две позы: числа — плавно, облик и виды глаз — из второй.</summary>
+            public static void Mix(in Pose a, in Pose b, float k, ref Pose p)
+            {
+                p = b;
+                p.Scale = a.Scale + (b.Scale - a.Scale) * k; p.Cx = a.Cx + (b.Cx - a.Cx) * k; p.Cy = a.Cy + (b.Cy - a.Cy) * k; p.Time = a.Time + (b.Time - a.Time) * k;
+                p.Alpha = a.Alpha + (b.Alpha - a.Alpha) * k; p.Glow = a.Glow + (b.Glow - a.Glow) * k; p.Yaw = a.Yaw + (b.Yaw - a.Yaw) * k; p.Pitch = a.Pitch + (b.Pitch - a.Pitch) * k; p.Roll = a.Roll + (b.Roll - a.Roll) * k; p.X = a.X + (b.X - a.X) * k; p.Y = a.Y + (b.Y - a.Y) * k; p.Squash = a.Squash + (b.Squash - a.Squash) * k;
+                p.OpenL = a.OpenL + (b.OpenL - a.OpenL) * k; p.OpenR = a.OpenR + (b.OpenR - a.OpenR) * k; p.Eye = a.Eye + (b.Eye - a.Eye) * k; p.LookX = a.LookX + (b.LookX - a.LookX) * k; p.LookY = a.LookY + (b.LookY - a.LookY) * k; p.Lid = a.Lid + (b.Lid - a.Lid) * k; p.LidAng = a.LidAng + (b.LidAng - a.LidAng) * k; p.Lower = a.Lower + (b.Lower - a.Lower) * k; p.Brow = a.Brow + (b.Brow - a.Brow) * k; p.BrowY = a.BrowY + (b.BrowY - a.BrowY) * k; p.BrowL = a.BrowL + (b.BrowL - a.BrowL) * k; p.BrowR = a.BrowR + (b.BrowR - a.BrowR) * k; p.MouthW = a.MouthW + (b.MouthW - a.MouthW) * k; p.MouthC = a.MouthC + (b.MouthC - a.MouthC) * k;
+                p.MouthO = a.MouthO + (b.MouthO - a.MouthO) * k; p.MouthWave = a.MouthWave + (b.MouthWave - a.MouthWave) * k; p.MouthX = a.MouthX + (b.MouthX - a.MouthX) * k; p.Tongue = a.Tongue + (b.Tongue - a.Tongue) * k; p.Teeth = a.Teeth + (b.Teeth - a.Teeth) * k; p.Blush = a.Blush + (b.Blush - a.Blush) * k; p.Lx = a.Lx + (b.Lx - a.Lx) * k; p.Ly = a.Ly + (b.Ly - a.Ly) * k; p.Lz = a.Lz + (b.Lz - a.Lz) * k; p.Rx = a.Rx + (b.Rx - a.Rx) * k; p.Ry = a.Ry + (b.Ry - a.Ry) * k; p.Rz = a.Rz + (b.Rz - a.Rz) * k; p.FootL = a.FootL + (b.FootL - a.FootL) * k; p.FootR = a.FootR + (b.FootR - a.FootR) * k;
+                p.EarL = a.EarL + (b.EarL - a.EarL) * k; p.EarR = a.EarR + (b.EarR - a.EarR) * k; p.Tail = a.Tail + (b.Tail - a.Tail) * k; p.HatY = a.HatY + (b.HatY - a.HatY) * k; p.Shadow = a.Shadow + (b.Shadow - a.Shadow) * k; p.Scarf = a.Scarf + (b.Scarf - a.Scarf) * k;
+                p.Time = b.Time;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Bit { public int Kind; public uint Color; public float X, Y, Z, Size, Rot, Alpha; }
+
+        public static bool Mascot(int[] px, int w, int h, in Pose pose, Bit[] bits, int count)
+        {
+            if (!On || px.Length < w * h || count > bits.Length) return false;
+            fixed (int* p = px) fixed (Pose* q = &pose) fixed (Bit* b = bits) return ni_mascot((uint*)p, w, h, q, b, count) == 1;
+        }
+
+        // ------------------------------------------------------------------
         //  Звук
         // ------------------------------------------------------------------
 
@@ -127,6 +168,30 @@ namespace NIsland.Core
             bool ok;
             fixed (float* x = ring, o = raw) fixed (int* l = lo, h = hi) fixed (double* t = tilt) ok = ni_spectrum(x + start, n, l, h, t, raw.Length, o, &e) == 1;
             energy = e;
+            return ok;
+        }
+
+        // ------------------------------------------------------------------
+        //  Проверка файлов
+        // ------------------------------------------------------------------
+
+        /// <summary>Какие слова есть в файле: бит на слово. list — до 64 слов через \n, «~» в начале — без учёта регистра.</summary>
+        public static bool Words(byte[] data, byte[] list, out ulong found)
+        {
+            ulong f = 0;
+            bool ok = On && data.Length > 0;
+            if (ok) fixed (byte* d = data, l = list) ok = ni_words(d, data.Length, l, list.Length, &f) == 1;
+            found = f;
+            return ok;
+        }
+
+        /// <summary>Энтропия куска файла, бит на байт.</summary>
+        public static bool Entropy(byte[] data, int start, int len, out double bits)
+        {
+            double e = 0;
+            bool ok = On && start >= 0 && len > 0 && start <= data.Length - len;
+            if (ok) fixed (byte* d = data) ok = ni_entropy(d + start, len, &e) == 1;
+            bits = e;
             return ok;
         }
 
@@ -179,11 +244,17 @@ namespace NIsland.Core
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_post(uint* px, uint* dst, int w, int h, Post* p);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_mascot(uint* px, int w, int h, Pose* pose, Bit* bits, int count);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_samples(byte* data, int frames, int ch, int block, int kind, float* ring, int n, int pos);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_spectrum(float* x, int n, int* lo, int* hi, double* tilt, int bands, float* raw, double* energy);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_shrink_flip(byte* src, int sw, int sh, int stride, byte* dst, int dw, int dh);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_words(byte* data, int len, byte* list, int listLen, ulong* found);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_entropy(byte* data, int len, double* bits);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_dir_size(ushort* path, int len, uint skip, int real, int maxMs, Total* total);
     }

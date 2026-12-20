@@ -49,8 +49,9 @@ if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load
             var m = MediaService.I;
             var lines = m.Lyrics;
             if (!m.LyricsSynced || lines == null || lines.Count == 0) return null;
-            double now = m.LyricsPosition.TotalSeconds;
-            int i = Math.Max(0, m.LyricIndex);
+            // тот же момент, что у строки на острове; карточку рисуем чуть вперёд — пока правка дойдёт до телефона
+            double now = m.LyricsPosition.TotalSeconds + MediaService.LeadSeconds + (_asCard.Value ? _cardLag * m.Rate : 0);
+            int i = Math.Max(0, lines.FindLastIndex(x => x.Time.TotalSeconds <= now));
             var list = new List<object[]>();
             int bytes = 0;
             for (int k = Math.Max(0, i - 1); k < lines.Count && list.Count < 14; k++)
@@ -58,10 +59,63 @@ if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load
                 var txt = Cut(lines[k].Text ?? "", 70);
                 bytes += Encoding.UTF8.GetByteCount(txt) + 12;
                 if (bytes > maxBytes && list.Count >= 3) break;
-                list.Add(new object[] { Math.Round(lines[k].Time.TotalSeconds - now, 1), txt });
+                list.Add(new object[] { Math.Round(lines[k].Time.TotalSeconds - now, 2), txt });
             }
             // время расчёта на ПК: виджет считает от него, а не от момента загрузки (иначе строки отстают на задержку доставки)
             return new object[] { "L", m.IsPlaying ? 1 : 0, list, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + PcClockFix(), m.Rate };
+        }
+
+        // ------------------------------------------------------------------
+        //  Текст целиком и момент следующей строки
+        // ------------------------------------------------------------------
+
+        /// <summary>В карточках текст песни — сразу весь (Telegram не успевает за строками); иначе — текущая строка, правкой сообщения.</summary>
+        bool LyricsFull => V("lyrics_full") != "0";
+
+        /// <summary>Сколько правка карточки идёт до телефона, с (среднее по последним правкам).</summary>
+        static double _cardLag = 0.35;
+
+        /// <summary>Весь текст одной строкой: проигрыши и долгие паузы — пустой строкой между куплетами. null — текста нет.</summary>
+        internal static string LyricsText(int max)
+        {
+            var m = MediaService.I;
+            var lines = m.Lyrics;
+            if (lines is not { Count: > 0 }) return null;
+            var sb = new StringBuilder();
+            bool gap = false;
+            for (int k = 0; k < lines.Count; k++)
+            {
+                var t = (lines[k].Text ?? "").Trim();
+                if (t is "" or "♪") { gap = sb.Length > 0; continue; }
+                if (!gap && m.LyricsSynced && k > 0 && (lines[k].Time - lines[k - 1].Time).TotalSeconds > 9) gap = sb.Length > 0;
+                if (sb.Length > 0) sb.Append(gap ? "\n\n" : "\n");
+                gap = false;
+                sb.Append(t);
+            }
+            return sb.Length == 0 ? null : Cut(sb.ToString(), max);
+        }
+
+        /// <summary>
+        /// Когда обновить сообщение с текстом, с: ровно к началу одной из следующих строк (<paramref name="ahead"/> — через сколько строк),
+        /// не раньше <paramref name="min"/> и не позже <paramref name="max"/>. Раньше шаг был постоянным, и строка опаздывала на него.
+        /// </summary>
+        static double LyricWait(double min, double max, int ahead, bool card)
+        {
+            try
+            {
+                var m = MediaService.I;
+                var lines = m.Lyrics;
+                if (!m.IsPlaying || !m.LyricsSynced || lines == null) return max;
+                double rate = m.Rate > 0.05 ? m.Rate : 1, now = m.LyricsPosition.TotalSeconds + MediaService.LeadSeconds + (card ? _cardLag * rate : 0);
+                int i = lines.FindLastIndex(x => x.Time.TotalSeconds <= now) + ahead;
+                for (; i < lines.Count; i++)
+                {
+                    double t = (lines[i].Time.TotalSeconds - now) / rate;
+                    if (t >= min) return Math.Min(t + 0.03, max);
+                }
+            }
+            catch { }
+            return max;
         }
 
         // ------------------------------------------------------------------
@@ -144,14 +198,14 @@ if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load
         static DateTime _mpAt;
         static int _seekGen;
 
-        /// <summary>Что должно вызвать обновление музыкальных виджетов: трек, пауза, перемотка, каждые 6 строк текста.</summary>
+        /// <summary>Что должно вызвать обновление музыкальных виджетов: трек, пауза, перемотка, каждые 2 строки текста.</summary>
         static string MediaKey()
         {
             var m = MediaService.I;
             double pos = m.Position.TotalSeconds, expect = _mpPos + (m.IsPlaying ? (DateTime.Now - _mpAt).TotalSeconds : 0);
             if (Math.Abs(pos - expect) > 2.5) _seekGen++;
             _mpPos = pos; _mpAt = DateTime.Now;
-            return $"{m.TrackLine}|{m.IsPlaying}|{m.LyricIndex / 4}|{_seekGen}|{m.LyricsSynced}";
+            return $"{m.TrackLine}|{m.IsPlaying}|{m.LyricIndex / 2}|{_seekGen}|{m.LyricsSynced}";
         }
 
         /// <summary>Ключ сравнения: без меняющихся сами по себе чисел (позиция, время, строки текста) — их виджет считает сам.</summary>
@@ -159,7 +213,7 @@ if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load
         {
             var k = System.Text.RegularExpressions.Regex.Replace(st, "\"(tm|t|pos)\":[^,}]*", "");
             k = System.Text.RegularExpressions.Regex.Replace(k, @"\[""p"",[^\]]*\]", "");
-            k = System.Text.RegularExpressions.Regex.Replace(k, @"\[""L"",\d,\[.*?\]\](,-?\d+)?\]", "");
+            k = System.Text.RegularExpressions.Regex.Replace(k, @"\[""L"",\d,\[.*?\]\](,-?[\d.]+)*\]", "");
             // строка батареи в плеере: оценка «до полной / осталось» меняется каждую минуту — правим виджет только при смене процента
             k = System.Text.RegularExpressions.Regex.Replace(k, @"\[""b"",""[^""]*"",(\d+),""[^""]*"",""\d+% · [^""]*""\]", "bat$1");
             return kind is "player" or "lyrics" or "remote" ? k + MediaKey() : k;

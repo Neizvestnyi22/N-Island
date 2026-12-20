@@ -4,6 +4,7 @@ use crate::viz::dim;
 use std::cell::RefCell;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Post {
     /// Сила свечения ×256; 0 — выключено.
     pub glow: i32,

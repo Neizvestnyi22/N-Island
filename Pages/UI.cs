@@ -55,6 +55,7 @@ namespace NIsland.Pages
         public static Button IconBtn(string glyph, Action click, double size = 15, double box = 32, string tip = null)
         {
             var b = new Button { Style = St("IconButton"), Content = glyph, FontSize = size, Width = box, Height = box, ToolTip = tip };
+            if (tip != null) System.Windows.Automation.AutomationProperties.SetName(b, NIsland.Core.I18n.T(tip));   // иначе диктор прочтёт код значка
             if (click != null) b.Click += (_, __) => click();
             return b;
         }

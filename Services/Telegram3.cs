@@ -470,7 +470,6 @@ namespace NIsland.Services
             var caption = new StringBuilder($"🎵 <b>{H(m.Title)}</b>\n{H(m.Artist)}" + (string.IsNullOrEmpty(m.Album) ? "" : $" · <i>{H(m.Album)}</i>"));
             caption.Append($"\n{(m.IsPlaying ? "▶ играет" : "⏸ пауза")} · {H(m.AppName)}");
             if (m.HasTime) caption.Append($"\n<code>{TrackBar(m.Position, m.Duration)}</code>");
-            if (m.CurrentLyric is { } line) caption.Append($"\n🎤 <i>{H(line)}</i>");
             // обложка: кодируем в PNG в потоке интерфейса (картинка из Windows живёт там)
             var png = await Ui(() =>
             {

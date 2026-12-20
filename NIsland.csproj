@@ -12,7 +12,7 @@
     <AssemblyName>NIsland</AssemblyName>
     <RootNamespace>NIsland</RootNamespace>
     <ApplicationIcon>Assets\island.ico</ApplicationIcon>
-    <Version>2.6.0</Version>
+    <Version>2.7.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>N-Island</Product>
     <Company>@Ne1zvestny1i</Company>
@@ -51,17 +51,22 @@
   </ItemGroup>
 
   <!-- Быстрое ядро на Rust (папка native). Собирается само, если установлен Rust (rustup.rs); без него программа
-       работает на запасном коде C#. В 32-битную сборку не входит. -->
+       работает на запасном коде C#. Для 32-битной сборки нужен второй набор Rust — последний, который умеет x86 целиком:
+       rustup toolchain install 1.99.0-i686-pc-windows-gnu (имя ниже, в Rust32). -->
   <PropertyGroup>
     <CargoExe>$(USERPROFILE)\.cargo\bin\cargo.exe</CargoExe>
-    <RustDll>$(MSBuildProjectDirectory)\obj\rust\release\nisland_core.dll</RustDll>
-    <UseRust Condition="'$(RuntimeIdentifier)' != 'win-x86' And '$(PROCESSOR_ARCHITECTURE)' != 'ARM64' And Exists('$(CargoExe)')">true</UseRust>
+    <Rust32>1.99.0-i686-pc-windows-gnu</Rust32>
+    <RustDir>obj\rust</RustDir>
+    <RustDir Condition="'$(RuntimeIdentifier)' == 'win-x86'">obj\rust32</RustDir>
+    <RustWith Condition="'$(RuntimeIdentifier)' == 'win-x86'">+$(Rust32)</RustWith>
+    <RustDll>$(MSBuildProjectDirectory)\$(RustDir)\release\nisland_core.dll</RustDll>
+    <UseRust Condition="'$(PROCESSOR_ARCHITECTURE)' != 'ARM64' And Exists('$(CargoExe)') And ('$(RuntimeIdentifier)' != 'win-x86' Or Exists('$(USERPROFILE)\.rustup\toolchains\$(Rust32)'))">true</UseRust>
   </PropertyGroup>
   <ItemGroup>
     <RustSource Include="native\Cargo.toml;native\Cargo.lock;native\src\**\*.rs" />
   </ItemGroup>
   <Target Name="BuildRust" BeforeTargets="AssignTargetPaths" Condition="'$(UseRust)' == 'true'" Inputs="@(RustSource)" Outputs="$(RustDll)">
-    <Exec Command="&quot;$(CargoExe)&quot; build --release --locked --offline --quiet --manifest-path native\Cargo.toml --target-dir obj\rust" WorkingDirectory="$(MSBuildProjectDirectory)"
+    <Exec Command="&quot;$(CargoExe)&quot; $(RustWith) build --release --locked --offline --quiet --manifest-path native\Cargo.toml --target-dir $(RustDir)" WorkingDirectory="$(MSBuildProjectDirectory)"
           EnvironmentVariables="RUSTFLAGS=--remap-path-prefix=$(MSBuildProjectDirectory)=. --remap-path-prefix=$(USERPROFILE)=~" />
     <Touch Files="$(RustDll)" />
   </Target>

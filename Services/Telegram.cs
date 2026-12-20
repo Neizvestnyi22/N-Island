@@ -54,6 +54,7 @@ namespace NIsland.Services
             new HubField("widgets_default", "Отвечать виджетами", "Где можно — виджетом, а не сообщением: больше ста команд без аргументов (/music, /weather, /todos, /timer, /vpn…) и 23 экрана меню (музыка, звук, экран, питание, сеть…). Если Telegram виджет не примет — обычное сообщение", "bool", Required: false, Default: "0"),
             new HubField("style", "Как отправлять сообщения", "Вид сообщений бота. Меняется и в самом боте: /style", "choice", Required: false, Default: "rich", Choices: Styles),
             new HubField("btn_in", "Кнопки внутри сообщения", "Цветные кнопки прямо в пузыре (Bot API 10.3). Выключено — обычные кнопки под сообщением", "bool", Required: false, Default: "1"),
+            new HubField("lyrics_full", "Текст песни целиком", "В карточках — сразу весь текст одним сообщением. Выключено — текущая строка, сообщение правится к началу каждой строки. Настоящие виджеты всегда ведут текст сами", "bool", Required: false, Default: "1"),
             new HubField("topics", "Темы в чате", "События ПК, ИИ и экран — в отдельных ветках чата с ботом (Bot API 10.5)", "bool", Required: false, Default: "0"),
             new HubField("react", "Реакции на команды", "👌 на команде — выполнено, 👀 — бот ещё работает", "bool", Required: false, Default: "1"),
             new HubField("kbd", "Кнопки внизу чата", "Пульт, Статус, Музыка, Экран, Окна, Блок", "bool", Required: false, Default: "1"),
@@ -703,8 +704,8 @@ namespace NIsland.Services
                 // --- музыка и звук
                 case "music": case "now": return await Menu("music");
                 case "lyrics": case "text":
-                    return (m.Lyrics is { Count: > 0 } ly
-                        ? $"🎤 <b>{H(m.TrackLine)}</b>\n\n" + H(Cut(string.Join("\n", ly.Select(l => l.Text)), 3800))
+                    return (LyricsText(RichOn ? 12000 : 3800) is { } ly
+                        ? $"🎤 <b>{H(m.TrackLine)}</b>\n\n" + H(ly)
                         : "Текст песни не найден", null);
                 case "play": case "pause": case "next": case "prev":
                     if ((no = Need("control")) != null) return (no, null);
@@ -1042,7 +1043,6 @@ namespace NIsland.Services
                     {
                         sb.Append($"🎵 <b>{H(m.Title)}</b>\n{H(m.Artist)}\n{H(m.AppName)} · {(m.IsPlaying ? "▶ играет" : "⏸ пауза")}");
                         if (m.HasTime) sb.Append($"\n<code>{TrackBar(m.Position, m.Duration)}</code>");
-                        if (m.CurrentLyric is { } line) sb.Append($"\n🎤 <i>{H(line)}</i>");
                     }
                     else sb.Append("🎵 Сейчас ничего не играет");
                     sb.Append($"\n🔊 {Math.Round(a.Volume * 100)}%{(a.Muted ? " (без звука)" : "")}");
@@ -1370,6 +1370,7 @@ namespace NIsland.Services
                         "monoff" => "monitor", "wallhelp" => "wallpaper", "recent" => null, "notes" => "note", "wifire" => null, _ => rest,
                     };
                     if (rest == "recent") { if ((no = Need("files")) != null) return no; var (h, k) = Dir(PcControl.Places[1].Path(), 0, true); await Message(h, k); return ""; }
+                    if (rest == "petphoto") { await PetPhoto(); return "📸"; }
                     if (rest == "wifire")
                     {
                         if ((no = Need("control")) != null) return no;

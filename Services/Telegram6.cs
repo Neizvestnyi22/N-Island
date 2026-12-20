@@ -219,10 +219,12 @@ $('v').onclick=function(){ask('poke')};document.querySelectorAll('button').forEa
             skin ??= st.Mascot;
             if (!Controls.Mascot.Skins.Any(k => k.Key == skin)) skin = "blob";
             hat ??= st.MascotHat ?? "auto";
+            // в 4 КБ помещается только прежний плоский набор: новые облики, шапки и эмоции — ближайшие из него
+            skin = Controls.Mascot.OldSkin(skin); hat = Controls.Mascot.OldHat(hat);
             var hats = hat == "auto" ? new[] { "headphones", "party" } : new[] { hat == "santa" ? "party" : hat };
             var moods = new HashSet<string>(PetMoods);
             try { mood ??= App.Island?.MascotMood; } catch { }
-            if (mood != null) moods.Add(mood);
+            if (mood != null) moods.Add(Controls.Mascot.OldMood(mood));
             var sb = new StringBuilder();
             foreach (var line in PetWidgetHtml.Split('\n'))
             {
@@ -266,9 +268,9 @@ $('v').onclick=function(){ask('poke')};document.querySelectorAll('button').forEa
             var tint = App.Island?.MascotTintHex ?? "#7ab8ff";
             var d = new Dictionary<string, object>
             {
-                ["m"] = mood ?? App.Island?.MascotMood ?? "happy",
-                ["k"] = s.Mascot ?? "blob", ["h"] = s.MascotHat ?? "auto",
-                ["n"] = T(Controls.Mascot.Skins.FirstOrDefault(k => k.Key == s.Mascot).Name ?? "Капля") + " · " + Cut(Environment.MachineName, 16),
+                ["m"] = Controls.Mascot.OldMood(mood ?? App.Island?.MascotMood ?? "happy"),
+                ["k"] = Controls.Mascot.OldSkin(s.Mascot ?? "blob"), ["h"] = Controls.Mascot.OldHat(s.MascotHat ?? "auto"),
+                ["n"] = Pet.Name + " · " + Cut(Environment.MachineName, 16),
                 ["c"] = tint,
             };
             return JsonSerializer.Serialize(d, WidgetJson);

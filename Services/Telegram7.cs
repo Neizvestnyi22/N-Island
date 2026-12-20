@@ -113,7 +113,7 @@ button{min-height:34px}button.p{color:var(--tg-theme-button-text-color,#fff)}.h{
 var T=window.TelegramWidget,D={},t0=Date.now();function $(i){return document.getElementById(i)}
 function f(s){s=Math.max(0,Math.round(s));var h=s/3600|0,m=(s/60|0)%60;return(h?h+':'+('0'+m).slice(-2):m)+':'+('0'+s%60).slice(-2)}
 function x(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-function el(){return(Date.now()-t0)/1e3}
+function el(){return(Date.now()-t0)/1e3}var O=0;function ag(t){var d=Date.now()-t-O;return t&&d<3e5?Math.max(0,d/1e3):el()}
 function row(r,i){var t=r[0];
 if(t=='b')return'<div class="g"><span>'+x(r[1])+'</span><div class="bb"><i style="width:'+Math.min(100,r[2])+'%;background:'+(r[3]||'var(--tg-theme-button-color,#3390ec)')+'"></i></div><span>'+x(r[4]!=null?r[4]:r[2]+'%')+'</span></div>';
 if(t=='t')return'<div class="t">'+x(r[1])+'</div>';if(t=='T')return'<div class="T">'+x(r[1])+'</div>';
@@ -124,9 +124,9 @@ if(t=='l')return'<div class="l"><span>'+x(r[1])+'</span>'+(r[2]&&!D.ro?'<button 
 if(t=='y')return'<div class="l"><span>'+x(r[2])+'</span><button data-y="'+i+'">'+x(r[1])+'</button></div>';
 if(t=='g'){var a=r[2]||[],mx=Math.max.apply(0,a.concat([r[5]||1])),n=Math.max(1,a.length-1);return'<div class="k"><span>'+x(r[1])+'</span><b>'+x(r[4]||'')+'</b></div><svg viewBox="0 0 100 30" preserveAspectRatio="none"><polyline fill="none" stroke-width="2" vector-effect="non-scaling-stroke" stroke="'+(r[3]||'#3390ec')+'" points="'+a.map(function(v,j){return(j/n*100).toFixed(1)+','+(29-v/mx*27).toFixed(1)}).join(' ')+'"/></svg>'}if(t=='L')return'<div id="ly'+i+'"></div>';return''}
 function tick(){(D.r||[]).forEach(function(r,i){var t=r[0],e;
-if(t=='p'&&(e=$('pa'+i))){var p=Math.min(r[2],r[1]+(r[3]?el()*(r[4]||1):0));e.textContent=f(p);var b=$('pb'+i);b.style.width=(r[2]?p/r[2]*100:0)+'%';b.style.background='var(--tg-theme-button-color,#3390ec)'}
+if(t=='p'&&(e=$('pa'+i))){var p=Math.min(r[2],r[1]+(r[3]?ag(r[5])*(r[4]||1):0));e.textContent=f(p);var b=$('pb'+i);b.style.width=(r[2]?p/r[2]*100:0)+'%';b.style.background='var(--tg-theme-button-color,#3390ec)'}
 if((t=='d'||t=='u')&&(e=$('cd'+i)))e.textContent=f(t=='d'?r[1]-(r[2]?el():0):r[1]+(r[2]?el():0));
-if(t=='L'&&(e=$('ly'+i))){var n=Date.now(),s=(r[1]?(r[3]&&Math.abs(n-r[3])<2e4?(n-r[3])/1e3:el()):0)*(r[4]||1),c=-1,a=r[2];a.forEach(function(l,j){if(l[0]<=s)c=j});if(e.dataset.c!=String(c)){e.dataset.c=c;
+if(t=='L'&&(e=$('ly'+i))){var s=(r[1]?ag(r[3]):0)*(r[4]||1),c=-1,a=r[2];a.forEach(function(l,j){if(l[0]<=s)c=j});if(e.dataset.c!=String(c)){e.dataset.c=c;
 e.innerHTML=(c>0?'<div class="t">'+x(a[c-1][1])+'</div>':'')+'<div class="Lc">'+x(c>=0?a[c][1]:'♪')+'</div><div class="bb" style="height:3px"><i id="lp'+i+'"></i></div>'+(a[c+1]?'<div class="t">'+x(a[c+1][1])+'</div>':'')+(a[c+2]?'<div class="t">'+x(a[c+2][1])+'</div>':'')}
 var b=$('lp'+i);if(b&&c>=0&&a[c+1]){b.style.width=Math.min(100,(s-a[c][0])/Math.max(.1,a[c+1][0]-a[c][0])*100)+'%';b.style.background='var(--tg-theme-button-color,#3390ec)'}}})}
 function show(){var h='<div class="hd"><div><div class="h">'+x(D.h)+'</div>'+(D.s?'<div class="s">'+x(D.s)+'</div>':'')+'</div>'+(D.pm?'<canvas id="pm" width="92" height="92"></canvas>':'')+(D.ro?'':'<button class="rf" data-q="ref">⟳</button>')+'</div>';(D.r||[]).forEach(function(r,i){h+=row(r,i)});
@@ -134,20 +134,20 @@ function show(){var h='<div class="hd"><div><div class="h">'+x(D.h)+'</div>'+(D.
 $('c').innerHTML=h;note(D.e||'',D.e?6000:0);tick();
 document.querySelectorAll('button[data-q]').forEach(function(b){b.onclick=function(){ask(b.getAttribute('data-q'),b)}});
 document.querySelectorAll('button[data-y]').forEach(function(b){b.onclick=function(){if(T&&T.copyText)T.copyText(String(D.r[+b.getAttribute('data-y')][2]).slice(0,256));b.textContent='✓'}})}
-function load(s){try{D=JSON.parse(s||'{}');t0=Date.now();show()}catch(e){}}
+function load(s,q){try{D=JSON.parse(s||'{}');t0=Date.now();(D.r||[]).forEach(function(r){var t=r[0]=='L'?r[3]:r[0]=='p'?r[5]:0;if(t){O=Math.min(O,t0-t);if(q)O=Math.max(O,q-t)}});show()}catch(e){}}
 var B=0,et,L=navigator.language||'',E=/^uk/.test(L)?{RATE_LIMITED:'Занадто часто — натисни пізніше',BUSY:'Бот зайнятий — натисни пізніше',TIMEOUT:'ПК не відповів — натисни ще раз',NOT_ALLOWED:'У цій копії кнопки не працюють',FAILED:'Не вийшло'}
 :/^(ru|be|kk)/.test(L)?{RATE_LIMITED:'Слишком часто — нажми позже',BUSY:'Бот занят — нажми позже',TIMEOUT:'ПК не ответил — нажми ещё раз',NOT_ALLOWED:'В этой копии кнопки не работают',FAILED:'Не получилось'}
 :{RATE_LIMITED:'Too fast — tap later',BUSY:'Busy — tap later',TIMEOUT:'The PC did not answer — tap again',NOT_ALLOWED:'Buttons do not work in this copy',FAILED:'Failed'};
 function note(s,k){$('e').textContent=s;clearTimeout(et);if(k)et=setTimeout(function(){$('e').textContent=''},k)}
-function ask(q,b,n){if(!T||B)return;if(!q||new TextEncoder().encode('c:'+D.k+':'+q).length>64){note('⚠ Слишком длинная команда',6000);return;}B=1;if(b)b.classList.add('w');note('…');
-T.request('c:'+D.k+':'+q).then(function(a){B=0;if(b)b.classList.remove('w');note('');if(a.result)load(a.result)},function(e){e=e||{};B=0;if(b)b.classList.remove('w');
+function ask(q,b,n){if(!T||B)return;if(!q||new TextEncoder().encode('c:'+D.k+':'+q).length>64){note('⚠ Слишком длинная команда',6000);return;}B=1;if(b)b.classList.add('w');note('…');var q0=Date.now();
+T.request('c:'+D.k+':'+q).then(function(a){B=0;if(b)b.classList.remove('w');note('');if(a.result)load(a.result,q0)},function(e){e=e||{};B=0;if(b)b.classList.remove('w');
 note('⚠ '+(E[e.code]||e.code||E.FAILED),6000)})}
 function PE(c,X,Y,a,b){c.beginPath();c.ellipse(X,Y,a,b,0,0,7);c.fill()}
 function pm(){var c=$('pm');if(c){var g=c.getContext('2d'),s=Date.now()/1e3,u=Math.abs(Math.sin(s*3.7));g.clearRect(0,0,92,92);g.save();g.translate(46,82-u*11);g.rotate(Math.sin(s*1.85)*.2);g.scale(1+u*.07,1-u*.07);
 g.fillStyle=D.pm;PE(g,0,-26,25,24);g.fillStyle='#111';PE(g,-9,-30,3.4,4.2);PE(g,9,-30,3.4,4.2);g.strokeStyle='#111';g.lineWidth=2.6;g.beginPath();g.arc(0,-22,7,.25,2.9);g.stroke();
 g.strokeStyle='#333';g.lineWidth=4.5;g.beginPath();g.arc(0,-28,28,3.5,5.93);g.stroke();g.fillStyle='#333';PE(g,-26,-28,5,8);PE(g,26,-28,5,8);g.restore();
 g.fillStyle=D.pm;g.globalAlpha=.4+.6*u;g.font='15px sans-serif';g.fillText('♪',4,24-u*8);g.fillText('♫',74,18-(1-u)*8);g.globalAlpha=1}}
-if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load(T.chatData)})}setInterval(tick,250);setInterval(pm,50);
+if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load(T.chatData)});if(!D.ro&&(D.k=='lyrics'||D.k=='player')){var q1=Date.now();T.request('c:'+D.k+':ref').then(function(a){if(a.result)load(a.result,q1)},function(){})}}setInterval(tick,100);setInterval(pm,50);
 </script></body></html>
 """;
 
@@ -317,8 +317,9 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
             {
                 case "player":
                     d = Card(kind, "🎵 " + (m.HasSession ? Cut(m.Title ?? m.TrackLine, 50) : "Ничего не играет"), m.HasSession ? Cut(m.Artist, 50) : null);
-                    if (m.HasTime) CRows(d).Add(new object[] { "p", (int)m.Position.TotalSeconds, (int)m.Duration.TotalSeconds, m.IsPlaying ? 1 : 0, m.Rate });
-                    if (LyricsRow(280) is { } plr) CRows(d).Add(plr);
+                    if (m.HasTime) CRows(d).Add(new object[] { "p", Math.Round(m.Position.TotalSeconds, 1), (int)m.Duration.TotalSeconds, m.IsPlaying ? 1 : 0, m.Rate, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + PcClockFix() });
+                    // в карточке строка песни всегда опаздывала бы — там текст открывается целиком кнопкой «🎤 Текст»
+                    if (!(_asCard.Value && LyricsFull) && LyricsRow(280) is { } plr) CRows(d).Add(plr);
                     // мини-персонаж в шапке плеера: танцует, пока играет музыка; на паузе его нет. Цвет — как у персонажа на острове
                     if (m.IsPlaying && Store.Settings.WidgetPetDance) { string tint = null; try { tint = App.Island?.MascotTintHex; } catch { } d["pm"] = tint ?? "#7ab8ff"; }
                     CRows(d).Add(new object[] { "b", "🔊", Math.Round(a.Volume * 100), null, a.Muted ? "off" : Math.Round(a.Volume * 100) + "%" });
@@ -349,7 +350,8 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                     d = Card(kind, "🎤 " + (m.HasSession ? Cut(m.TrackLine, 50) : "Ничего не играет"));
                     if (m.IsPlaying && Store.Settings.WidgetPetDance) { string tint = null; try { tint = App.Island?.MascotTintHex; } catch { } d["pm"] = tint ?? "#7ab8ff"; }
                     var lines = m.Lyrics; int i = m.LyricIndex;
-                    if (LyricsRow(700) is { } llr) CRows(d).Add(llr);
+                    if (_asCard.Value && LyricsFull && LyricsText(12000) is { } whole) CRows(d).Add(new object[] { "Y", whole });
+                    else if (LyricsRow(700) is { } llr) CRows(d).Add(llr);
                     else if (lines == null || lines.Count == 0) CRows(d).Add(new object[] { "t", T(m.LyricsLoading ? "Ищу текст…" : "Текст не найден") });
                     else
                     {
@@ -359,6 +361,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                     }
                     Btns(d, Bt("⏮", "prev"), Bt(m.IsPlaying ? "⏸" : "▶", "play", "p"), Bt("⏭", "next"));
                     Btns(d, Bt("⏪", "back"), Bt("♥", "like"), Bt("⏩", "fwd"));
+                    if (_asCard.Value && m.LyricsSynced) Btns(d, LyricsFull ? Bt("⏱ По строкам", "full") : Bt("📄 Весь текст", "full"));
                     return d;
                 }
                 case "mixer":
@@ -559,6 +562,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 case ("player", "like"): note = await Ui(() => m.ToggleFavorite()) ? "💖" : null; break;
                 case ("player" or "lyrics", "back"): await Ui(() => m.SeekStep(-1)); break;
                 case ("player" or "lyrics", "fwd"): await Ui(() => m.SeekStep(1)); break;
+                case ("lyrics", "full"): FlipLyrics(); break;
                 case ("lyrics", "like"): note = await Ui(() => m.ToggleFavorite()) ? "💖" : null; break;
                 case ("player", "vu"): await Ui(() => a.SetVolume(Math.Min(1, a.Volume + 0.1))); break;
                 case ("player", "vd"): await Ui(() => a.SetVolume(Math.Max(0, a.Volume - 0.1))); break;
@@ -737,8 +741,11 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 if (w.Kind != kind) { kind = w.Kind; wk = WK(kind); last = null; if (wk == null || wk.LiveSec <= 0) return; }
                 bool card = CardMsg(id);
                 _asCard.Value = card;
-                // правка сообщения дороже для Telegram, чем данные виджета: карточки реже; у текста песни — чаще, чтобы строка не отставала
-                await Task.Delay((card ? kind == "lyrics" ? 3 : Math.Max(wk.LiveSec, 7) : wk.LiveSec) * 1000);
+                // правка сообщения дороже для Telegram, чем данные виджета: карточки реже. Текст по строкам — ровно к началу строки,
+                // а виджету новые строки приходят раньше, чем кончатся присланные
+                double wait = card ? Math.Max(wk.LiveSec, 7) : wk.LiveSec;
+                if (kind is "player" or "lyrics" && !(card && LyricsFull)) wait = card ? LyricWait(2, kind == "lyrics" ? 3 : wait, 1, true) : LyricWait(3, wait, 2, false);
+                await Task.Delay(TimeSpan.FromSeconds(wait));
                 lock (_widgets) if (!_widgets.TryGetValue(id, out w) || w.Kind != kind) continue;
                 string st;
                 try { st = WStateCached(kind); } catch (Exception e) { Log.Info("widget state: " + e.Message); continue; }

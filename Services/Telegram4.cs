@@ -171,7 +171,7 @@ namespace NIsland.Services
             ("close", "Закрыть активное окно"), ("maximize", "Развернуть активное окно"), ("minimize", "Свернуть активное окно"),
             ("minall", "Свернуть все окна"), ("appvol", "Громкость программы: /appvol spotify 40"), ("volup", "Громче"), ("voldown", "Тише"),
             ("like", "Трек в избранное"), ("desklyrics", "Текст песни на рабочем столе"), ("viz", "Визуализатор на весь экран"),
-            ("mascot", "Персонаж: /mascot crown · party"), ("icons", "Значки рабочего стола"), ("restartapp", "Перезапустить N-Island"),
+            ("mascot", "Персонаж: /mascot crown · feed · photo"), ("icons", "Значки рабочего стола"), ("restartapp", "Перезапустить N-Island"),
         };
 
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -632,11 +632,20 @@ namespace NIsland.Services
                     var s = Store.Settings;
                     var a = arg.Trim().ToLowerInvariant();
                     if (a == "")
-                        return ($"🫧 Персонаж: <b>{H(T(Controls.Mascot.Skins.FirstOrDefault(k => k.Key == s.Mascot).Name ?? s.Mascot))}</b>, аксессуар {H(s.MascotHat)}\n\n" +
+                        return ($"🫧 Персонаж: <b>{H(Pet.Name)}</b> ({H(T(Controls.Mascot.Skins.FirstOrDefault(k => k.Key == s.Mascot).Name ?? s.Mascot))}), аксессуар {H(s.MascotHat)}\n\n" +
+                                "Забота: feed, play, stroke, nap, talk, ball\nПортрет: photo · Имя: name Бублик\n\n" +
                                 "Облик: " + string.Join(", ", Controls.Mascot.Skins.Select(k => k.Key)) +
                                 "\nАксессуар: " + string.Join(", ", Controls.Mascot.Hats.Select(k => k.Key)) +
                                 "\nЭмоция: " + string.Join(", ", Controls.Mascot.MoodNames.Select(k => k.Key)), null);
+                    if (a == "photo") { await PetPhoto(); return Sent8; }
+                    if (await PetCare(a.Replace(' ', '|')) is { } said) return (H(said), K(Row(B("🫧 Персонаж", "do:pet"), B("📸 Портрет", "do:petphoto"))));
                     if ((no = Need("control")) != null) return (no, null);
+                    if (a == "name" || a.StartsWith("name "))
+                    {
+                        var name = Cut(arg.Trim()[4..].Trim(), 24);
+                        await Ui(() => s.PetName = name);
+                        return ($"🫧 Теперь его зовут <b>{H(await Ui(() => Pet.Name))}</b>", null);
+                    }
                     if (Controls.Mascot.Hats.Any(k => k.Key == a)) { await Ui(() => s.MascotHat = a); return ($"🫧 Аксессуар: {H(a)}", null); }
                     if (Controls.Mascot.Skins.Any(k => k.Key == a)) { await Ui(() => s.Mascot = a); return ($"🫧 Облик: {H(a)}", null); }
                     if (Controls.Mascot.MoodNames.Any(k => k.Key == a)) { App.Island?.MascotReact(a, 4); return ($"🫧 Персонаж: {H(T(Controls.Mascot.MoodNames.First(k => k.Key == a).Name))}", null); }

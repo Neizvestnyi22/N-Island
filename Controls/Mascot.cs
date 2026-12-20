@@ -13,11 +13,13 @@ namespace NIsland.Controls
     /// Настроение задаёт остров (музыка, звонки, батарея, нагрузка, погода, время суток, уведомления…),
     /// а в покое персонаж сам подмигивает, машет, зевает и оглядывается.
     /// </summary>
-    public class Mascot : FrameworkElement
+    public partial class Mascot : FrameworkElement
     {
         public static readonly (string Key, string Name)[] Skins =
         {
             ("blob", "Капля"), ("cat", "Котик"), ("ghost", "Привидение"), ("robot", "Робот"), ("bunny", "Зайчик"),
+            // 2.7: объёмные (в запасном плоском рисунке — ближайший из первых пяти)
+            ("panda", "Панда"), ("fox", "Лисёнок"), ("dino", "Динозаврик"), ("penguin", "Пингвин"), ("alien", "Инопланетянин"),
         };
 
         public static readonly (string Key, string Name)[] MoodNames =
@@ -31,6 +33,11 @@ namespace NIsland.Controls
             ("laugh", "смеётся"), ("scared", "испуган до дрожи"), ("bored", "скучает"), ("proud", "гордится"), ("shy", "смущается"),
             ("sick", "болеет"), ("confused", "озадачен"), ("excited", "в восторге"), ("kiss", "целует"), ("headbang", "качает головой"),
             ("amazed", "поражён"), ("sneeze", "чихает"),
+            // 2.7
+            ("eat", "ест"), ("hungry", "голоден"), ("work", "печатает"), ("read", "читает"), ("sing", "поёт"), ("game", "играет"), ("coffee", "пьёт кофе"),
+            ("workout", "тренируется"), ("photo", "фотографирует"), ("rain", "под зонтом"), ("gift", "дарит подарок"), ("search", "ищет"), ("guard", "на страже"),
+            ("call", "говорит по телефону"), ("grumpy", "дуется"), ("mischief", "хитрит"), ("sleepy", "сонный"), ("relieved", "выдохнул"), ("facepalm", "закрыл лицо"),
+            ("magic", "колдует"), ("balloon", "летит на шарике"),
         };
 
         /// <summary>Аксессуары: «авто» — наушники под музыку, колпак Деда Мороза зимой.</summary>
@@ -38,6 +45,7 @@ namespace NIsland.Controls
         {
             ("auto", "Авто"), ("none", "Нет"), ("cap", "Кепка"), ("crown", "Корона"), ("bow", "Бантик"), ("party", "Колпак"),
             ("headphones", "Наушники"), ("glasses", "Очки"), ("santa", "Шапка Деда Мороза"), ("flower", "Цветок"),
+            ("wizard", "Шляпа волшебника"), ("chef", "Поварской колпак"), ("grad", "Шапочка выпускника"), ("halo", "Нимб"), ("nightcap", "Ночной колпак"), ("propeller", "С пропеллером"), ("shades", "Тёмные очки"),
         };
 
         string _skin = "blob";
@@ -86,7 +94,7 @@ namespace NIsland.Controls
             _pokes = (DateTime.Now - _lastPoke).TotalSeconds < 1.5 ? _pokes + 1 : 1;
             _lastPoke = DateTime.Now;
             if (_pokes >= 4) { Flash("dizzy", 2.5); _spin = 1; _pokes = 0; return; }
-            var picks = new[] { "wink", "love", "spin", "party", "happy", "surprised", "wave", "laugh", "shy", "kiss", "excited", "confused" };
+            var picks = new[] { "wink", "love", "spin", "party", "happy", "surprised", "wave", "laugh", "shy", "kiss", "excited", "confused", "mischief", "magic", "balloon", "grumpy", "photo" };
             var pick = picks[_rnd.Next(picks.Length)];
             Flash(pick, pick is "spin" ? 1.1 : 1.8);
         }
@@ -155,12 +163,14 @@ namespace NIsland.Controls
             double fps = _jump > 0 || _spin > 0 ? 30 : Current switch
             {
                 "dance" or "surprised" or "alert" or "love" or "happy" or "wave" or "party" or "dizzy" or "cry" or "angry" or "cold" or "spin"
-                    or "laugh" or "scared" or "excited" or "headbang" or "sneeze" or "amazed" or "kiss" => 30,
-                "bored" or "proud" or "shy" or "sick" or "confused" => 15,
+                    or "laugh" or "scared" or "excited" or "headbang" or "sneeze" or "amazed" or "kiss" or "eat" or "sing" or "game" or "photo" or "magic" or "workout" => 30,
+                "bored" or "proud" or "shy" or "sick" or "confused" or "gift" or "rain" or "call" or "coffee" or "search" or "balloon" or "mischief" or "relieved" or "grumpy" or "facepalm" or "hungry" => 15,
                 "sleep" => 6,
                 "yawn" or "hot" or "charging" or "wink" or "curious" => 15,
                 _ => 10,
             };
+            fps = Math.Max(fps, MinFps);
+            if (NIsland.Core.Store.Settings?.LiteMode == true) fps = Math.Min(fps, 12);   // лёгкий режим: плавность уступает процессору
             if (_clock != null) NIsland.Core.FrameClock.SetFps(_clock, fps);
         }
 
@@ -179,9 +189,10 @@ namespace NIsland.Controls
                 {
                     _nextIdle = _t + 9 + _rnd.NextDouble() * 14;
                     int h = DateTime.Now.Hour;
-                    var pick = h >= 22 || h < 7 ? new[] { "yawn", "yawn", "wink", "curious", "bored" }
-                             : new[] { "wink", "wave", "curious", "happy", "yawn", "bored", "proud", "shy", "sneeze", "confused" };
-                    Flash(pick[_rnd.Next(pick.Length)], 1.8, jump: false);
+                    var pick = h >= 22 || h < 7 ? new[] { "yawn", "sleepy", "wink", "curious", "bored", "read" }
+                             : new[] { "wink", "wave", "curious", "happy", "yawn", "bored", "proud", "shy", "sneeze", "confused", "coffee", "read", "mischief", "balloon", "magic", "workout", "relieved" };
+                    var p = pick[_rnd.Next(pick.Length)];
+                    Flash(p, p is "coffee" or "read" or "balloon" or "workout" ? 4.2 : 1.8, jump: false);
                 }
             }
             else _idleLook = 0;
@@ -189,7 +200,7 @@ namespace NIsland.Controls
             _lookCur += (target - _lookCur) * Math.Min(1, dt * 8);
             _jump = Math.Max(0, _jump - dt * 2.4);
             _spin = Math.Max(0, _spin - dt * 1.6);
-            InvalidateVisual();
+            if (Solid) StepSolid(dt); else InvalidateVisual();
             Retime();
         }
 
@@ -201,7 +212,8 @@ namespace NIsland.Controls
         {
             double W = ActualWidth, H = ActualHeight, s = Math.Min(W, H);
             if (s < 6) return;
-            string mood = Current;
+            if (RenderSolid(dc)) return;
+            string mood = OldMood(Current);
             double cx = W / 2, by = H * 0.62;
 
             // движение: танец в такт, подпрыжка, дыхание, дрожь
@@ -481,7 +493,7 @@ namespace NIsland.Controls
                     dc.DrawGeometry(B(dark), null, Smile(cx + look, my - mw * 0.2, mw * 0.8, mw * 0.65));
                     break;
                 default:
-                    if (_skin is "cat" or "bunny")
+                    if (OldSkin(_skin) is "cat" or "bunny")
                     {
                         Arc(dc, mouthPen, cx - mw * 0.32 + look, my - mw * 0.1, mw * 0.32, false);
                         Arc(dc, mouthPen, cx + mw * 0.32 + look, my - mw * 0.1, mw * 0.32, false);
@@ -522,7 +534,7 @@ namespace NIsland.Controls
 
         void DrawBody(DrawingContext dc, string mood, double cx, double by, double bw, double bh, double top, double s, Color body)
         {
-            switch (_skin)
+            switch (OldSkin(_skin))
             {
                 case "cat":
                     Ears(dc, cx, top, bw, s, body);
@@ -584,13 +596,13 @@ namespace NIsland.Controls
         /// <summary>Аксессуар на голове (или очки на глазах).</summary>
         void DrawHat(DrawingContext dc, string mood, double cx, double top, double bw, double bh, double ey, double ex, double er, double s, double look)
         {
-            var hat = Hat ?? "auto";
+            var hat = OldHat(Hat ?? "auto");
             if (hat == "auto")
             {
                 var d = DateTime.Now;
                 hat = mood == "dance" ? "headphones" : mood == "party" ? "party" : (d.Month == 12 && d.Day >= 15) || (d.Month == 1 && d.Day <= 10) ? "santa" : "none";
             }
-            double ht = _skin is "cat" or "bunny" or "robot" ? top - s * 0.02 : top;
+            double ht = OldSkin(_skin) is "cat" or "bunny" or "robot" ? top - s * 0.02 : top;
             switch (hat)
             {
                 case "cap":

@@ -91,6 +91,14 @@ namespace NIsland
             Ai.Failed += _ => Dispatcher.BeginInvoke(new Action(() => React("confused", 2.4)));
             Island.MouseEnter += (_, __) => { SyncLive(); if (MascotOn && S.MascotMoods) _mascot.Flash("happy", 1.2, jump: false); };
             MediaService.I.Changed += () => Dispatcher.BeginInvoke(new Action(() => { SyncLive(); UpdateMascot(); }));
+            // покормили, уложили, поиграли (страница «Персонаж», бот) — маленький отвечает тем же
+            Pet.Reacted += (mood, sec, bit, n) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_mascot == null || !MascotOn) return;
+                _mascot.Flash(mood, sec, jump: false);
+                if (bit >= 0) _mascot.Burst(bit, Math.Min(n, 8), bit == 0 ? 0xFF375Fu : bit == 1 ? 0xFFD60Au : 0);
+                UpdateMascot();
+            }));
             Ai.BusyChanged += () => Dispatcher.BeginInvoke(new Action(UpdateMascot));
             // прямые реакции — работают, даже если всплывашки этих событий выключены
             ClipboardService.I.Copied += _ => Dispatcher.BeginInvoke(new Action(() => React("wink", 1.6)));
@@ -192,21 +200,27 @@ namespace NIsland
 
         /// <summary>Чем сейчас занят пользователь: редактор кода и офис — сосредоточен.</summary>
         static IntPtr _fgWnd;
-        static bool _fgWorking;
-        static bool UserIsWorking()
+        static string _fgDoing;
+        /// <summary>Настроение за компанию: пользователь печатает — «work», читает — «read», иначе null.</summary>
+        static string Company()
         {
             try
             {
                 var w = GetForegroundWindow();
-                if (w == _fgWnd) return _fgWorking;   // то же окно — не спрашиваем процесс заново
+                if (w == _fgWnd) return _fgDoing;   // то же окно — не спрашиваем процесс заново
                 _fgWnd = w;
                 GetWindowThreadProcessId(w, out var pid);
-                if (pid == 0) return _fgWorking = false;
+                if (pid == 0) return _fgDoing = null;
                 using var p = System.Diagnostics.Process.GetProcessById((int)pid);
-                return _fgWorking = p.ProcessName.ToLowerInvariant() is "code" or "devenv" or "rider64" or "idea64" or "pycharm64" or "webstorm64" or "notepad++" or "sublime_text"
-                    or "winword" or "excel" or "powerpnt" or "cursor" or "windsurf" or "zed" or "obsidian" or "notion" or "unity" or "blender";
+                return _fgDoing = p.ProcessName.ToLowerInvariant() switch
+                {
+                    "code" or "devenv" or "rider64" or "idea64" or "pycharm64" or "webstorm64" or "notepad++" or "sublime_text" or "winword" or "excel" or "powerpnt" or "cursor" or "windsurf"
+                        or "zed" or "obsidian" or "notion" or "unity" or "blender" or "notepad" or "windowsterminal" or "claude" => "work",
+                    "acrord32" or "acrobat" or "sumatrapdf" or "foxitpdfreader" or "calibre" or "ebook-viewer" or "kindle" => "read",
+                    _ => null,
+                };
             }
-            catch { return false; }
+            catch { return null; }
         }
 
         /// <summary>События по времени и состоянию ПК: батарея, память, жара, начало часа, вечер, пятница, долгий взгляд курсора.</summary>
@@ -296,13 +310,10 @@ namespace NIsland
             var m = MediaService.I;
             var sys = SystemService.I;
             _mascot.Skin = S.Mascot;
-            var accent = (UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue;
-            _mascot.Tint = S.MascotColor switch
-            {
-                "accent" => accent,
-                "art" => m.HasSession && m.Art != null ? Soft(m.ArtColor) : accent,
-                _ => ColorUtil.Parse(S.MascotColor, accent),
-            };
+            PaintMascot(_mascot);
+            _mascot.Flat = S.MascotFlat;
+            _mascot.Follow = S.MascotFollow && !S.LiteMode;   // в лёгком режиме — без опроса курсора
+            _mascot.Items = S.MascotItems;
             // вид: аксессуар, размер, скорость, «живёт сам»
             _mascot.Hat = S.MascotHat;
             _mascot.Speed = Math.Clamp(S.MascotSpeed, 50, 200) / 100.0;
@@ -319,17 +330,17 @@ namespace NIsland
             if (cpu > 85) { if (_hotSince == DateTime.MinValue) _hotSince = DateTime.Now; } else _hotSince = DateTime.MinValue;
             bool hot = _hotSince != DateTime.MinValue && (DateTime.Now - _hotSince).TotalSeconds > 10;
             var mood =
-                CallService.I.InCall ? "listen"
+                CallService.I.InCall ? "call"
                 : Ai.Busy > 0 ? "think"
-                : S.Mode is "dnd" or "night" || (S.MascotNight && hour < 6 && !m.IsPlaying) || idle > 10 ? "sleep"
+                : Pet.Napping || S.Mode is "dnd" or "night" || (S.MascotNight && hour < 6 && !m.IsPlaying) || idle > 10 ? "sleep"
                 : pc && sys.HasBattery && sys.BatteryPercent <= 8 && !sys.Charging ? "cry"
                 : pc && sys.HasBattery && sys.BatteryPercent <= 15 && !sys.Charging ? "sad"
                 : hot ? "hot"
                 : S.MascotDance && m.HasSession && m.IsPlaying ? "dance"
-                : pc && S.Mode == "game" ? "cool"
+                : pc && S.Mode == "game" ? "game"
                 : (S.Mode == "focus" && PomodoroService.I.Active) || TimerService.I.Running ? "focus"
                 : _hover ? "happy"
-                : pc && UserIsWorking() ? "focus"   // пишешь код или документ — сосредоточен вместе с тобой
+                : pc ? Company() ?? "idle"   // пишешь код или документ, читаешь книгу — занят тем же
                 : "idle";
             _mascot.Mood = mood;
             MascotTicks(mood);
@@ -345,14 +356,40 @@ namespace NIsland
             if (_wasAiBusy && !aiBusy) _mascot.Flash(DateTime.Now.Second % 3 == 0 ? "proud" : "happy", 1.6);   // ИИ ответил
             _wasAiBusy = aiBusy;
             // мороз за окном — иногда ёжится
-            if (pc && mood == "idle" && WeatherService.Cached is { } w && w.Temp <= 0 && (DateTime.Now - _coldAt).TotalMinutes > 3)
+            if (pc && mood == "idle" && WeatherService.Cached is { } w && (w.Temp <= 0 || Wet(w.Code)) && (DateTime.Now - _coldAt).TotalMinutes > 3)
             {
                 _coldAt = DateTime.Now;
-                _mascot.Flash("cold", 3, jump: false);
+                _mascot.Flash(Wet(w.Code) ? "rain" : "cold", Wet(w.Code) ? 5 : 3, jump: false);
             }
+            // под песню с текстом — время от времени подпевает
+            if (mood == "dance" && m.Lyrics is { Count: > 4 } && (DateTime.Now - _singAt).TotalSeconds > 38) { _singAt = DateTime.Now; _mascot.Flash("sing", 7, jump: false); }
+            // забота: напоминает о себе редко и только жестом
+            Pet.Tick();
+            if (mood is "idle" or "work" && (Pet.Hungry || Pet.Tired) && (DateTime.Now - _askAt).TotalMinutes > 12) { _askAt = DateTime.Now; _mascot.Flash(Pet.Hungry ? "hungry" : "sleepy", 4, jump: false); }
         }
 
-        DateTime _hotSince = DateTime.MinValue, _coldAt;
+        static bool Wet(int code) => code is >= 51 and <= 67 or >= 80 and <= 82 or >= 95;
+
+        /// <summary>Постоянное настроение — для большого персонажа на его странице.</summary>
+        public string MascotState => _mascot?.Mood ?? "idle";
+
+        /// <summary>Цвета персонажа по настройкам.</summary>
+        public void PaintMascot(Mascot to)
+        {
+            var m = MediaService.I;
+            var accent = (UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue;
+            var own = S.MascotFlat || !Rust.On ? accent : MascotRig.OwnColor(to.Skin);
+            to.Accent = accent;
+            to.Tint = S.MascotColor switch
+            {
+                "accent" => accent,
+                "own" => own,
+                "art" => m.HasSession && m.Art != null ? Soft(m.ArtColor) : own,
+                _ => ColorUtil.Parse(S.MascotColor, own),
+            };
+        }
+
+        DateTime _hotSince = DateTime.MinValue, _coldAt, _singAt, _askAt = DateTime.Now;
         bool _wasAway, _wasCharging, _seenBattery, _wasAiBusy;
 
         /// <summary>Цвет обложки бывает слишком тёмным — персонаж должен быть виден на тёмной чёлке.</summary>
@@ -376,15 +413,19 @@ namespace NIsland
                     "lowbat" => S.MascotReactPc ? "cry" : null,
                     "battery" => SystemService.I.Charging ? "charging" : "happy",
                     "alert" => "alert",
+                    "cam" => "photo",
+                    "stand" => "workout",
+                    "pc" => "gift",
                     "track" or "media" => "happy",
-                    "incall" or "callstart" => "listen",
+                    "incall" or "callstart" => "call",
                     "timer" or "pomodoro" or "event" => "party",
                     "agent" => (a.Title ?? "").Contains("законч", StringComparison.OrdinalIgnoreCase) || (a.Title ?? "").Contains("готов", StringComparison.OrdinalIgnoreCase) ? "party" : "curious",
                     "clip" => "wink",
                     "usb" or "output" => "surprised",
                     "vpn" or "wireguard" or "openvpn" => "cool",
-                    "mode" => S.Mode == "game" ? "cool" : S.Mode is "dnd" or "night" ? "yawn" : "happy",
-                    "water" or "stand" or "eye" or "hello" => "wave",
+                    "mode" => S.Mode == "game" ? "game" : S.Mode is "dnd" or "night" ? "yawn" : "happy",
+                    "water" => "coffee",
+                    "eye" or "hello" => "wave",
                     "hub" or "toast" or "app" or "text" or "windows" or "prayer" => "curious",
                     _ => "surprised",
                 };
@@ -402,6 +443,7 @@ namespace NIsland
             if (p.X < -pad || p.Y < -pad || p.X > _mascot.ActualWidth + pad || p.Y > _mascot.ActualHeight + pad) return false;
             if (e.ClickCount >= 2 && S.MascotPlay) _mascot.DoublePoke();
             else _mascot.Poke();
+            Pet.Touch();
             return true;
         }
 

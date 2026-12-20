@@ -2,6 +2,7 @@
 //! Формула изгиба и блика — из проекта Glisse (Kelvin Zhang, лицензия MIT), github.com/0kzh/glisse.
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Lens {
     /// Где лежит снимок относительно острова.
     pub x: f64,

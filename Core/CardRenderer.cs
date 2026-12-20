@@ -196,12 +196,20 @@ namespace NIsland.Core
                         if (note != "") { rich.Append("<p>").Append(E(note)).Append("</p>"); plain.Append('\n').Append(E(note)); }
                         break;
                     }
+                    case "Y":
+                    {
+                        // текст песни целиком: куплеты — через пустую строку
+                        string text = S(group[0][1]);
+                        rich.Append("<blockquote>").Append(E(text).Replace("\n", "<br>")).Append("</blockquote>");
+                        plain.Append("<blockquote expandable>").Append(E(Short(text, 3300))).Append("</blockquote>");
+                        break;
+                    }
                     case "L":
                     {
                         var r = group[0];
                         var lines = (r[2] as JsonArray)?.OfType<JsonArray>().Select(x => (At: D(x[0]), Text: S(x[1]))).ToList() ?? new();
                         double at = D(r[1]) > 0 && r.Count > 3 && D(r[3]) > 0 ? (now.ToUnixTimeMilliseconds() - D(r[3])) / 1000 * (r.Count > 4 && D(r[4]) > 0 ? D(r[4]) : 1) : 0;
-                        int cur = lines.FindLastIndex(x => x.At <= at + 0.4);
+                        int cur = lines.FindLastIndex(x => x.At <= at + 0.05);
                         var show = lines.Skip(Math.Max(0, cur - 1)).Take(6).ToList();
                         string Line((double At, string Text) x, bool rc) => cur >= 0 && x == lines[cur] ? (rc ? "<b><mark>" + E(x.Text) + "</mark></b>" : "<b>" + E(x.Text) + "</b>") : E(x.Text);
                         rich.Append("<blockquote>").Append(string.Join("<br>", show.Select(x => Line(x, true)))).Append("</blockquote>");

@@ -219,10 +219,10 @@ namespace NIsland.Core
         /// <summary>Показывать рассуждения модели (если она их присылает).</summary>
         public bool AiShowReasoning { get => _aiReason; set => Set(ref _aiReason, value); } bool _aiReason;
         // 1.8: живой остров
-        /// <summary>Персонаж в чёлке: none | blob | cat | ghost | robot | bunny</summary>
+        /// <summary>Персонаж в чёлке: none или ключ из Mascot.Skins</summary>
         public string Mascot { get => _mascot; set => Set(ref _mascot, value); } string _mascot = "blob";
-        /// <summary>Цвет персонажа: art | accent | #RRGGBB</summary>
-        public string MascotColor { get => _mascotColor; set => Set(ref _mascotColor, value); } string _mascotColor = "art";
+        /// <summary>Цвет персонажа: own (свой у каждого облика) | art | accent | #RRGGBB</summary>
+        public string MascotColor { get => _mascotColor; set => Set(ref _mascotColor, value); } string _mascotColor = "own";
         public bool MascotMoods { get => _mascotMoods; set => Set(ref _mascotMoods, value); } bool _mascotMoods = true;
         /// <summary>Аксессуар: auto, none, cap, crown, bow, party, headphones, glasses, santa, flower.</summary>
         public string MascotHat { get => _mascotHat; set => Set(ref _mascotHat, value); } string _mascotHat = "auto";
@@ -244,6 +244,17 @@ namespace NIsland.Core
         public bool MascotNight { get => _mascotNight; set => Set(ref _mascotNight, value); } bool _mascotNight = true;
         /// <summary>Клик по персонажу — реакция вместо открытия острова.</summary>
         public bool MascotPoke { get => _mascotPoke; set => Set(ref _mascotPoke, value); } bool _mascotPoke = true;
+        // 2.7: объёмный персонаж
+        /// <summary>Прежний плоский рисунок вместо объёмного.</summary>
+        public bool MascotFlat { get => _mascotFlat; set => Set(ref _mascotFlat, value); } bool _mascotFlat;
+        /// <summary>Следит за курсором мыши глазами и головой.</summary>
+        public bool MascotFollow { get => _mascotFollow; set => Set(ref _mascotFollow, value); } bool _mascotFollow = true;
+        /// <summary>Держит предметы по случаю: ноутбук, кружку, зонт…</summary>
+        public bool MascotItems { get => _mascotItems; set => Set(ref _mascotItems, value); } bool _mascotItems = true;
+        /// <summary>Сытость, бодрость и радость со временем убывают.</summary>
+        public bool PetCare { get => _petCare; set => Set(ref _petCare, value); } bool _petCare = true;
+        public string PetName { get => _petName; set => Set(ref _petName, value); } string _petName = "";
+        public bool PgPet { get => _pgPet; set => Set(ref _pgPet, value); } bool _pgPet = true;
         /// <summary>Щекотка колесом, поглаживание курсором, двойной клик.</summary>
         public bool MascotPlay { get => _mascotPlay; set => Set(ref _mascotPlay, value); } bool _mascotPlay = true;
         // 2.2: остров, плеер, виджеты Telegram, Wi-Fi
@@ -688,6 +699,7 @@ namespace NIsland.Core
         public List<LaunchItem> Launch { get; set; }
         public ObservableCollection<TodoItem> Todos { get; set; } = new();
         public List<WaterEntry> Water { get; set; } = new();
+        public NIsland.Services.PetState Pet { get; set; } = new();
         public ObservableCollection<CalEvent> Events { get; set; } = new();
         public ObservableCollection<string> Shelf { get; set; } = new();
         public Dictionary<string, int> PomodoroDone { get; set; } = new();
@@ -748,6 +760,7 @@ namespace NIsland.Core
             Data = Read<AppData>("data.json") ?? new AppData();
             Data.Todos ??= new();
             Data.Water ??= new();
+            Data.Pet = NIsland.Services.Pet.Fix(Data.Pet);
             Data.Events ??= new();
             Data.Shelf ??= new();
             Data.PomodoroDone ??= new();

@@ -105,7 +105,7 @@ namespace NIsland.Services
                 ("unshort", "https://example.com"), ("conv", "100 usd uah"), ("conv", "abc"), ("wiki", "Киев"), ("clock", ""), ("clock", "Tokyo"), ("days", "31.12"),
                 ("days", "abc"), ("moon", ""), ("sun", ""), ("tomorrow", ""), ("password", ""), ("password", "500"), ("uuid", ""), ("hash", "abc"), ("b64", "привет"),
                 ("b64", "-d 0L/RgNC40LLQtdGC"), ("b64", "-d !!"), ("roll", ""), ("roll", "100"), ("roll", "5 10"), ("coin", ""), ("notes", ""), ("todos", ""),
-                ("done", "abc"), ("notif", ""), ("appvol", ""), ("mascot", ""), ("mascot", "nope"), ("pomo", "status"),
+                ("done", "abc"), ("notif", ""), ("appvol", ""), ("mascot", ""), ("mascot", "nope"), ("mascot", "feed cake"), ("mascot", "play"), ("mascot", "talk"), ("mascot", "ball"), ("mascot", "nap"), ("mascot", "photo"), ("mascot", "name <b>"), ("mascot", "name"), ("pomo", "status"),
                 // 4.0 (только чтение; закрыть/заморозить/обновить/Caps Lock/раскладку здесь не запускаем)
                 ("installed", ""), ("installed", "microsoft"), ("installed", "zzzz-none"), ("appinfo", ""), ("appinfo", "zzzz-none"), ("appinfo", "microsoft"),
                 ("hang", ""), ("appcpu", "explorer"), ("appcpu", ""), ("autostart", ""), ("upgrades", ""), ("wsearch", "firefox"), ("wsearch", "a;b"),
@@ -527,6 +527,39 @@ namespace NIsland.Services
             TelegramHub.TestSink = null;
         }
 
+        /// <summary>Текст песни: целиком — все строки и куплеты, ничего не подсвечено; по строкам — только окно вокруг текущей. И разбор ответа сервера времени.</summary>
+        static async Task LyricsCheck(TelegramHub tg, StringBuilder log)
+        {
+            var ui = System.Windows.Application.Current.Dispatcher;
+            var m = MediaService.I;
+            var was = m.Lyrics == null ? null : new LyricsResult { Lines = m.Lyrics, Synced = m.LyricsSynced, Source = m.LyricsSource };
+            var lines = Enumerable.Range(0, 40).Select(i => new LyricLine(TimeSpan.FromSeconds(i * 4 + (i >= 20 ? 30 : 0)), i == 10 ? "♪" : $"строка <{i}> & ещё")).ToList();
+            await ui.InvokeAsync(() => m.SetLyrics(new LyricsResult { Lines = lines, Synced = true, Source = "test" }));
+            var text = TelegramHub.LyricsText(9000) ?? "";
+            if (text.Split('\n').Count(x => x.Length > 0) != 39) Problems.Add($"lyrics: {text.Split('\n').Count(x => x.Length > 0)} lines instead of 39");
+            if (text.Split("\n\n").Length != 3) Problems.Add($"lyrics: {text.Split("\n\n").Length} verses instead of 3");
+            if ((TelegramHub.LyricsText(100) ?? "").Length > 101) Problems.Add("lyrics: the limit is ignored");
+            var card = NIsland.Core.CardRenderer.Render(JsonSerializer.Serialize(new { k = "lyrics", h = "t", r = new object[] { new object[] { "Y", text } }, b = Array.Empty<object>() }), x => x, x => x);
+            foreach (var i in new[] { 0, 9, 11, 39 }) if (!card.Rich.Contains($"строка &lt;{i}&gt; &amp; ещё")) Problems.Add($"lyrics card: line {i} is missing or not escaped");
+            if (card.Plain.Length > 4096) Problems.Add($"lyrics card: plain text {card.Plain.Length} > 4096");
+            await ui.InvokeAsync(() => m.SetLyrics(was));
+
+            // ответ сервера времени: часы ПК отстают на 700 мс, дорога 40 мс в каждую сторону
+            var t0 = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
+            var a = new byte[48]; a[0] = 0x24; a[1] = 2;
+            void Put(int at, DateTime t)
+            {
+                var d = t - new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                uint sec = (uint)(ulong)Math.Floor(d.TotalSeconds), frac = (uint)((d.TotalSeconds - Math.Floor(d.TotalSeconds)) * 4294967296.0);
+                for (int i = 0; i < 4; i++) { a[at + i] = (byte)(sec >> (24 - 8 * i)); a[at + 4 + i] = (byte)(frac >> (24 - 8 * i)); }
+            }
+            Put(32, t0.AddMilliseconds(740)); Put(40, t0.AddMilliseconds(741));
+            var r = NIsland.Core.NetClock.Parse(a, t0, t0.AddMilliseconds(81));
+            if (r is not { } x || Math.Abs(x.Fix - 700) > 1 || Math.Abs(x.Trip - 80) > 1) Problems.Add($"net clock: {r}");
+            a[1] = 0; if (NIsland.Core.NetClock.Parse(a, t0, t0) != null) Problems.Add("net clock: an unsynchronised server was trusted");
+            log.AppendLine($"lyrics: full text {text.Length} chars, card {card.Rich.Length}; net clock {r}");
+        }
+
         /// <summary>Карточки вместо виджетов: каждый вид рисуется, кнопки нажимаются и правят то же сообщение, а не шлют новое.</summary>
         static async Task CardsCheck(TelegramHub tg, StringBuilder log)
         {
@@ -553,6 +586,18 @@ namespace NIsland.Services
                 }
                 taps++;
             }
+            await LyricsCheck(tg, log);
+            // персонаж: забота меняет карточку на месте, портрет приходит фотографией
+            await tg.TestSendCard("pet");
+            foreach (var op in new[] { "feed|apple", "feed|coffee", "play", "stroke", "nap", "nap", "talk", "ball", "poke", "party" })
+            {
+                lock (Sent) Sent.Clear();
+                await tg.TestCallbackAt("cw:pet:" + op, 7);
+                lock (Sent) if (Sent.Any(s => s.Method.StartsWith("send"))) Problems.Add($"card pet {op}: sent a new message");
+            }
+            lock (Sent) Sent.Clear();
+            await tg.TestCallbackAt("cw:pet:photo", 7);
+            lock (Sent) if (NIsland.Core.Rust.On && Sent.Count(s => s.Method == "sendPhoto") != 1) Problems.Add("card pet photo: the portrait was not sent");
             // каталог → карточка → назад: всё в одном сообщении
             lock (Sent) Sent.Clear();
             await tg.TestSendCard("menu");

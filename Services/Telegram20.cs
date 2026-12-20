@@ -147,7 +147,9 @@ namespace NIsland.Services
                     var bubble = BubbleOn ? CardRenderer.Bubble(keys) : null;
                     try
                     {
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
                         await Call("editMessageText", new { chat_id = V("chat"), message_id = id, rich_message = new { html = c.Rich + bubble }, reply_markup = bubble != null ? null : (object)keys });
+                        _cardLag = Math.Clamp(_cardLag * 0.7 + sw.Elapsed.TotalSeconds * 0.3, 0.1, 1.2);
                         _cards[id] = c.Signature;
                         return true;
                     }
@@ -267,11 +269,19 @@ namespace NIsland.Services
                 case "pet":
                 {
                     var mood = App.Island?.MascotMood ?? "happy";
-                    d = Card(kind, "🫧 " + T(Controls.Mascot.Skins.FirstOrDefault(k => k.Key == Store.Settings.Mascot).Name ?? "Капля"), Cut(Environment.MachineName, 20));
-                    CRows(d).Add(new object[] { "T", mood switch { "love" => "😍", "party" => "🥳", "laugh" => "😂", "dance" => "🕺", "sleep" => "😴", "angry" => "😠", "sad" => "😢", "curious" => "🤔", "wave" => "👋", _ => "😊" } });
-                    CRows(d).Add(new object[] { "t", T("Нажимай — персонаж отвечает на экране ПК") });
-                    Btns(d, Bt("👉 Тыкнуть", "poke", "p"), Bt("❤️", "love"), Bt("🥳", "party"));
-                    Btns(d, Bt("😂", "laugh"), Bt("🕺", "dance"), Bt("😴", "sleep"));
+                    var st = Pet.State;
+                    d = Card(kind, PetFace(mood) + " " + Pet.Name, $"{T("Уровень")} {Pet.Level} · {T(Pet.Title)} · {Cut(Environment.MachineName, 20)}");
+                    CRows(d).Add(new object[] { "t", T("Сейчас") + ": " + T(Controls.Mascot.MoodNames.FirstOrDefault(x => x.Key == mood).Name ?? "спокоен") });
+                    if (Store.Settings.PetCare)
+                    {
+                        CRows(d).Add(new object[] { "b", "🍎 " + T("Сытость"), (int)Math.Round(st.Food) });
+                        CRows(d).Add(new object[] { "b", "⚡ " + T("Бодрость"), (int)Math.Round(st.Energy) });
+                        CRows(d).Add(new object[] { "b", "❤️ " + T("Радость"), (int)Math.Round(st.Joy) });
+                    }
+                    Btns(d, Bt("🍎", "feed|apple"), Bt("🍪", "feed|cookie"), Bt("☕", "feed|coffee"), Bt("🍰", "feed|cake"));
+                    Btns(d, Bt("🎈 Играть", "play", "p"), Bt("❤️ Погладить", "stroke"), Bt(Pet.Napping ? "⏰ Разбудить" : "😴 Спать", "nap"));
+                    Btns(d, Bt("💬 Поговорить", "talk"), Bt("🎱 Шар", "ball"), Bt("📸 Портрет", "photo"));
+                    Btns(d, Bt("👉 Тыкнуть", "poke"), Bt("🥳", "party"), Bt("😂", "laugh"), Bt("🕺", "dance"));
                     return d;
                 }
                 case "sysmon":
@@ -375,6 +385,37 @@ namespace NIsland.Services
             return null;
         }
 
+        static string PetFace(string mood) => Controls.Mascot.OldMood(mood) switch
+        {
+            "love" or "kiss" => "😍", "party" => "🥳", "laugh" => "😂", "dance" or "headbang" => "🕺", "sleep" => "😴", "yawn" => "🥱", "angry" => "😠", "sad" or "cry" => "😢", "curious" or "think" or "confused" => "🤔",
+            "wave" => "👋", "focus" => "🧐", "cool" => "😎", "hot" => "🥵", "cold" => "🥶", "sick" => "🤒", "scared" or "alert" => "😱", "surprised" or "amazed" => "😮", "wink" => "😉", "excited" => "🤩", _ => "😊",
+        };
+
+        /// <summary>Забота о персонаже из бота. Возвращает, что он ответил; null — это не забота.</summary>
+        static Task<string> PetCare(string op) => op.Split('|')[0] switch
+        {
+            "feed" => Ui(() => "🍽 " + T(Pet.Feed(op.Contains('|') ? op.Split('|')[1] : "apple"))),
+            "play" => Ui(() => "🎈 " + T(Pet.Play())),
+            "stroke" => Ui(() => "❤️ " + T(Pet.Stroke())),
+            "nap" => Ui(() => "😴 " + T(Pet.Nap())),
+            "talk" => Ui(() => { var t = Pet.Talk(); App.Island?.MascotReact(Pet.TalkMood(t), 3); return "💬 " + T(t); }),
+            "ball" => Ui(() => { App.Island?.MascotReact("magic", 3); return "🎱 " + T(Pet.Ball()); }),
+            _ => Task.FromResult<string>(null),
+        };
+
+        /// <summary>Объёмный портрет персонажа таким, какой он сейчас на экране.</summary>
+        async Task PetPhoto(string mood = null)
+        {
+            await Action("upload_photo");
+            var s = Store.Settings;
+            string skin = s.Mascot == "none" ? "blob" : s.Mascot, now = mood ?? App.Island?.MascotMood ?? "happy";
+            var tint = ColorUtil.Parse(App.Island?.MascotTintHex, Controls.MascotRig.OwnColor(skin));
+            var png = await Task.Run(() => Controls.MascotRig.Portrait(skin, s.MascotHat, now == "idle" ? "happy" : now, tint, System.Windows.Media.Color.FromRgb(0x30, 0xD5, 0xFF), 720));
+            if (png == null) { await Message(T("Портрет умеет рисовать только объёмный персонаж — на этом ПК его ядро не запустилось.")); return; }
+            var cap = $"{PetFace(now)} <b>{H(Pet.Name)}</b> · {H(T(Controls.Mascot.MoodNames.FirstOrDefault(x => x.Key == now).Name ?? "рад"))}\n{T("Уровень")} {Pet.Level} · {H(T(Pet.Title))}";
+            await Upload("sendPhoto", "photo", Bytes(png, "image/png"), "pet.png", cap, K(Row(B("📸 Ещё", "do:petphoto"), B("🫧 Персонаж", "do:pet"))));
+        }
+
         async Task<string> OwnCardOp(string kind, string op)
         {
             void Add(string k, int n) => _cardVars.AddOrUpdate(k, n, (_, v) => Math.Clamp(v + n, -1_000_000, 1_000_000));
@@ -385,7 +426,11 @@ namespace NIsland.Services
                     if (!Flag("control")) return T("🔐 «Управление» выключено — включается на ПК");
                     await WidgetAction("w:" + op, 0);
                     return null;
-                case "pet": await WidgetAction("p:" + op, 0); return null;
+                case "pet":
+                    if (op == "photo") { await PetPhoto(); return null; }
+                    if (await PetCare(op) is { } said) return said;
+                    await WidgetAction("p:" + op, 0);
+                    return null;
                 case "calendar": if (op == "today") _cardVars["cal"] = 0; else Add("cal", op == "next" ? 1 : -1); return null;
                 case "dice":
                     _cardVars["dice"] = op switch { "two" => Random.Shared.Next(1, 7) * 10 + Random.Shared.Next(1, 7), "coin" => 101 + Random.Shared.Next(2), _ => Random.Shared.Next(1, 7) };
@@ -423,6 +468,7 @@ namespace NIsland.Services
             if (cur != "plain") rows.Add(Row(new { text = On(V("btn_in") != "0") + T("Кнопки внутри сообщения"), callback_data = "st:btn" }));
             rows.Add(Row(new { text = On(V("widgets_default") == "1") + T("Команды открывают карточки"), callback_data = "st:cards" }));
             rows.Add(Row(new { text = On(V("widgets_single") != "0") + T("Без повторов"), callback_data = "st:single" }, new { text = On(V("events_widget") != "0") + T("События одной карточкой"), callback_data = "st:events" }));
+            rows.Add(Row(new { text = On(LyricsFull) + T("Текст песни целиком"), callback_data = "st:lyr" }));
             rows.Add(Row(B("👀 Показать пример", "st:demo"), B("⬅️ Назад", "nav:set")));
             return ("🎨 <b>Как бот пишет сообщения</b>\n" + string.Join("\n", Styles.Select(s => $"{T(s.Name)} — {T(s.Desc)}")) +
                     (cur is "auto" or "widgets" && WidgetsBlocked ? "\n\n⚠️ " + T("Telegram сейчас не принимает виджеты — приходят карточки. Проверю снова сам.") : ""), K(rows.ToArray()));
@@ -444,6 +490,7 @@ namespace NIsland.Services
                 case "cards": Flip("widgets_default", V("widgets_default") == "1"); break;
                 case "single": Flip("widgets_single", V("widgets_single") != "0"); break;
                 case "events": Flip("events_widget", V("events_widget") != "0"); break;
+                case "lyr": FlipLyrics(); break;
                 case "demo": await Message(StyleDemo(), K(Row(B("🎨 Вид сообщений", "nav:style"), B("🎛 Пульт", "nav:main")))); return "";
                 default:
                     if (Styles.All(s => s.Key != rest)) return Stale;
@@ -455,6 +502,12 @@ namespace NIsland.Services
             var (h, k) = StyleMenu();
             await Edit(msgId, h, k);
             return T(Styles.First(s => s.Key == StyleMode).Name);
+        }
+
+        void FlipLyrics()
+        {
+            SetField(this, "lyrics_full", LyricsFull ? "0" : "1");
+            Dirty(new[] { "player", "lyrics" });
         }
 
         static string StyleDemo() =>
