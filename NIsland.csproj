@@ -14,7 +14,7 @@
     <ApplicationIcon>Assets\island.ico</ApplicationIcon>
     <!-- полные сборки несут .NET в себе: берём последний выпуск с исправлениями безопасности, а не тот, что шёл с SDK.
          Лайт-версии это не касается: ей подойдёт любой установленный .NET 8 -->
-    <RuntimeFrameworkVersion Condition="'$(SelfContained)' == 'true'">8.0.34</RuntimeFrameworkVersion>
+    <NetPatch Condition="'$(SelfContained)' == 'true'">8.0.34</NetPatch>
     <Version>2.8.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>N-Island</Product>
@@ -86,4 +86,17 @@
     <Compile Remove="docs\**" />
   </ItemGroup>
 
-<ItemGroup><PackageReference Include="Gera.Chess" Version="1.2.0" /></ItemGroup></Project>
+<ItemGroup><PackageReference Include="Gera.Chess" Version="1.2.0" /></ItemGroup>
+
+  <!-- версия .NET внутри полных сборок (см. NetPatch): и сама среда, и запускающий файл, в который она встроена -->
+  <Target Name="UseNetPatch" BeforeTargets="ProcessFrameworkReferences;ResolveAppHosts" Condition="'$(NetPatch)' != ''">
+    <ItemGroup>
+      <KnownFrameworkReference Condition="'%(KnownFrameworkReference.TargetFramework)' == 'net8.0' and ('%(Identity)' == 'Microsoft.NETCore.App' or $([System.String]::new('%(Identity)').StartsWith('Microsoft.WindowsDesktop.App')))">
+        <LatestRuntimeFrameworkVersion>$(NetPatch)</LatestRuntimeFrameworkVersion>
+      </KnownFrameworkReference>
+      <KnownAppHostPack Condition="'%(KnownAppHostPack.TargetFramework)' == 'net8.0'">
+        <AppHostPackVersion>$(NetPatch)</AppHostPackVersion>
+      </KnownAppHostPack>
+    </ItemGroup>
+  </Target>
+</Project>
