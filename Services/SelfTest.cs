@@ -39,6 +39,7 @@ namespace NIsland.Services
                     "elev" => ElevBench(args[2]),
                     "av" => Task.Run(() => AvTest(args[2])).GetAwaiter().GetResult(),
                     "update" => Task.Run(() => UpdateTest(args[2])).GetAwaiter().GetResult(),
+                    "lite" => Task.Run(() => LiteTest(args[2], args.Skip(3).ToArray())).GetAwaiter().GetResult(),
                     "eq" => Task.Run(() => EqTest(args[2])).GetAwaiter().GetResult(),
                     "custom" => Task.Run(() => CustomTest(args[2])).GetAwaiter().GetResult(),
                     "mcp" => McpTest.Run(args[2]),
@@ -190,6 +191,56 @@ namespace NIsland.Services
             catch (Exception e) { sb.AppendLine("FATAL " + e); }
             File.WriteAllText(output, sb.ToString());
             return 0;
+        }
+
+        /// <summary>
+        /// Обновление lite: выбор файла, поиск .NET, пробный запуск. Ничего не ставит и не скачивает.
+        /// Дополнительно: «bad=путь» — exe, который здесь запускаться не должен, «good=путь» — который должен.
+        /// </summary>
+        static async Task<int> LiteTest(string output, string[] exes)
+        {
+            var sb = new StringBuilder();
+            int bad = 0;
+            void Ok(bool cond, string what) { sb.AppendLine((cond ? "ok   " : "FAIL ") + what); if (!cond) bad++; }
+            var root = Path.Combine(Path.GetTempPath(), "NIsland-lite-" + Guid.NewGuid().ToString("N")[..8]);
+            try
+            {
+                ReleaseAsset A(string name) => new(name, "u", "a", 1);
+                var all = new[] { A("NIsland-2.9.0-win-x64.zip"), A("NIsland-2.9.0-win-x86.zip"), A("NIsland-2.9.0-win-x64-lite-net10.exe"), A("SHA256SUMS.txt") };
+                Ok(Updater.Pick(all, true, "x64", _ => false)?.Name == all[2].Name && all[2].Net == 10, "lite takes -lite-net10.exe and knows it needs .NET 10");
+                Ok(Updater.Pick(all, false, "x64", null) == all[0] && Updater.Pick(all, false, "x86", null) == all[1], "full x64 / x86 take their zip");
+                Ok(Updater.Pick(all, true, "x86", _ => true) == null, "no lite for x86 — the release page is offered");
+                Ok(!all.Any(a => a.Name.EndsWith("-win-x64-lite.exe", StringComparison.OrdinalIgnoreCase)), "2.8.0 and older find no lite file, so they never replace themselves");
+                var two = all.Append(A("NIsland-3.0.0-win-x64-lite-net12.exe")).ToArray();
+                Ok(Updater.Pick(two, true, "x64", n => n == 10)?.Net == 10 && Updater.Pick(two, true, "x64", _ => true)?.Net == 12, "two lite files: the one whose .NET is installed wins");
+
+                void Fx(string fx, string ver, string file) { var d = Path.Combine(root, "shared", fx, ver); Directory.CreateDirectory(d); if (file != null) File.WriteAllText(Path.Combine(d, file), ""); }
+                Ok(!Updater.HasDesktopNet(root, 10), "no dotnet folder — not installed");
+                Fx("Microsoft.NETCore.App", "8.0.34", "System.Private.CoreLib.dll"); Fx("Microsoft.WindowsDesktop.App", "8.0.34", "PresentationFramework.dll");
+                Ok(Updater.HasDesktopNet(root, 8) && !Updater.HasDesktopNet(root, 10), "only .NET 8 — .NET 10 is missing");
+                Fx("Microsoft.NETCore.App", "10.0.16", "System.Private.CoreLib.dll");
+                Ok(!Updater.HasDesktopNet(root, 10), ".NET 10 without the desktop part is not enough");
+                Fx("Microsoft.WindowsDesktop.App", "10.0.0-rc.1.1", "PresentationFramework.dll"); Fx("Microsoft.WindowsDesktop.App", "10.0.16", null);
+                Ok(!Updater.HasDesktopNet(root, 10), "a preview and an empty folder do not count");
+                Fx("Microsoft.WindowsDesktop.App", "10.0.16", "PresentationFramework.dll");
+                Ok(Updater.HasDesktopNet(root, 10) && !Updater.HasDesktopNet(root, 1), ".NET 10 Desktop Runtime is found");
+
+                var self = new UpdateInfo("9.9.9", "", "", "x", "u", 1, "s") { Net = 99 };
+                Ok(Updater.MissingNet(self) == (Updater.IsLite ? 99 : 0) && Updater.MissingNet(self with { Net = Environment.Version.Major }) == 0, $"this copy (lite={Updater.IsLite}, .NET {Environment.Version}) answers correctly");
+                var junk = Path.Combine(root, "junk.exe"); File.WriteAllText(junk, "not an exe");
+                Ok(await Updater.Probe(junk) != null, "a damaged exe is refused");
+                foreach (var x in exes)
+                {
+                    var exe = x[(x.IndexOf('=') + 1)..];
+                    bool wantBad = x.StartsWith("bad=");
+                    Ok(await Updater.Probe(exe) != null == wantBad, $"probe {Path.GetFileName(exe)}: {(wantBad ? "refused" : "starts")}");
+                }
+            }
+            catch (Exception e) { bad++; sb.AppendLine("FATAL " + e); }
+            finally { try { Directory.Delete(root, true); } catch { } }
+            sb.AppendLine(bad == 0 ? "ALL OK" : $"FAILED: {bad}");
+            File.WriteAllText(output, sb.ToString());
+            return bad == 0 ? 0 : 1;
         }
 
         /// <summary>Встроенный эквалайзер: установщик внутри exe и его SHA-256, последняя версия на сайте, сравнение версий, предусилитель. Ничего не ставит.</summary>

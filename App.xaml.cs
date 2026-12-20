@@ -25,6 +25,8 @@ namespace NIsland
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            // пробный запуск перед обновлением (Updater.Probe): дошли сюда — значит, .NET и окна на этом ПК работают
+            if (e.Args.Length > 0 && e.Args[0] == "--probe") { Shutdown(); return; }
             if (e.Args.Length > 0 && e.Args[0].StartsWith("--elevated-")) Log.Off = true;
             // второй процесс с правами администратора: чистит системные папки и сразу выходит (без чёлки и трея)
             if (e.Args.Length >= 3 && e.Args[0] == "--elevated-script")

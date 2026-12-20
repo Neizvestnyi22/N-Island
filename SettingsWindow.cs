@@ -982,10 +982,11 @@ namespace NIsland
                       .M(18, 0, 0, 0).At(0, 1)),
             };
             var update = new TextBlock { FontSize = 12.5, Foreground = UI.Hex("#9FD0FF"), TextWrapping = TextWrapping.Wrap };
-            var install = UI.Pill("Обновить", null, true);
-            install.Visibility = Visibility.Collapsed;
+            var install = UI.Pill("Обновить", () => _updateGo?.Invoke(), true);
+            var full = UI.Pill("Поставить полную версию", () => _updateFull?.Invoke());
+            install.Visibility = full.Visibility = Visibility.Collapsed;
             var notes = new TextBlock { FontSize = 12, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
-            _ = CheckUpdates(update, install, notes);   // при открытии «О программе» сразу узнаём, есть ли новая версия
+            _ = CheckUpdates(update, install, full, notes);   // при открытии «О программе» сразу узнаём, есть ли новая версия
             return Panel(
                 hero,
                 Group("Что это",
@@ -1000,8 +1001,8 @@ namespace NIsland
                 CopiesPanel(),
                 Group("Версия и обновления",
                     Row("Версия", $"{AppInfo.DisplayVersion} · {(Updater.IsLite ? "lite" : "полная")} {Updater.Arch} · .NET {Environment.Version} · {Maint.WindowsVersion}",
-                        UI.Pill("Проверить", () => _ = CheckUpdates(update, install, notes))),
-                    UpdatePanel(update, install, notes),
+                        UI.Pill("Проверить", () => _ = CheckUpdates(update, install, full, notes))),
+                    UpdatePanel(update, install, full, notes),
                     Row("Проверять обновления сами", "Раз в сутки спрашивать GitHub и показывать уведомление в чёлке. Ставится только по твоей кнопке",
                         Toggle(nameof(Settings.AutoUpdate))),
                     Row("Исходный код и скачивание", AppInfo.RepoUrl, UI.Pill("GitHub", () => SystemService.Run(AppInfo.RepoUrl)))),
@@ -1013,27 +1014,29 @@ namespace NIsland
                      "перетащи файл на чёлку — он попадёт на полку."));
         }
 
-        static UIElement UpdatePanel(TextBlock status, Button install, TextBlock notes)
+        static UIElement UpdatePanel(TextBlock status, Button install, Button full, TextBlock notes)
         {
             var sp = new StackPanel { Margin = new Thickness(14, 0, 14, 10) };
-            install.HorizontalAlignment = HorizontalAlignment.Left;
-            install.Margin = new Thickness(0, 8, 0, 0);
+            install.Margin = new Thickness(0, 8, 8, 0);
+            full.Margin = new Thickness(0, 8, 0, 0);
+            var buttons = new WrapPanel();
+            buttons.Children.Add(install);
+            buttons.Children.Add(full);
             sp.Children.Add(status);
-            sp.Children.Add(install);
+            sp.Children.Add(buttons);
             sp.Children.Add(notes);
             return sp;
         }
 
-        UpdateInfo _found;
+        Action _updateGo, _updateFull;   // что сейчас делают кнопки под строкой обновления
 
         /// <summary>Спросить GitHub о последнем релизе и показать кнопку «Обновить до …», если он новее.</summary>
-        async Task CheckUpdates(TextBlock status, Button install, TextBlock notes)
+        async Task CheckUpdates(TextBlock status, Button install, Button full, TextBlock notes)
         {
             status.Text = "Проверяю GitHub…";
-            install.Visibility = Visibility.Collapsed;
+            install.Visibility = full.Visibility = Visibility.Collapsed;
             var (state, info, err) = await Updater.Check();
             S.LastUpdateCheck = DateTime.Now;
-            _found = info;
             switch (state)
             {
                 case UpdateState.UpToDate: status.Text = $"У тебя последняя версия ✓ (на GitHub — {info.Version})"; return;
@@ -1043,23 +1046,33 @@ namespace NIsland
             status.Text = $"Вышла версия {info.Version}" + (info.AssetUrl != null ? $" · {Maint.Size(info.Size)} · ставится за минуту, настройки сохранятся"
                                                                                  : " · для этой сборки файла нет — открою страницу загрузки");
             install.Content = info.AssetUrl != null ? $"Обновить до {info.Version}" : "Открыть страницу релиза";
+            _updateGo = () => _ = Go(info);
+            // lite: новой версии нужен .NET, которого на ПК нет — объясняем и даём два пути, exe не трогаем
+            if (Updater.MissingNet(info) is > 0 and var net)
+            {
+                status.Text = $"Вышла версия {info.Version}. Ей нужен бесплатный .NET {net} от Microsoft, а на этом ПК его нет. " +
+                              "Пока ничего не меняю: твоя версия работает как раньше." + "\n• " +
+                              $"Скачай и установи .NET {net}, вернись сюда и нажми «Проверить»." +
+                              (info.Full == null ? "" : "\n• " + $"Или поставь полную версию ({Maint.Size(info.Full.Size)}): в ней всё внутри, настройки сохранятся.");
+                install.Content = $"Скачать .NET {net}";
+                _updateGo = () => SystemService.Run(Updater.NetDownloadUrl(net));
+                _updateFull = () => _ = Go(info.Full);
+                full.Visibility = info.Full == null ? Visibility.Collapsed : Visibility.Visible;
+            }
             install.Visibility = Visibility.Visible;
             var text = System.Text.RegularExpressions.Regex.Replace(info.Notes ?? "", @"[#*`|>]|\[(.*?)\]\(.*?\)", "$1").Trim();
             notes.Text = text.Length > 700 ? text[..700] + "…" : text;
             notes.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            install.Click -= InstallClick;
-            install.Click += InstallClick;
 
-            async void InstallClick(object s, RoutedEventArgs e)
+            async Task Go(UpdateInfo u)
             {
-                var u = _found;
                 if (u?.AssetUrl == null) { SystemService.Run(u?.PageUrl ?? AppInfo.ReleasesUrl); return; }
-                install.IsEnabled = false;
+                install.IsEnabled = full.IsEnabled = false;
                 status.Text = "Скачиваю…";
                 var error = await Updater.Install(u, p => Dispatcher.BeginInvoke(new Action(() => status.Text = $"Скачиваю обновление… {p * 100:0}%")));
                 if (error == null) { status.Text = "Готово ✓ Перезапускаю N-Island…"; return; }
                 status.Text = error;
-                install.IsEnabled = true;
+                install.IsEnabled = full.IsEnabled = true;
             }
         }
 

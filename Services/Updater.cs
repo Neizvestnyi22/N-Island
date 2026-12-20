@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using NIsland.Core;
@@ -14,7 +15,20 @@ using NIsland.Core;
 namespace NIsland.Services
 {
     public record UpdateInfo(string Version, string PageUrl, string Notes, string AssetName, string AssetUrl, long Size, string SumsUrl,
-                             string AssetApiUrl = null, string SumsApiUrl = null);
+                             string AssetApiUrl = null, string SumsApiUrl = null)
+    {
+        /// <summary>Какой .NET нужен этому файлу на ПК (только lite): 10 для «…-lite-net10.exe», 0 — всё внутри.</summary>
+        public int Net { get; init; }
+        /// <summary>Для lite: полная версия из того же релиза — ей .NET на ПК не нужен.</summary>
+        public UpdateInfo Full { get; init; }
+    }
+
+    /// <summary>Файл релиза на GitHub.</summary>
+    internal record ReleaseAsset(string Name, string Url, string Api, long Size)
+    {
+        static readonly Regex LiteNet = new(@"-lite-net(\d{1,3})\.exe$", RegexOptions.IgnoreCase);
+        public int Net { get; } = LiteNet.Match(Name) is { Success: true } m ? int.Parse(m.Groups[1].Value) : 0;
+    }
 
     public enum UpdateState { UpToDate, Available, NoReleases, Error }
 
@@ -33,12 +47,71 @@ namespace NIsland.Services
         }
 
         /// <summary>Лёгкая сборка — та, что работает на установленном .NET (а не носит его с собой).</summary>
-        public static bool IsLite => RuntimeEnvironment.GetRuntimeDirectory().Contains(@"\dotnet\shared\", StringComparison.OrdinalIgnoreCase);
+        public static bool IsLite => RuntimeEnvironment.GetRuntimeDirectory().Contains(@"\shared\Microsoft.NETCore.App\", StringComparison.OrdinalIgnoreCase);
 
         public static string Arch => RuntimeInformation.ProcessArchitecture == Architecture.X86 ? "x86" : "x64";
 
-        /// <summary>Какой файл релиза подходит этой копии: NIsland-1.5.0-win-x64.zip, -win-x86.zip или -win-x64-lite.exe.</summary>
-        public static string Suffix => IsLite ? $"-win-{Arch}-lite.exe" : $"-win-{Arch}.zip";
+        /// <summary>Чем кончается имя подходящего файла: -win-x64.zip, -win-x86.zip или -win-x64-lite-net10.exe.</summary>
+        public static string Suffix => IsLite ? $"-win-{Arch}-lite-net{Environment.Version.Major}.exe" : $"-win-{Arch}.zip";
+
+        // ------------------------------------------------------------------
+        //  Lite и версия .NET. Номер .NET записан в имени файла (-lite-net10.exe). Версии до 2.9 ищут ровно «-lite.exe»,
+        //  не находят его и открывают страницу релиза — поэтому сами себе exe, который не запустится, они не поставят.
+        //  Файл с именем «…-lite.exe» в релизы больше не класть.
+        // ------------------------------------------------------------------
+
+        /// <summary>Выбрать файл релиза. Если lite собрана под несколько .NET — сначала та, для которой среда уже стоит.</summary>
+        internal static ReleaseAsset Pick(ReleaseAsset[] all, bool lite, string arch, Func<int, bool> hasNet) => lite
+            ? all.Where(a => a.Net > 0 && a.Name.Contains($"-win-{arch}-lite-net", StringComparison.OrdinalIgnoreCase))
+                 .OrderByDescending(a => hasNet(a.Net)).ThenByDescending(a => a.Net).FirstOrDefault()
+            : all.FirstOrDefault(a => a.Name.EndsWith($"-win-{arch}.zip", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Папка dotnet, из которой работает эта lite-копия: там же Windows будет искать .NET и для новой.</summary>
+        static string DotnetRoot => Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
+
+        /// <summary>Стоит ли в папке dotnet среда .NET нужной версии вместе с частью для окон (Desktop Runtime).</summary>
+        internal static bool HasDesktopNet(string root, int major)
+        {
+            bool Has(string fx, string file)
+            {
+                try
+                {
+                    // предварительные выпуски (10.0.0-rc.1) обычная программа не использует
+                    return Directory.EnumerateDirectories(Path.Combine(root, "shared", fx), major + ".*")
+                                    .Any(d => !Path.GetFileName(d).Contains('-') && File.Exists(Path.Combine(d, file)));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            }
+            return Has("Microsoft.NETCore.App", "System.Private.CoreLib.dll") && Has("Microsoft.WindowsDesktop.App", "PresentationFramework.dll");
+        }
+
+        /// <summary>Номер .NET, которого не хватает для этого обновления; 0 — можно ставить. Смотрит на диск каждый раз: среду могли только что поставить.</summary>
+        public static int MissingNet(UpdateInfo u) => u is { Net: > 0 } && IsLite && !HasDesktopNet(DotnetRoot, u.Net) ? u.Net : 0;
+
+        /// <summary>Официальная постоянная ссылка Microsoft на установщик последнего .NET Desktop Runtime нужной версии.</summary>
+        public static string NetDownloadUrl(int major) => $"https://aka.ms/dotnet/{major}.0/windowsdesktop-runtime-win-{Arch}.exe";
+
+        /// <summary>
+        /// Пробный запуск новой версии до замены: она стартует с ключом --probe и сразу выходит. null — запускается; иначе текст ошибки.
+        /// Коды 0x800080xx возвращает сам запускающий файл .NET: не нашлась среда, повреждены файлы.
+        /// </summary>
+        internal static async Task<string> Probe(string exe)
+        {
+            const string No = "Новая версия не запускается на этом ПК, поэтому обновление отменено. Прежняя версия на месте и работает";
+            try
+            {
+                var psi = new ProcessStartInfo(exe, "--probe") { UseShellExecute = false, CreateNoWindow = true };
+                psi.Environment["DOTNET_DISABLE_GUI_ERRORS"] = "1";   // без системного окна «установите .NET» — объясним сами
+                using var p = Process.Start(psi);
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                try { await p.WaitForExitAsync(limit.Token); }
+                catch (OperationCanceledException) { try { p.Kill(); } catch { } return null; }   // медленный ПК — не повод отказывать
+                Log.Info($"update probe: 0x{p.ExitCode:X8}");
+                return (uint)p.ExitCode is >= 0x80008080 and <= 0x800080FF ? No : null;
+            }
+            catch (System.ComponentModel.Win32Exception w) when (w.NativeErrorCode == 1260) { return null; }   // политика запрещает запуск из Temp — проверить нельзя
+            catch (Exception e) { Log.Info("update probe: " + e.Message); return No; }
+        }
 
         public static UpdateInfo Last { get; private set; }
 
@@ -64,18 +137,14 @@ namespace NIsland.Services
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
                 var r = doc.RootElement;
                 var tag = r.GetProperty("tag_name").GetString()?.TrimStart('v', 'V') ?? "";
-                string assetName = null, assetUrl = null, sums = null, assetApi = null, sumsApi = null;
-                long size = 0;
-                foreach (var a in r.GetProperty("assets").EnumerateArray())
-                {
-                    var name = a.GetProperty("name").GetString() ?? "";
-                    var url = a.GetProperty("browser_download_url").GetString();
-                    var api = a.TryGetProperty("url", out var au) ? au.GetString() : null;   // api.github.com/…/releases/assets/<id> — запасной путь
-                    if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) { sums = url; sumsApi = api; }
-                    else if (name.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase)) { assetName = name; assetUrl = url; assetApi = api; size = a.GetProperty("size").GetInt64(); }
-                }
-                var info = new UpdateInfo(tag, r.GetProperty("html_url").GetString(), r.TryGetProperty("body", out var b) ? b.GetString() : "",
-                                          assetName, assetUrl, size, sums, assetApi, sumsApi);
+                // url — api.github.com/…/releases/assets/<id>, запасной путь
+                var all = r.GetProperty("assets").EnumerateArray().Select(a => new ReleaseAsset(a.GetProperty("name").GetString() ?? "",
+                    a.GetProperty("browser_download_url").GetString(), a.TryGetProperty("url", out var au) ? au.GetString() : null, a.GetProperty("size").GetInt64())).ToArray();
+                var sums = all.FirstOrDefault(a => a.Name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase));
+                UpdateInfo Info(ReleaseAsset a) => new(tag, r.GetProperty("html_url").GetString(), r.TryGetProperty("body", out var b) ? b.GetString() : "",
+                    a?.Name, a?.Url, a?.Size ?? 0, sums?.Url, a?.Api, sums?.Api) { Net = a?.Net ?? 0 };
+                var info = Info(Pick(all, IsLite, Arch, n => IsLite && HasDesktopNet(DotnetRoot, n)));
+                if (IsLite && Pick(all, false, Arch, null) is { } full) info = info with { Full = Info(full) };
                 Last = info;
                 bool newer = Version.TryParse(tag, out var remote) && Version.TryParse(AppInfo.Version, out var local) && remote > local;
                 return (newer ? UpdateState.Available : UpdateState.UpToDate, info, null);
@@ -207,6 +276,8 @@ namespace NIsland.Services
             if (u?.AssetUrl == null) return "В релизе нет файла для этой версии (" + Suffix.TrimStart('-') + ") — скачай вручную со страницы релиза";
             // скачиваем только с GitHub и только со сверкой контрольной суммы
             if (!IsGitHub(u.AssetUrl) || u.SumsUrl == null || !IsGitHub(u.SumsUrl)) return "В релизе нет проверочного файла SHA256SUMS.txt с GitHub — обновление отменено, скачай вручную со страницы релиза";
+            // lite без нужного .NET после замены не запустилась бы — ничего не трогаем
+            if (MissingNet(u) is > 0 and var net) return $"Этой версии нужен .NET {net} Desktop Runtime, а на этом ПК его нет — обновление не начато, прежняя версия работает";
             var exe = Environment.ProcessPath;
             if (string.IsNullOrEmpty(exe)) return "Не удалось определить, где лежит программа";
             var dir = Path.Combine(Path.GetTempPath(), "NIsland-update");
@@ -241,6 +312,9 @@ namespace NIsland.Services
                     newExe = Path.Combine(dir, "NIsland.new.exe");
                     entry.ExtractToFile(newExe, true);
                 }
+
+                // 3б. пробный запуск: убеждаемся, что новая версия стартует здесь, и только потом трогаем рабочий файл
+                if (await Probe(newExe) is { } fail) return fail;
 
                 // 4. меняем exe: работающий файл Windows разрешает переименовать, но не перезаписать
                 var old = exe + ".old";
