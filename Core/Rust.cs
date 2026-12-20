@@ -228,6 +228,10 @@ namespace NIsland.Core
                 var file = System.IO.Path.Combine(dir, Dll + ".dll");
                 if (System.IO.File.Exists(file)) return NativeLibrary.Load(file);
             }
+            // .NET 10 в лайт-версии папку распаковки в этом списке не сообщает (в .NET 8 сообщал), её знает только сама среда.
+            // Но среда сначала смотрит рядом с exe, поэтому при файле с таким именем там не загружаем ничего — работает код C#.
+            if (single && !System.IO.File.Exists(System.IO.Path.Combine(near, Dll + ".dll")) && !System.IO.File.Exists(System.IO.Path.Combine(near, Dll))
+                && NativeLibrary.TryLoad(Dll, asm, DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32, out var core)) return core;
             throw new DllNotFoundException(Dll);   // не отдаём поиск системе
         }
 
