@@ -140,6 +140,7 @@ namespace NIsland.Core
         /// <summary>Прописывает запуск при входе в Windows (тихо, с ключом --autostart) и снимает запрет из Диспетчера задач.</summary>
         public static void Apply(bool on)
         {
+            if (Store.TestCopy) return;
             try
             {
                 using var k = Registry.CurrentUser.OpenSubKey(Key, true);

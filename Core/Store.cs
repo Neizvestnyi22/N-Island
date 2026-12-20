@@ -733,7 +733,10 @@ namespace NIsland.Core
 
     public static class Store
     {
-        /// <summary>Папка данных. NISLAND_DATA — своя папка (для проверки сборки, не трогая настоящие настройки).</summary>
+        /// <summary>Проверочная копия со своей папкой данных (NISLAND_DATA). Автозапуск, меню Проводника и ссылки nisland:// — одни
+        /// на весь ПК и принадлежат настоящей копии: проверочная их не меняет, иначе удалила бы или увела на себя.</summary>
+        public static bool TestCopy => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NISLAND_DATA"));
+
         /// <summary>Имя системного объекта (мьютекс, событие) для этой папки данных: тестовая копия с NISLAND_DATA
         /// не должна перехватывать сигналы основной. Хэш стабильный — string.GetHashCode в .NET случайный в каждом процессе.</summary>
         public static string Inst(string name)
@@ -745,6 +748,7 @@ namespace NIsland.Core
             return name + "." + h.ToString("x8");
         }
 
+        /// <summary>Папка данных. NISLAND_DATA — своя папка (для проверки сборки, не трогая настоящие настройки).</summary>
         public static readonly string Dir = Environment.GetEnvironmentVariable("NISLAND_DATA") is { Length: > 0 } custom ? custom
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NIsland");
 

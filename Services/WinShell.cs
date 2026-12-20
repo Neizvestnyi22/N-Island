@@ -56,6 +56,7 @@ namespace NIsland.Services
 
         public static void ApplyShellMenu(bool on)
         {
+            if (Store.TestCopy) return;
             foreach (var m in Menu)
             {
                 try
@@ -95,6 +96,7 @@ namespace NIsland.Services
 
         public static void ApplyProtocol(bool on)
         {
+            if (Store.TestCopy) return;
             try
             {
                 if (!on) { Registry.CurrentUser.DeleteSubKeyTree(Classes + "nisland", false); return; }
