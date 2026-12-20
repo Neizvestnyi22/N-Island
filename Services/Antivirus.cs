@@ -184,54 +184,11 @@ namespace NIsland.Services
         static double Entropy(byte[] data, int start, int len)
         {
             if (len <= 0) return 0;
-            if (Rust.Entropy(data, start, len, out var bits)) return bits;
             var f = new int[256];
             for (int i = start; i < start + len && i < data.Length; i++) f[data[i]]++;
             double e = 0;
             foreach (var c in f) if (c > 0) { double p = (double)c / len; e -= p * Math.Log2(p); }
             return e;
-        }
-
-        // что ищем внутри программ; «~» — без учёта регистра
-        static readonly string[] Marks = ApiRules.SelectMany(r => r.All).Distinct().Concat(new[]
-        {
-            CoreLib, "~vssadmin delete shadows", "~shadowcopy delete", "DisableAntiSpyware", "DisableRealtimeMonitoring", "Add-MpPreference", "~stratum+tcp://", "~xmrig", "~cryptonight",
-        }).ToArray();
-        static readonly byte[] MarkList = Encoding.ASCII.GetBytes(string.Join('\n', Marks));
-        const string CoreLib = "System.Private.CoreLib";
-
-        /// <summary>Какие признаки из Marks есть в программе: ядро проходит по байтам один раз, запасной путь — по каждому слову.</summary>
-        static HashSet<string> FindMarks(byte[] b)
-        {
-            var res = new HashSet<string>();
-            if (Rust.Words(b, MarkList, out var found))
-            {
-                for (int i = 0; i < Marks.Length; i++) if ((found >> i & 1) != 0) res.Add(Marks[i]);
-                return res;
-            }
-            string any = null;
-            foreach (var m in Marks)
-                if (m[0] == '~' ? (any ??= Encoding.Latin1.GetString(b)).Contains(m[1..], StringComparison.OrdinalIgnoreCase) : b.AsSpan().IndexOf(Encoding.ASCII.GetBytes(m)) >= 0) res.Add(m);
-            return res;
-        }
-
-        /// <summary>Самопроверка: ядро и запасной код находят одно и то же. Байты — в памяти, настоящих угроз в них нет.</summary>
-        internal static string CompareMarks()
-        {
-            var rnd = new Random(11);
-            var sb = new StringBuilder();
-            var data = new byte[48 << 20];
-            rnd.NextBytes(data);
-            bool same = true;
-            for (int round = 0; round < 3; round++)
-            {
-                foreach (var m in Marks) if (rnd.Next(2) == 0) Encoding.ASCII.GetBytes((m[0] == '~' ? m[1..].ToUpperInvariant() : m)).CopyTo(data, rnd.Next(data.Length - 64));
-                Rust.Off = true; var sw = Stopwatch.StartNew(); var a = FindMarks(data); double ea = Entropy(data, 100, data.Length - 100), c = sw.Elapsed.TotalMilliseconds;
-                Rust.Off = false; sw.Restart(); var z = FindMarks(data); double eb = Entropy(data, 100, data.Length - 100), r = sw.Elapsed.TotalMilliseconds;
-                same &= a.SetEquals(z) && Math.Abs(ea - eb) < 1e-9;
-                if (round == 2) sb.Append($"virus marks   C# {c,8:0.0} ms   Rust {r,8:0.0} ms   x{c / r:0.0}   {a.Count} / {z.Count}{(same ? "" : "  PROBLEM")}");
-            }
-            return sb.ToString();
         }
 
         static bool IsPe(byte[] b) => b.Length > 0x40 && b[0] == 'M' && b[1] == 'Z';
@@ -260,17 +217,17 @@ namespace NIsland.Services
                 if (hot) { reasons.Add("Код программы зашифрован или сжат (высокая энтропия)"); score += 10; }
             }
             catch { }
-            var has = FindMarks(b);
+            var text = Encoding.ASCII.GetString(b);
             // большие .NET-программы несут внутри всю стандартную библиотеку с тысячами имён функций — по строкам их не оценить
-            bool dotnetBundle = b.Length > 8 * 1024 * 1024 && has.Contains(CoreLib);
+            bool dotnetBundle = b.Length > 8 * 1024 * 1024 && text.Contains("System.Private.CoreLib", StringComparison.Ordinal);
             if (!dotnetBundle)
             foreach (var (name, all, w) in ApiRules)
-                if (all.All(has.Contains)) { reasons.Add("Умеет: " + name); score += w; }
-            if (has.Contains("~vssadmin delete shadows") || has.Contains("~shadowcopy delete"))
+                if (all.All(api => text.Contains(api, StringComparison.Ordinal))) { reasons.Add("Умеет: " + name); score += w; }
+            if (text.Contains("vssadmin delete shadows", StringComparison.OrdinalIgnoreCase) || text.Contains("shadowcopy delete", StringComparison.OrdinalIgnoreCase))
             { reasons.Add("Внутри команда удаления теневых копий — признак шифровальщика"); score += 50; }
-            if (has.Contains("DisableAntiSpyware") || has.Contains("DisableRealtimeMonitoring") || has.Contains("Add-MpPreference"))
+            if (text.Contains("DisableAntiSpyware") || text.Contains("DisableRealtimeMonitoring") || text.Contains("Add-MpPreference"))
             { reasons.Add("Внутри команды отключения Защитника Windows"); score += 35; }
-            if (has.Contains("~stratum+tcp://") || has.Contains("~xmrig") || has.Contains("~cryptonight")) { reasons.Add("Признаки скрытого майнера криптовалюты"); score += 40; }
+            if (Regex.IsMatch(text, @"stratum\+tcp://|xmrig|cryptonight", RegexOptions.IgnoreCase)) { reasons.Add("Признаки скрытого майнера криптовалюты"); score += 40; }
         }
 
         static bool InSystemDirs(string path)

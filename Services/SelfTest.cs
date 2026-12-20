@@ -439,7 +439,6 @@ namespace NIsland.Services
                 }
                 sb.Append(NIsland.Controls.Visualizer.CompareCore(640, 360));
                 sb.AppendLine(AudioCapture.Compare());
-                sb.AppendLine(Antivirus.CompareMarks());
                 // папка Windows\System32\drivers: много файлов, читается без прав администратора
                 foreach (var dir in new[] { Path.Combine(Environment.SystemDirectory, "drivers"), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
                 {

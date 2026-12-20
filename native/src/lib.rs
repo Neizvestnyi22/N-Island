@@ -18,7 +18,6 @@ mod glass;
 mod mascot;
 mod post;
 mod scale;
-mod scan;
 mod viz;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -240,29 +239,6 @@ pub unsafe extern "C" fn ni_shrink_flip(src: *const u8, sw: i32, sh: i32, stride
         let stride = stride as usize;
         let (Some(src), Some(dst)) = (unsafe { view(src, stride * (sh - 1) + sw * 4) }, unsafe { view_mut(dst, dn * 4) }) else { return false };
         fast!(scale::shrink_flip, src: &[u8], sw: usize, sh: usize, stride: usize, dst: &mut [u8], dw: usize, dh: usize)
-    })
-}
-
-// ---------------------------------------------------------------- проверка файлов
-
-/// Какие слова из списка есть в файле (см. `scan::words`): бит на слово.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ni_words(data: *const u8, len: i32, list: *const u8, list_len: i32, found: *mut u64) -> i32 {
-    guard(|| {
-        if !(1..=8192).contains(&list_len) {
-            return false;
-        }
-        let (Some(data), Some(list)) = (unsafe { view(data, len.max(0) as usize) }, unsafe { view(list, list_len as usize) }) else { return false };
-        let Some(v) = scan::words(data, list) else { return false };
-        unsafe { store(found, v) }
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ni_entropy(data: *const u8, len: i32, out: *mut f64) -> i32 {
-    guard(|| {
-        let Some(data) = (unsafe { view(data, len.max(0) as usize) }) else { return false };
-        unsafe { store(out, scan::entropy(data)) }
     })
 }
 

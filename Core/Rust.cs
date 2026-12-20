@@ -172,30 +172,6 @@ namespace NIsland.Core
         }
 
         // ------------------------------------------------------------------
-        //  Проверка файлов
-        // ------------------------------------------------------------------
-
-        /// <summary>Какие слова есть в файле: бит на слово. list — до 64 слов через \n, «~» в начале — без учёта регистра.</summary>
-        public static bool Words(byte[] data, byte[] list, out ulong found)
-        {
-            ulong f = 0;
-            bool ok = On && data.Length > 0;
-            if (ok) fixed (byte* d = data, l = list) ok = ni_words(d, data.Length, l, list.Length, &f) == 1;
-            found = f;
-            return ok;
-        }
-
-        /// <summary>Энтропия куска файла, бит на байт.</summary>
-        public static bool Entropy(byte[] data, int start, int len, out double bits)
-        {
-            double e = 0;
-            bool ok = On && start >= 0 && len > 0 && start <= data.Length - len;
-            if (ok) fixed (byte* d = data) ok = ni_entropy(d + start, len, &e) == 1;
-            bits = e;
-            return ok;
-        }
-
-        // ------------------------------------------------------------------
         //  Запись экрана и диск
         // ------------------------------------------------------------------
 
@@ -251,10 +227,6 @@ namespace NIsland.Core
         static extern int ni_spectrum(float* x, int n, int* lo, int* hi, double* tilt, int bands, float* raw, double* energy);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_shrink_flip(byte* src, int sw, int sh, int stride, byte* dst, int dw, int dh);
-        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        static extern int ni_words(byte* data, int len, byte* list, int listLen, ulong* found);
-        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        static extern int ni_entropy(byte* data, int len, double* bits);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_dir_size(ushort* path, int len, uint skip, int real, int maxMs, Total* total);
     }
