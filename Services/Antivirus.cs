@@ -28,7 +28,9 @@ namespace NIsland.Services
             if (hr == unchecked((int)0x800B0100) && InSystemCatalog(path)) return (1, "Microsoft Windows");
             string signer = null;
             if (hr == 0)
+#pragma warning disable SYSLIB0057   // замены для подписи exe в .NET нет: X509CertificateLoader читает только файлы сертификатов
                 try { signer = new System.Security.Cryptography.X509Certificates.X509Certificate2(System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path)).GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false); } catch { }
+#pragma warning restore SYSLIB0057
             return (hr, signer);
         }
     }

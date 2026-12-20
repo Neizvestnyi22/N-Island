@@ -34,7 +34,7 @@ Check(Equalizer.Preamp(new double[]{0,0})==0,"flat attenuated");Equalizer.S.EqAu
 Console.WriteLine($"PASS {checks} transport/native-file/EQ checks using actual methods; fake HTTP only, no Telegram or audio hardware.");}}
 '''
 with tempfile.TemporaryDirectory(prefix='nisland-reliability-') as td:
- p=Path(td);(p/'audit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>')
+ p=Path(td);(p/'audit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>')
  (p/'Program.cs').write_text(prefix+pre+suffix+call+u+tests)
  (p/'BotRetryPolicy.cs').write_text((root/'Core/BotRetryPolicy.cs').read_text())
  subprocess.run([os.environ.get('DOTNET','dotnet'),'run','--project',str(p/'audit.csproj')],check=True)

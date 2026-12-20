@@ -32,7 +32,7 @@
 |---|---|
 | [**NIsland-win-x64.zip**](https://github.com/Neizvestnyi22/N-Island/releases/latest) | **Рекомендуется.** 64-битная Windows 10/11. Всё внутри, ничего ставить не нужно. |
 | [NIsland-win-x86.zip](https://github.com/Neizvestnyi22/N-Island/releases/latest) | Старые ноутбуки и нетбуки с 32-битной Windows 10. |
-| [NIsland-win-x64-lite.exe](https://github.com/Neizvestnyi22/N-Island/releases/latest) | Маленький файл. Нужен бесплатный [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) — Windows сама предложит его поставить. |
+| [NIsland-win-x64-lite-net10.exe](https://github.com/Neizvestnyi22/N-Island/releases/latest) | Маленький файл. Нужен бесплатный [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) — Windows сама предложит его поставить. |
 
 1. Скачай, распакуй в любую папку и запусти `NIsland.exe`. Установщика нет, права администратора не нужны.
 2. Если появится «Windows защитила ваш компьютер» — нажми **Подробнее → Выполнить в любом случае** (у программы нет платной подписи, весь код открыт здесь).
@@ -117,7 +117,7 @@ Windows 10 версии 2004 (сборка 19041) и новее или Windows 1
 ```powershell
 git clone https://github.com/Neizvestnyi22/N-Island.git
 cd N-Island
-dotnet build -c Release          # нужен .NET 8 SDK; с Rust (rustup.rs) соберётся и быстрое ядро
+dotnet build -c Release          # нужен .NET 10 SDK; с Rust (rustup.rs) соберётся и быстрое ядро
 .\build.ps1                      # релизные zip и exe в папку dist\
 ```
 Интерфейс написан по-русски, переводы — в `Assets/i18n/*.json`, их собирает `tools/I18nGen`. Поправить перевод можно прямо в JSON — пулреквесты приветствуются.

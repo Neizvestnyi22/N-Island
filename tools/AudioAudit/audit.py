@@ -1,6 +1,6 @@
 """Run the actual RefreshLevels/SetVolume/ToggleMute methods against a fake COM endpoint.
 This does not test Windows Core Audio hardware, threading or COM activation.
-Requires Python 3 and dotnet 8 SDK on PATH (or DOTNET environment variable).
+Requires Python 3 and dotnet 10 SDK on PATH (or DOTNET environment variable).
 """
 from pathlib import Path
 import tempfile,subprocess,os
@@ -37,6 +37,6 @@ class Program {static void Main(){
 }}
 '''
 with tempfile.TemporaryDirectory(prefix='nisland-audio-') as td:
- p=Path(td);(p/'AudioAudit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>')
+ p=Path(td);(p/'AudioAudit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>')
  (p/'Program.cs').write_text(prefix+fragment+tests)
  subprocess.run([os.environ.get('DOTNET','dotnet'),'run','--project',str(p/'AudioAudit.csproj')],check=True)

@@ -29,7 +29,8 @@ namespace NIsland.Services
             s.McpOn = true; s.McpPort = 7399; s.McpLevel = 1;
             await System.Windows.Application.Current.Dispatcher.InvokeAsync(McpServer.Apply);
             sb.AppendLine("running=" + McpServer.Running + " err=" + McpServer.Error);
-            using var http = new HttpClient();
+            // сервер закрывает соединение без токена через 15 с — не берём из запаса то, что вот-вот закроется
+            using var http = new HttpClient(new SocketsHttpHandler { PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5) });
             async Task<string> Post(string json, string token = null, string origin = null, string host = null)
             {
                 using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:7399/mcp") { Content = new StringContent(json, Encoding.UTF8, "application/json") };

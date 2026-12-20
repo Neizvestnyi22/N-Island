@@ -131,7 +131,7 @@ namespace NIsland.Services
             items.Add(("Изменён", info.LastWriteTime.ToString("d MMMM yyyy, HH:mm", Core.Fmt.Ru)));
 
             var head = new byte[16];
-            using (var fs = File.OpenRead(path)) fs.Read(head, 0, head.Length);
+            using (var fs = File.OpenRead(path)) fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
             var real = Signatures.FirstOrDefault(s => head.Length >= s.At + s.Magic.Length && s.Magic.Select((b, i) => head[s.At + i] == b).All(x => x));
             items.Add(("Что внутри на самом деле", real.Type ?? "не распознано (текст или редкий формат)"));
             if (real.Type != null && !real.Ext.Contains(ext) && !(real.Ext.Contains("") && ext == ""))
@@ -160,7 +160,9 @@ namespace NIsland.Services
                     hr = 1;   // подпись уже описали
                 }
                 string signer = null;
+#pragma warning disable SYSLIB0057   // замены для подписи exe в .NET нет: X509CertificateLoader читает только файлы сертификатов
                 try { signer = new X509Certificate2(X509Certificate.CreateFromSignedFile(path)).GetNameInfo(X509NameType.SimpleName, false); } catch { }
+#pragma warning restore SYSLIB0057
                 string state = hr switch
                 {
                     0 => "подписан, подпись верна ✓",

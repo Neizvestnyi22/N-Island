@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -12,10 +12,9 @@
     <AssemblyName>NIsland</AssemblyName>
     <RootNamespace>NIsland</RootNamespace>
     <ApplicationIcon>Assets\island.ico</ApplicationIcon>
-    <!-- полные сборки несут .NET в себе: берём последний выпуск с исправлениями безопасности, а не тот, что шёл с SDK.
-         Лайт-версии это не касается: ей подойдёт любой установленный .NET 8 -->
-    <NetPatch Condition="'$(SelfContained)' == 'true'">8.0.34</NetPatch>
-    <Version>2.8.0</Version>
+    <!-- полные сборки несут в себе тот .NET, что идёт с SDK; что он последний, проверяет build.ps1.
+         Лайт-версии подойдёт любой установленный .NET 10 -->
+    <Version>2.9.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>N-Island</Product>
     <Company>@Ne1zvestny1i</Company>
@@ -38,9 +37,7 @@
 
   <ItemGroup>
     <PackageReference Include="Anthropic" Version="13.3.0" />
-    <PackageReference Include="System.Management" Version="8.0.0" />
-    <!-- пакет Anthropic тянет System.Text.Json 10.0.6 с уязвимостями GHSA-jhxf-6qff-p2jg и GHSA-mr7c-36pq-2g89 — берём исправленный -->
-    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <PackageReference Include="System.Management" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -87,16 +84,4 @@
   </ItemGroup>
 
 <ItemGroup><PackageReference Include="Gera.Chess" Version="1.2.0" /></ItemGroup>
-
-  <!-- версия .NET внутри полных сборок (см. NetPatch): и сама среда, и запускающий файл, в который она встроена -->
-  <Target Name="UseNetPatch" BeforeTargets="ProcessFrameworkReferences;ResolveAppHosts" Condition="'$(NetPatch)' != ''">
-    <ItemGroup>
-      <KnownFrameworkReference Condition="'%(KnownFrameworkReference.TargetFramework)' == 'net8.0' and ('%(Identity)' == 'Microsoft.NETCore.App' or $([System.String]::new('%(Identity)').StartsWith('Microsoft.WindowsDesktop.App')))">
-        <LatestRuntimeFrameworkVersion>$(NetPatch)</LatestRuntimeFrameworkVersion>
-      </KnownFrameworkReference>
-      <KnownAppHostPack Condition="'%(KnownAppHostPack.TargetFramework)' == 'net8.0'">
-        <AppHostPackVersion>$(NetPatch)</AppHostPackVersion>
-      </KnownAppHostPack>
-    </ItemGroup>
-  </Target>
 </Project>

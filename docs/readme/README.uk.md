@@ -32,7 +32,7 @@
 |---|---|
 | [**NIsland-win-x64.zip**](https://github.com/Neizvestnyi22/N-Island/releases/latest) | **Рекомендовано.** 64-бітна Windows 10/11. Усе всередині, нічого встановлювати не треба. |
 | [NIsland-win-x86.zip](https://github.com/Neizvestnyi22/N-Island/releases/latest) | Старі ноутбуки та нетбуки з 32-бітною Windows 10. |
-| [NIsland-win-x64-lite.exe](https://github.com/Neizvestnyi22/N-Island/releases/latest) | Малий файл. Потрібен безкоштовний [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) — Windows сама запропонує його встановити. |
+| [NIsland-win-x64-lite-net10.exe](https://github.com/Neizvestnyi22/N-Island/releases/latest) | Малий файл. Потрібен безкоштовний [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) — Windows сама запропонує його встановити. |
 
 1. Завантаж, розпакуй у будь-яку папку й запусти `NIsland.exe`. Інсталятора немає, права адміністратора не потрібні.
 2. Якщо з'явиться «Windows захистила ваш комп'ютер» — натисни **Докладніше → Усе одно запустити** (у програми немає платного підпису, весь код відкритий тут).
@@ -100,7 +100,7 @@ Windows 10 версії 2004 (збірка 19041) і новіша або Windows
 ```powershell
 git clone https://github.com/Neizvestnyi22/N-Island.git
 cd N-Island
-dotnet build -c Release          # .NET 8 SDK; з Rust (rustup.rs) збереться й швидке ядро
+dotnet build -c Release          # .NET 10 SDK; з Rust (rustup.rs) збереться й швидке ядро
 .\build.ps1
 ```
 
