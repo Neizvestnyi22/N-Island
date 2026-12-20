@@ -120,11 +120,13 @@ namespace NIsland.Services
             {
                 client.ReceiveTimeout = 30000;
                 var stream = client.GetStream();
+                bool known = false;
                 try
                 {
                     while (!ct.IsCancellationRequested)
                     {
-                        idle.CancelAfter(TimeSpan.FromMinutes(10));
+                        // кто ещё не показал токен, долго место не держит: иначе страница в браузере заняла бы все 32 соединения
+                        idle.CancelAfter(known ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(15));
                         var head = await ReadHead(stream, ct);
                         if (head == null) return;
                         var lines = head.Split("\r\n");
@@ -135,13 +137,15 @@ namespace NIsland.Services
                         int len = headers.TryGetValue("content-length", out var cl) && int.TryParse(cl, out var n) ? n : 0;
                         // лишнее не обрезаем: хвост такого запроса разобрался бы как следующий запрос
                         if (len is < 0 or > 4 * 1024 * 1024 || headers.ContainsKey("transfer-encoding")) return;
+                        known = Authorized(req[1], headers);
+                        if (!known && len > 64 * 1024) return;   // без токена большие запросы в память не читаем
                         var body = len > 0 ? await ReadBody(stream, len, ct) : "";
                         var (status, type, payload, extra) = await Route(req[0], req[1], headers, body);
                         var bytes = Encoding.UTF8.GetBytes(payload ?? "");
                         var sb = new StringBuilder($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 202 ? "Accepted" : status == 401 ? "Unauthorized" : status == 403 ? "Forbidden" : status == 405 ? "Method Not Allowed" : "Error")}\r\n");
                         sb.Append($"Content-Type: {type}\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-store\r\n");
                         if (extra != null) sb.Append(extra);
-                        bool keep = !(headers.TryGetValue("connection", out var conn) && conn.Equals("close", StringComparison.OrdinalIgnoreCase));
+                        bool keep = status != 401 && !(headers.TryGetValue("connection", out var conn) && conn.Equals("close", StringComparison.OrdinalIgnoreCase));
                         sb.Append(keep ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n");
                         await stream.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()), ct);
                         if (bytes.Length > 0) await stream.WriteAsync(bytes, ct);
@@ -175,6 +179,13 @@ namespace NIsland.Services
             return Encoding.UTF8.GetString(buf, 0, got);
         }
 
+        static bool Authorized(string path, Dictionary<string, string> h)
+        {
+            var auth = h.TryGetValue("authorization", out var a) ? a : "";
+            var qtok = path.Contains("token=") ? Uri.UnescapeDataString(path[(path.IndexOf("token=") + 6)..].Split('&')[0]) : "";
+            return SameSecret(auth, "Bearer " + Token) || SameSecret(qtok, Token);
+        }
+
         static async Task<(int Status, string Type, string Body, string Extra)> Route(string method, string path, Dictionary<string, string> h, string body)
         {
             var p = path.Split('?')[0];
@@ -186,9 +197,7 @@ namespace NIsland.Services
                 return (403, "text/plain", "forbidden origin", null);
             if (h.TryGetValue("host", out var host) && !IsLocalHost(host))
                 return (403, "text/plain", "forbidden host", null);
-            var auth = h.TryGetValue("authorization", out var a) ? a : "";
-            var qtok = path.Contains("token=") ? Uri.UnescapeDataString(path[(path.IndexOf("token=") + 6)..].Split('&')[0]) : "";
-            if (!SameSecret(auth, "Bearer " + Token) && !SameSecret(qtok, Token))
+            if (!Authorized(path, h))
                 return (401, "application/json", "{\"error\":\"unauthorized\"}", "WWW-Authenticate: Bearer\r\n");
             if (method == "GET") return (405, "text/plain", "SSE stream is not supported; use POST", "Allow: POST\r\n");
             if (method == "DELETE") return (200, "text/plain", "", null);

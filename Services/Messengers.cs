@@ -44,6 +44,21 @@ namespace NIsland.Services
         /// <summary>Похоже ли сообщение на команду: «/status», «!vol 40», или любой текст, если «текст — вопрос ИИ».</summary>
         public static bool IsCommand(string text) => text.StartsWith('/') || text.StartsWith('!');
 
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _seen = new();
+
+        /// <summary>Вызывается после каждого удачного опроса: true — до этого связи не было больше 3 минут (ПК спал или был выключен).</summary>
+        public static bool Late(Integration it)
+        {
+            var now = DateTime.UtcNow;
+            bool late = !_seen.TryGetValue(it.Key, out var was) || now - was > TimeSpan.FromMinutes(3);
+            _seen[it.Key] = now;
+            return late;
+        }
+
+        /// <summary>Старая команда, накопившаяся без ПК: «/shutdown», отправленный ночью, не должен сработать утром при включении.</summary>
+        public static bool Skip(Integration it, bool late, DateTimeOffset sent, string text) =>
+            late && DateTimeOffset.UtcNow - sent > TimeSpan.FromMinutes(10) && (IsCommand((text ?? "").Trim()) || it.Flag("aitext"));
+
         /// <summary>Выполнить команду и отдать ответы (текст + файлы) отправителю.</summary>
         public static async Task Run(Integration it, string text, Func<string, Task> sendText, Func<string, byte[], string, Task> sendFile)
         {
@@ -184,6 +199,7 @@ namespace NIsland.Services
                 return;
             }
             using var doc = await Integrations.GetJson($"{Api}/channels/{V("channel")}/messages?after={after}&limit=20", Auth);
+            bool late = MessengerRemote.Late(this);
             var list = doc.RootElement.EnumerateArray().Select(x => x.Clone()).OrderBy(x => ulong.TryParse(Integrations.S(x, "id"), out var id) ? id : 0).ToList();
             if (list.Count == 0) { Status = "Слушаю канал · " + DateTime.Now.ToString("HH:mm"); return; }
             SetSt("after", Integrations.S(list[^1], "id"));
@@ -193,6 +209,8 @@ namespace NIsland.Services
                 if (author.TryGetProperty("bot", out var isBot) && isBot.GetBoolean()) continue;
                 if (Integrations.S(author, "id") != V("owner").Trim()) continue;          // чужие сообщения не выполняем
                 var text = Integrations.S(msg, "content");
+                // время отправки Discord прячет в номере сообщения
+                if (ulong.TryParse(Integrations.S(msg, "id"), out var mid) && MessengerRemote.Skip(this, late, DateTimeOffset.FromUnixTimeMilliseconds((long)(mid >> 22) + 1420070400000), text)) continue;
                 await MessengerRemote.Run(this, text, h => SendText(TelegramHub.ToMarkdown(h, false)), SendFile);
             }
         }
@@ -289,6 +307,7 @@ namespace NIsland.Services
             var oldest = St("oldest");
             if (oldest == null) { SetSt("oldest", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) + ".000000"); return; }
             var r = await Api("conversations.history", null, $"channel={V("channel")}&oldest={oldest}&limit=20");
+            bool late = MessengerRemote.Late(this);
             var msgs = r.GetProperty("messages").EnumerateArray().Select(x => x.Clone())
                 .OrderBy(x => decimal.TryParse(Integrations.S(x, "ts"), NumberStyles.Float, CultureInfo.InvariantCulture, out var t) ? t : 0).ToList();
             if (msgs.Count == 0) { Status = "Слушаю канал · " + DateTime.Now.ToString("HH:mm"); return; }
@@ -298,6 +317,7 @@ namespace NIsland.Services
                 if (m.TryGetProperty("bot_id", out _) || m.TryGetProperty("subtype", out _)) continue;
                 if (Integrations.S(m, "user") != V("owner").Trim()) continue;
                 var text = System.Net.WebUtility.HtmlDecode(Integrations.S(m, "text"));   // Slack экранирует & < >
+                if (double.TryParse(Integrations.S(m, "ts"), NumberStyles.Float, CultureInfo.InvariantCulture, out var ts) && MessengerRemote.Skip(this, late, DateTimeOffset.FromUnixTimeSeconds((long)ts), text)) continue;
                 await MessengerRemote.Run(this, text, h => SendText(TelegramHub.ToMarkdown(h, true)), SendFile);
             }
         }
@@ -376,6 +396,7 @@ namespace NIsland.Services
             var filter = Esc(JsonSerializer.Serialize(new { room = new { rooms = new[] { V("room") }, timeline = new { limit = 20, types = new[] { "m.room.message" } } }, presence = new { types = Array.Empty<string>() }, account_data = new { types = Array.Empty<string>() } }));
             var since = St("since");
             using var doc = await Integrations.GetJson($"{Base}/_matrix/client/v3/sync?timeout=0&filter={filter}" + (since != null ? "&since=" + Esc(since) : ""), Auth);
+            bool late = MessengerRemote.Late(this);
             var next = Integrations.S(doc.RootElement, "next_batch");
             if (next != "" && next != since) SetSt("since", next);
             if (since == null) return;   // первый запуск — только запоминаем, старое не выполняем
@@ -387,6 +408,7 @@ namespace NIsland.Services
                 if (!ev.TryGetProperty("content", out var c) || c.TryGetProperty("io.nisland", out _) || Integrations.S(c, "msgtype") != "m.text") continue;
                 var text = Integrations.S(c, "body");
                 if (!MessengerRemote.IsCommand(text) && !Flag("aitext")) continue;   // в комнате и так переписка — без «!» ничего не делаем
+                if (ev.TryGetProperty("origin_server_ts", out var ots) && ots.TryGetInt64(out var ms) && MessengerRemote.Skip(this, late, DateTimeOffset.FromUnixTimeMilliseconds(ms), text)) continue;
                 await MessengerRemote.Run(this, text, SendHtml, SendFile);
             }
         }

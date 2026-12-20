@@ -473,7 +473,7 @@ document.querySelectorAll('button').forEach(function(x){x.className=x==b?'a':''}
                 case ("upgrades", "u"):
                 {
                     arg = (WC<List<WingetUpgrade>>("upg") ?? new()).FirstOrDefault(x => WHash(x.Id) == arg)?.Id ?? "";
-                    if (!Regex.IsMatch(arg, @"^[\w.+-]{1,100}$")) return T("Список устарел — нажми «Проверить»");
+                    if (!Regex.IsMatch(arg, @"^\w[\w.+-]{0,99}\z")) return T("Список устарел — нажми «Проверить»");
                     Bg("upgrades", async () =>
                     {
                         var o = await Task.Run(() => Winget($"upgrade --id {arg} -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", 600000));

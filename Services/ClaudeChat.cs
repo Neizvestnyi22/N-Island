@@ -20,6 +20,7 @@ namespace NIsland.Services
 
         static AnthropicClient Client(string apiKey, string baseUrl)
         {
+            Ai.NoPlainKey(baseUrl, apiKey);
             if (_client == null || _clientKey != apiKey || _clientUrl != baseUrl)
             {
                 _client = string.IsNullOrWhiteSpace(baseUrl)

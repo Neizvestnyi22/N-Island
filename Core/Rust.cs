@@ -206,8 +206,30 @@ namespace NIsland.Core
         }
 
         // ------------------------------------------------------------------
-        //  Граница. Ищем только рядом с программой, а не в текущей папке и PATH — чужую DLL подсунуть нельзя.
+        //  Граница. В собранной программе ядро лежит внутри exe, .NET распаковывает его в свою папку. Берём его только оттуда:
+        //  лайт-версия сначала смотрела рядом с exe, и nisland_core.dll, подложенная в «Загрузки», запустилась бы вместо нашей.
         // ------------------------------------------------------------------
+
+        static Rust() => NativeLibrary.SetDllImportResolver(typeof(Rust).Assembly, Find);
+
+        static IntPtr Find(string name, System.Reflection.Assembly asm, DllImportSearchPath? path)
+        {
+            if (name != Dll) return IntPtr.Zero;   // остальные библиотеки — обычным порядком
+            static string Full(string d) => System.IO.Path.GetFullPath(d).TrimEnd('\\');
+#pragma warning disable IL3000   // пустой путь как раз и значит «всё в одном файле»
+            bool single = string.IsNullOrEmpty(asm.Location);
+#pragma warning restore IL3000
+            var near = Full(AppContext.BaseDirectory);
+            var dirs = single ? (AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries) : new[] { near };
+            foreach (var d in dirs)
+            {
+                var dir = Full(d);
+                if (single && dir.Equals(near, StringComparison.OrdinalIgnoreCase)) continue;
+                var file = System.IO.Path.Combine(dir, Dll + ".dll");
+                if (System.IO.File.Exists(file)) return NativeLibrary.Load(file);
+            }
+            throw new DllNotFoundException(Dll);   // не отдаём поиск системе
+        }
 
         const CallingConvention C = CallingConvention.Cdecl;
 

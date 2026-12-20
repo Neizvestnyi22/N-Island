@@ -288,6 +288,7 @@ $('v').onclick=function(){ask('poke')};document.querySelectorAll('button').forEa
                 string chat = q.TryGetProperty("chat", out var c) && c.TryGetProperty("id", out var cid) ? cid.ToString() : "";
                 string from = q.TryGetProperty("from", out var f) && f.TryGetProperty("id", out var fid) ? fid.ToString() : "";
                 if (chat != V("chat") || from != chat || Integrations.S(c, "type") != "private") return;
+                if (_late.Value) return;   // нажато, пока ПК был выключен: ответим пустым, но ничего не выполним
                 if (q.TryGetProperty("type", out var qt) && (qt.ValueKind != JsonValueKind.Object || Integrations.S(qt, "type") != "data")) return;
                 msgId = q.TryGetProperty("message_id", out var mi) && mi.TryGetInt64(out var mid) ? mid : 0;
                 var data = Integrations.S(q, "data");

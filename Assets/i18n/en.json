@@ -8009,5 +8009,9 @@
   "🫧 Персонаж: ": "🫧 Character: ",
   "🫧 Персонаж: <b>": "🫧 Character: <b>",
   "🫧 Теперь его зовут <b>": "🫧 Its name is now <b>",
-  "％ Проценты": "％ Percentages"
+  "％ Проценты": "％ Percentages",
+  "⏳ Команды, отправленные, пока ПК был не на связи, не выполняю. Если ещё нужно — отправь ещё раз.": "⏳ Commands sent while the PC was offline are not run. If you still need one, send it again.",
+  "Нажато, пока ПК был не на связи — нажми ещё раз": "Pressed while the PC was offline — tap again",
+  "Адрес начинается с http:// — ключ ушёл бы в интернет открытым текстом. Поставь https:// в настройках ИИ": "The address starts with http:// — your key would travel the internet unencrypted. Use https:// in the AI settings",
+  "Текст скрипта не удалось проверить за отведённое время": "The script could not be checked in the allotted time"
 }

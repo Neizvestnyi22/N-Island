@@ -20,8 +20,12 @@ namespace NIsland
         public static IslandWindow Island { get; private set; }
         public static readonly DateTime Started = DateTime.Now;
 
+        // предел для регулярных выражений: особый текст с сайта, из файла или сообщения не подвесит программу
+        static App() => AppDomain.CurrentDomain.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromSeconds(5));
+
         protected override void OnStartup(StartupEventArgs e)
         {
+            if (e.Args.Length > 0 && e.Args[0].StartsWith("--elevated-")) Log.Off = true;
             // второй процесс с правами администратора: чистит системные папки и сразу выходит (без чёлки и трея)
             if (e.Args.Length >= 3 && e.Args[0] == "--elevated-script")
             {

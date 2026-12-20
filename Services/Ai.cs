@@ -326,11 +326,19 @@ namespace NIsland.Services
             }
         }
 
+        /// <summary>Ключ по http:// в интернет не отправляем: его прочитал бы любой на пути. Домашняя сеть и этот ПК — можно.</summary>
+        internal static void NoPlainKey(string url, string key)
+        {
+            if (!string.IsNullOrEmpty(key) && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttp && !NIsland.Core.Sys.IsLocalNet(u.Host))
+                throw new InvalidOperationException(NIsland.Core.I18n.T("Адрес начинается с http:// — ключ ушёл бы в интернет открытым текстом. Поставь https:// в настройках ИИ"));
+        }
+
         static HttpRequestMessage Request(AiProvider p, HttpMethod method, string url, string body = null)
         {
             var req = new HttpRequestMessage(method, url);
             if (body != null) req.Content = new StringContent(body, Encoding.UTF8, "application/json");
             var key = Key(p);
+            NoPlainKey(url, key);
             var custom = ParseHeaders(p.Headers, key);
             // свой заголовок авторизации (Azure: «api-key: {key}») заменяет стандартный Bearer
             bool ownAuth = custom.Any(h => h.Name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || h.Name.Equals("api-key", StringComparison.OrdinalIgnoreCase) || h.Name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase))

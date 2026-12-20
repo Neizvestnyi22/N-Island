@@ -931,8 +931,13 @@ namespace NIsland.Core
 
         public static string Scrub(string s) => Secrets.Replace(s ?? "", "***");
 
+        /// <summary>Процесс с правами администратора журнал не пишет: файл лежит в папке пользователя, и по ссылке вместо него
+        /// запись ушла бы в чужой системный файл.</summary>
+        internal static bool Off;
+
         static void Write(string s)
         {
+            if (Off) return;
             s = Scrub(s);
             try
             {

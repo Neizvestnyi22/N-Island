@@ -424,12 +424,12 @@ namespace NIsland.Services
                 {
                     if ((no = Need("apps")) != null) return (no, null);
                     var id = arg.Trim();
-                    if (!Regex.IsMatch(id, @"^[\w\.\-+]{2,80}$")) return ($"Напиши так: /{cmd} Mozilla.Firefox (id из /wsearch или /upgrades)", null);
+                    if (!Regex.IsMatch(id, @"^\w[\w\.\-+]{1,79}\z")) return ($"Напиши так: /{cmd} Mozilla.Firefox (id из /wsearch или /upgrades)", null);
                     return ($"{(cmd == "upgrade" ? "⬆️ Обновить" : "📥 Установить")} <b>{H(id)}</b> через winget?", K(Row(B("✅ Да", (cmd == "upgrade" ? "ap:upg:" : "ap:ins:") + id), B("Отмена", "ap:no"))));
                 }
                 case "wsearch":
                 {
-                    if (!Regex.IsMatch(arg, @"^[\w\.\- +]{2,60}$")) return ("Напиши так: /wsearch firefox", null);
+                    if (!Regex.IsMatch(arg, @"^[\w][\w\.\- +]{1,59}\z")) return ("Напиши так: /wsearch firefox", null);
                     var rows = WingetTable(await Task.Run(() => Winget("search \"" + arg + "\" --count 15")));
                     if (rows.Count == 0) return ("Ничего не нашёл в winget", null);
                     return ("🔎 <b>winget</b>\n\n" + Tbl(new[] { "Название", "Id", "Версия" }, rows.Select(r => new[] { Cut(r[0], 30), r.ElementAtOrDefault(1) ?? "", r.ElementAtOrDefault(2) ?? "" })) +
@@ -758,7 +758,7 @@ namespace NIsland.Services
                 case "upg": case "ins":
                 {
                     var id = arg;
-                    if (!Regex.IsMatch(id, @"^[\w\.\-+]{2,80}$")) return "Странный id";
+                    if (!Regex.IsMatch(id, @"^\w[\w\.\-+]{1,79}\z")) return "Странный id";
                     await Edit(msgId, $"{(op == "upg" ? "⬆️ Обновляю" : "📥 Устанавливаю")} <b>{H(id)}</b>… это может занять несколько минут", null);
                     _ = Task.Run(async () =>
                     {

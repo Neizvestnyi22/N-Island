@@ -65,6 +65,17 @@ namespace NIsland.Services
             s.McpLevel = 2;
             using (var g = await http.GetAsync("http://127.0.0.1:7399/mcp")) sb.AppendLine("GET (no auth): " + (int)g.StatusCode);
             using (var g = await http.GetAsync("http://127.0.0.1:7399/health")) sb.AppendLine("health: " + (int)g.StatusCode);
+            // без токена: большое тело не читаем, молчащее соединение закрываем через 15 с
+            foreach (var (what, head) in new[] { ("big body", "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7399\r\nContent-Length: 3000000\r\n\r\n"), ("silent", "POST /mcp HTTP/1.1\r\n") })
+            {
+                using var raw = new System.Net.Sockets.TcpClient("127.0.0.1", 7399);
+                var net = raw.GetStream();
+                await net.WriteAsync(Encoding.ASCII.GetBytes(head));
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                using var limit = new System.Threading.CancellationTokenSource(20000);
+                string end; try { end = await net.ReadAsync(new byte[16], limit.Token) == 0 ? "closed" : "ANSWERED"; } catch (OperationCanceledException) { end = "STILL OPEN"; } catch (System.IO.IOException) { end = "closed"; }
+                sb.AppendLine($"no token, {what}: {end} after {clock.Elapsed.TotalSeconds:0} s");
+            }
             sb.AppendLine("screenshot: " + (await Post(Call("screenshot", "{\"window\":true}"))).Substring(0, 120));
             await System.Windows.Application.Current.Dispatcher.InvokeAsync(McpServer.Stop);
         }

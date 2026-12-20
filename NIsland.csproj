@@ -12,6 +12,9 @@
     <AssemblyName>NIsland</AssemblyName>
     <RootNamespace>NIsland</RootNamespace>
     <ApplicationIcon>Assets\island.ico</ApplicationIcon>
+    <!-- полные сборки несут .NET в себе: берём последний выпуск с исправлениями безопасности, а не тот, что шёл с SDK.
+         Лайт-версии это не касается: ей подойдёт любой установленный .NET 8 -->
+    <RuntimeFrameworkVersion Condition="'$(SelfContained)' == 'true'">8.0.34</RuntimeFrameworkVersion>
     <Version>2.8.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>N-Island</Product>

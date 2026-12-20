@@ -78,7 +78,7 @@ namespace NIsland.Services
         {
             try
             {
-                var psi = new ProcessStartInfo(file.EndsWith(".cmd") || file.EndsWith(".bat") ? "cmd.exe" : file,
+                var psi = new ProcessStartInfo(file.EndsWith(".cmd") || file.EndsWith(".bat") ? NIsland.Core.Sys.Exe("cmd.exe") : file,
                     file.EndsWith(".cmd") || file.EndsWith(".bat") ? $"/d /c \"\"{file}\" {args}\"" : args)
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8 };
                 if (dir != null) psi.WorkingDirectory = dir;
@@ -172,14 +172,18 @@ namespace NIsland.Services
             Remember(folder);
             // полный путь: агента может не быть в PATH (например, Claude Code внутри приложения Claude)
             var cmd = Quote(a.Path) + (string.IsNullOrWhiteSpace(prompt) ? "" : " " + Quote(SafePrompt(prompt)));
+            // обёртка npm (claude.cmd) зовёт «node», а cmd ищет его сначала в текущей папке: node.exe из чужого проекта запустился бы вместо настоящего
+            if (a.Path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || a.Path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+                cmd = "set NoDefaultCurrentDirectoryInExePath=1&" + cmd;
+            var shell = NIsland.Core.Sys.Exe("cmd.exe");
             try
             {
                 var wt = Which("wt");
                 // Windows Terminal делит команду по «;» даже внутри кавычек: «исправь; calc» открыло бы вторую вкладку с calc
                 if (wt != null) cmd = WtEsc(cmd);
                 var psi = wt != null
-                    ? new ProcessStartInfo(wt, $"-d {Quote(WtEsc(folder))} --title {Quote(WtEsc(a.Kind.Name + " · " + Path.GetFileName(folder.TrimEnd('\\'))))} cmd /s /k \"{cmd}\"") { UseShellExecute = true }
-                    : new ProcessStartInfo(NIsland.Core.Sys.Exe("cmd.exe"), $"/s /k \"{cmd}\"") { UseShellExecute = true, WorkingDirectory = folder };
+                    ? new ProcessStartInfo(wt, $"-d {Quote(WtEsc(folder))} --title {Quote(WtEsc(a.Kind.Name + " · " + Path.GetFileName(folder.TrimEnd('\\'))))} {shell} /s /k \"{cmd}\"") { UseShellExecute = true }
+                    : new ProcessStartInfo(shell, $"/s /k \"{cmd}\"") { UseShellExecute = true, WorkingDirectory = folder };
                 Process.Start(psi)?.Dispose();
                 return null;
             }
@@ -193,7 +197,7 @@ namespace NIsland.Services
             var psi = command.StartsWith("irm ")
                 ? new ProcessStartInfo(NIsland.Core.Sys.Exe("powershell.exe"), $"-NoExit -Command {command}") { UseShellExecute = true }
                 // /s + внешние кавычки: cmd снимет только их, а кавычки внутри команды (путь, заголовок) останутся целыми
-                : wt != null ? new ProcessStartInfo(wt, (folder != null ? $"-d {Quote(folder)} " : "") + "cmd /s /k \"" + command + "\"") { UseShellExecute = true }
+                : wt != null ? new ProcessStartInfo(wt, (folder != null ? $"-d {Quote(folder)} " : "") + NIsland.Core.Sys.Exe("cmd.exe") + " /s /k \"" + command + "\"") { UseShellExecute = true }
                              : new ProcessStartInfo(NIsland.Core.Sys.Exe("cmd.exe"), "/s /k \"" + command + "\"") { UseShellExecute = true, WorkingDirectory = folder ?? Home };
             Process.Start(psi)?.Dispose();
         }

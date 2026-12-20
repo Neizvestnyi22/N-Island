@@ -716,6 +716,31 @@ namespace NIsland.Services
             foreach (var (raw, leak) in new[] { ("GET https://api.telegram.org/bot1234567890:AAHabcdefghijklmnopqrstuvwxyz012345/getMe", "AAHabc"), ("Authorization: Bearer abcdefghijklmnop1234", "abcdefgh"), ("https://x.io/?appid=SECRET123&q=1", "SECRET123"), ("key sk-ant-REDACTED", "abcdefghijkl") })
                 if (NIsland.Core.Log.Scrub(raw).Contains(leak)) Bad("security: a secret got to the log: " + raw[..20]);
             if (NIsland.Core.Log.Scrub("update: 2.5.0 → 2.6.0 (NIsland-2.6.0-win-x64.zip)") != "update: 2.5.0 → 2.6.0 (NIsland-2.6.0-win-x64.zip)") Bad("security: the log scrubber eats normal text");
+            // команды, накопившиеся, пока ПК был выключен: не выполняются; свежие после перерыва — выполняются
+            foreach (var (age, word, served) in new[] { (3600, "/uptime", false), (90000, "/menu", false), (20, "/uptime", true) })
+            {
+                lock (Sent) Sent.Clear();
+                using var old = JsonDocument.Parse($"{{\"update_id\":50,\"message\":{{\"message_id\":92,\"date\":{DateTimeOffset.UtcNow.ToUnixTimeSeconds() - age},\"from\":{{\"id\":42}},\"chat\":{{\"id\":42,\"type\":\"private\"}},\"text\":\"{word}\"}}}}");
+                await tg.TestLate(old.RootElement.Clone());
+                await Task.Delay(200);
+                bool refused; lock (Sent) refused = Sent.Any(x => Txt(x.Json).Contains(NIsland.Core.I18n.T("⏳ Команды, отправленные, пока ПК был не на связи, не выполняю. Если ещё нужно — отправь ещё раз.")[..9]));
+                if (refused == served) Bad($"security: {word} sent {age} s ago while the PC was off: refused={refused}");
+            }
+            lock (Sent) Sent.Clear();
+            using (var old = JsonDocument.Parse("{\"update_id\":51,\"callback_query\":{\"id\":\"q\",\"data\":\"nav:main\",\"from\":{\"id\":42},\"message\":{\"message_id\":93,\"chat\":{\"id\":42,\"type\":\"private\"}}}}"))
+                await tg.TestLate(old.RootElement.Clone());
+            lock (Sent) if (Sent.Any(x => x.Method != "answerCallbackQuery") || Sent.Count == 0) Bad("security: an old button was served: " + string.Join(",", Sent.Select(x => x.Method)));
+            foreach (var (h, local) in new[] { ("localhost", true), ("127.0.0.1", true), ("192.168.1.5", true), ("10.1.2.3", true), ("172.20.0.1", true), ("[::1]", true), ("nas.local", true), ("mypc", true),
+                                               ("172.32.0.1", false), ("8.8.8.8", false), ("api.example.com", false), ("localhost.evil.com", false), ("192.168.1.5.evil.com", false), ("[2001:db8::1]", false) })
+                if (NIsland.Core.Sys.IsLocalNet(h) != local) Bad("security: local net check: " + h);
+            foreach (var (url, stop) in new[] { ("http://api.example.com/v1", true), ("https://api.example.com/v1", false), ("http://192.168.1.5:8000/v1", false) })
+            {
+                bool threw = false; try { Ai.NoPlainKey(url, "k"); } catch (InvalidOperationException) { threw = true; }
+                if (threw != stop) Bad("security: key over http: " + url);
+            }
+            bool timed = false;
+            try { System.Text.RegularExpressions.Regex.IsMatch(new string('a', 40) + "!", "^(a+)+$"); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { timed = true; }
+            if (!timed) Bad("security: no time limit for regular expressions");
             if (Agents.WtEsc("fix; calc") != "fix\\; calc") Bad("security: wt separator");
             foreach (var n in new[] { "cmd.exe", "powershell.exe", "explorer.exe", "icacls.exe", "sc.exe", "DisplaySwitch.exe", "msiexec.exe" })
                 if (!Path.IsPathRooted(NIsland.Core.Sys.Exe(n)) || !File.Exists(NIsland.Core.Sys.Exe(n))) Bad("security: no full path for " + n);

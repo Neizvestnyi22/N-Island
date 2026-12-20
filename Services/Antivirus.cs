@@ -314,7 +314,8 @@ namespace NIsland.Services
                 var text = Encoding.UTF8.GetString(data);
                 if (text.Contains('\0')) text = Encoding.Unicode.GetString(data);
                 foreach (var (name, rx, w) in ScriptRules)
-                    if (rx.IsMatch(text)) { reasons.Add(char.ToUpper(name[0]) + name[1..]); score += w; }
+                    try { if (rx.IsMatch(text)) { reasons.Add(char.ToUpper(name[0]) + name[1..]); score += w; } }
+                    catch (RegexMatchTimeoutException) { reasons.Add("Текст скрипта не удалось проверить за отведённое время"); score += 10; }   // нарочно запутанный файл
             }
             if (ext == ".lnk" && data != null)
             {

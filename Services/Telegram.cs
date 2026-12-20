@@ -447,11 +447,16 @@ namespace NIsland.Services
                 HookPcSync();   // изменения на ПК сами обновляют виджеты и пульты в чате
                 try { await SetCommands();Greet(); }catch(Exception e){Log.Info("telegram init: "+e.Message);}
                 long.TryParse(St("offset"),out var offset);
+                var seen = DateTime.MinValue; bool late = false; int got = 0;
                 while (!ct.IsCancellationRequested && Enabled && Ready && V("chat") != "" && V("token") == token)
                 {
                     try
                     {
                         var res = await Call("getUpdates", new { timeout = 25, limit = 30, offset, allowed_updates = new[] { "message", "callback_query", "widget_query", "shared_widget_query", "inline_query" } }, ct);
+                        // ПК был выключен, спал или без сети: первая пачка (и её продолжение) могла накопиться без него
+                        late = DateTime.UtcNow - seen > TimeSpan.FromMinutes(2) || late && got >= 30;
+                        seen = DateTime.UtcNow; got = res.GetArrayLength();
+                        bool batchLate = late;
                         foreach (var u in res.EnumerateArray())
                         {
                             offset = Math.Max(offset, u.GetProperty("update_id").GetInt64() + 1);
@@ -459,6 +464,7 @@ namespace NIsland.Services
                             // команды выполняются параллельно: долгий /find или /cmd не задерживает остальные кнопки
                             _ = Task.Run(async () =>
                             {
+                                _late.Value = batchLate;
                                 try { await Handle(upd); }
                                 catch (Exception e) { Log.Info("telegram cmd: " + e.Message); try { await Message("⚠️ " + H(Cut(e.Message, 300))); } catch { } }
                             });
@@ -537,6 +543,33 @@ namespace NIsland.Services
         void Await(string kind) { if (Remote != null) return; _await = kind; _awaitUntil = DateTime.Now.AddMinutes(3); }
         string TakeAwait() { var k = _await; _await = null; return k != null && DateTime.Now < _awaitUntil ? k : null; }
 
+        // ------------------------------------------------------------------
+        //  Команды, накопившиеся без ПК. Telegram хранит их сутки: «выключить», отправленное вчера выключенному ПК,
+        //  выполнилось бы сразу после включения. Такие команды и кнопки не выполняем — просим прислать ещё раз.
+        // ------------------------------------------------------------------
+
+        static readonly AsyncLocal<bool> _late = new();
+        static long _lateSaid;
+
+        internal Task TestLate(JsonElement u) => Task.Run(async () => { _late.Value = true; Interlocked.Exchange(ref _lateSaid, 0); await Handle(u); });
+
+        bool IsCommandText(string text) =>
+            text.StartsWith("/") || ReplyButtons.Any(b => b.Label == text || T(b.Label) == text) || IsMine(text);
+        bool IsMine(string text) { lock (_autoGate) return My.Any(b => b.Label == text); }
+
+        /// <summary>Сообщение отправлено больше 5 минут назад и пришло после перерыва в связи.</summary>
+        static bool IsLate(JsonElement m) =>
+            _late.Value && m.TryGetProperty("date", out var d) && d.TryGetInt64(out var sent) &&
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds() + PcClockFix() / 1000 - sent > 300;
+
+        async Task SayLate()
+        {
+            // на пачку старых команд — один ответ
+            long now = Environment.TickCount64, was = Interlocked.Read(ref _lateSaid);
+            if (was != 0 && now - was < 15000 || Interlocked.CompareExchange(ref _lateSaid, now, was) != was) return;
+            await Message(T("⏳ Команды, отправленные, пока ПК был не на связи, не выполняю. Если ещё нужно — отправь ещё раз."));
+        }
+
         async Task HandleCore(JsonElement u)
         {
             if (u.TryGetProperty("shared_widget_query", out var sq))
@@ -551,6 +584,11 @@ namespace NIsland.Services
             if (u.TryGetProperty("callback_query", out var cq))
             {
                 if (!cq.TryGetProperty("message", out var cm) || cm.GetProperty("chat").GetProperty("id").ToString() != V("chat") || !cq.TryGetProperty("from",out var sender) || !sender.TryGetProperty("id",out var senderId) || senderId.ToString()!=V("chat")) return;
+                if (_late.Value)
+                {
+                    try { await Call("answerCallbackQuery", new { callback_query_id = Integrations.S(cq, "id"), text = T("Нажато, пока ПК был не на связи — нажми ещё раз"), show_alert = false }); } catch { }
+                    return;
+                }
                 var data = Integrations.S(cq, "data");
                 App.Island?.MascotReact("curious", 1.2);   // нажали кнопку в Telegram
                 long msgId = cm.TryGetProperty("message_id", out var mi) ? mi.GetInt64() : 0;
@@ -568,6 +606,7 @@ namespace NIsland.Services
             App.Island?.MascotReact("wave", 1.6);   // пришла команда из Telegram — персонаж машет
             _lastMsgId = m.TryGetProperty("message_id", out var lm) ? lm.GetInt64() : 0;
             _thread.Value = m.TryGetProperty("message_thread_id", out var th) && th.TryGetInt64(out var thId) ? thId : 0;   // ответ — в ту же тему
+            if (IsLate(m) && IsCommandText(text)) { await SayLate(); return; }
             if (await ForwardPicked(m, text)) return;
             if (text == "")
             {
