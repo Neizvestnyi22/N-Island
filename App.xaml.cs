@@ -83,6 +83,7 @@ namespace NIsland
             Store.Load();
             Updater.Cleanup();   // после обновления: старый exe и временные файлы больше не нужны
             I18n.Init();
+            Perf.Watch(Dispatcher);
             if (Store.Settings.LiteMode && (System.Windows.Media.RenderCapability.Tier >> 16) == 0)
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;   // без видеоускорения — не мучаем драйвер
             ApplyAccent(null);

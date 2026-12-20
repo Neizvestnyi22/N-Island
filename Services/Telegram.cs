@@ -1601,6 +1601,7 @@ namespace NIsland.Services
                         if (t == null) return null;
                         t.Done = true;
                         Store.SaveData();
+                        Pet.Did("todo");
                         return t.Text;
                     });
                     var (h, k) = await Menu("todo");

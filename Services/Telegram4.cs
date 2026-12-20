@@ -557,6 +557,7 @@ namespace NIsland.Services
                         var it = list[idx - 1];
                         if (cmd == "done") it.Done = !it.Done; else list.Remove(it);
                         Store.SaveData();
+                        if (cmd == "done" && it.Done) Pet.Did("todo");
                     });
                     return (TodosText(), null);
                 }
@@ -633,9 +634,11 @@ namespace NIsland.Services
                     var a = arg.Trim().ToLowerInvariant();
                     if (a == "")
                         return ($"🫧 Персонаж: <b>{H(Pet.Name)}</b> ({H(T(Controls.Mascot.Skins.FirstOrDefault(k => k.Key == s.Mascot).Name ?? s.Mascot))}), аксессуар {H(s.MascotHat)}\n\n" +
-                                "Забота: feed, play, stroke, nap, talk, ball\nПортрет: photo · Имя: name Бублик\n\n" +
+                                "Забота: feed, play, stroke, nap, talk, ball\nВеселье: trick, rps 0, paw, gift, dress · quests, awards\nПортрет: photo · Имя: name Бублик\n\n" +
                                 "Облик: " + string.Join(", ", Controls.Mascot.Skins.Select(k => k.Key)) +
                                 "\nАксессуар: " + string.Join(", ", Controls.Mascot.Hats.Select(k => k.Key)) +
+                                "\nОчки: " + string.Join(", ", Controls.Mascot.Glasses.Skip(1).Select(k => k.Key)) + "\nНа шее: " + string.Join(", ", Controls.Mascot.Necks.Skip(1).Select(k => k.Key)) +
+                                "\nУзор: " + string.Join(", ", Controls.Mascot.Patterns.Skip(1).Select(k => k.Key)) + "\n" +
                                 "\nЭмоция: " + string.Join(", ", Controls.Mascot.MoodNames.Select(k => k.Key)), null);
                     if (a == "photo") { await PetPhoto(); return Sent8; }
                     if (await PetCare(a.Replace(' ', '|')) is { } said) return (H(said), K(Row(B("🫧 Персонаж", "do:pet"), B("📸 Портрет", "do:petphoto"))));
@@ -647,6 +650,9 @@ namespace NIsland.Services
                         return ($"🫧 Теперь его зовут <b>{H(await Ui(() => Pet.Name))}</b>", null);
                     }
                     if (Controls.Mascot.Hats.Any(k => k.Key == a)) { await Ui(() => s.MascotHat = a); return ($"🫧 Аксессуар: {H(a)}", null); }
+                    if (a != "none" && Controls.Mascot.Glasses.FirstOrDefault(k => k.Key == a).Name is { } gl) { await Ui(() => s.MascotGlasses = a); return ($"🫧 {H(T(gl))}", null); }
+                    if (a != "none" && Controls.Mascot.Necks.FirstOrDefault(k => k.Key == a).Name is { } nk) { await Ui(() => s.MascotNeck = a); return ($"🫧 {H(T(nk))}", null); }
+                    if (a != "none" && Controls.Mascot.Patterns.FirstOrDefault(k => k.Key == a).Name is { } pt) { await Ui(() => s.MascotPattern = a); return ($"🫧 {H(T(pt))}", null); }
                     if (Controls.Mascot.Skins.Any(k => k.Key == a)) { await Ui(() => s.Mascot = a); return ($"🫧 Облик: {H(a)}", null); }
                     if (Controls.Mascot.MoodNames.Any(k => k.Key == a)) { App.Island?.MascotReact(a, 4); return ($"🫧 Персонаж: {H(T(Controls.Mascot.MoodNames.First(k => k.Key == a).Name))}", null); }
                     return ("Не знаю такого. /mascot — список", null);

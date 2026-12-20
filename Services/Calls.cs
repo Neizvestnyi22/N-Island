@@ -82,7 +82,25 @@ namespace NIsland.Services
 
         const string Consent = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\";
 
+        int _micBusy;
+
+        /// <summary>Опрос микрофона и камеры — в фоне: он занимает около 10 мс и раньше задерживал анимации острова.</summary>
         void PollMic()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _micBusy, 1) == 1) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var (app, path, cam) = WhoListens();
+                    _t.Dispatcher.BeginInvoke(new Action(() => Apply(app, path, cam)));
+                }
+                catch (Exception e) { Log.Error(e); }
+                finally { _micBusy = 0; }
+            });
+        }
+
+        static (string App, string Path, bool Camera) WhoListens()
         {
             // 1) звуковая система: кто прямо сейчас пишет с микрофона
             string app = null, path = null;
@@ -102,7 +120,12 @@ namespace NIsland.Services
             // 2) запасной вариант — журнал доступа к микрофону в реестре
             if (app == null) (app, path) = ActiveUser("microphone");
             var (cam, _) = ActiveUser("webcam");
-            bool camOn = cam != null;
+            return (app, path, cam != null);
+        }
+
+        void Apply(string app, string path, bool camOn)
+        {
+            if (!Store.Settings.CallDetect) return;   // выключили, пока шёл опрос
             if (app != MicApp || camOn != CameraOn)
             {
                 if (app != null && MicApp == null) MicSince = DateTime.Now;

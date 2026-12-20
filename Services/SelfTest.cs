@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -14,7 +14,7 @@ namespace NIsland.Services
     /// Настройки и данные не читаются и не пишутся (Store.UseDefaults), кеш текстов выключен.
     /// Строка входа: «название|исполнитель|альбом|длительность, с|1 — из браузера».
     /// </summary>
-    static class SelfTest
+    internal static partial class SelfTest
     {
         public static int Run(string[] args)
         {
@@ -35,6 +35,7 @@ namespace NIsland.Services
                     "viz" => VizBench(args[2]),
                     "rust" => RustTest(args[2]),
                     "mascot" => MascotSheet(args[2]),
+                    "pet" => PetLife(args[2]),
                     "elev" => ElevBench(args[2]),
                     "av" => Task.Run(() => AvTest(args[2])).GetAwaiter().GetResult(),
                     "update" => Task.Run(() => UpdateTest(args[2])).GetAwaiter().GetResult(),
@@ -297,7 +298,7 @@ namespace NIsland.Services
             var hats = NIsland.Controls.Mascot.Hats;
             var accent = System.Windows.Media.Color.FromRgb(0x30, 0xD5, 0xFF);
             if (!Rust.On) { sb.AppendLine("PROBLEM: ядра нет — " + Rust.Why); return; }
-            void Sheet(string name, (string Skin, string Hat, string Mood, string Label)[] list)
+            void Sheet(string name, (string Skin, string Hat, string Mood, string Label)[] list, Func<int, NIsland.Controls.Outfit> wear = null)
             {
                 int rows = (list.Length + cols - 1) / cols;
                 var dv = new System.Windows.Media.DrawingVisual();
@@ -307,7 +308,7 @@ namespace NIsland.Services
                     for (int i = 0; i < list.Length; i++)
                     {
                         var it = list[i];
-                        var img = NIsland.Controls.MascotRig.Shot(it.Skin, it.Hat, it.Mood, NIsland.Controls.MascotRig.OwnColor(it.Skin), accent, S, 1.15 + i % 3 * 0.12, winter: false);
+                        var img = NIsland.Controls.MascotRig.Shot(it.Skin, it.Hat, it.Mood, NIsland.Controls.MascotRig.OwnColor(it.Skin), accent, S, 1.15 + i % 3 * 0.12, winter: false, wear: wear?.Invoke(i));
                         double x = i % cols * S, y = i / cols * (S + 14);
                         if (img == null) { sb.AppendLine($"PROBLEM: не нарисован {it.Skin}/{it.Hat}/{it.Mood}"); continue; }
                         var px = new int[S * S];
@@ -329,6 +330,18 @@ namespace NIsland.Services
             Sheet("-moods.png", moods.Select((m, i) => (skins[i % skins.Length].Key, "auto", m.Key, m.Key)).ToArray());
             Sheet("-hats.png", hats.Skip(1).SelectMany((h, i) => new[] { (skins[(i * 3) % skins.Length].Key, h.Key, "idle", h.Key), (skins[(i * 3 + 5) % skins.Length].Key, h.Key, "happy", h.Key) }).ToArray());
 
+            // 2.8: наряды целиком и позы мини-игр
+            var glasses = NIsland.Controls.Mascot.Glasses; var necks = NIsland.Controls.Mascot.Necks; var patterns = NIsland.Controls.Mascot.Patterns;
+            var poses = new[] { "flip", "handstand", "juggle", "bubbles", "meditate", "birthday", "paws", "coinl", "coinr", "rock", "scissors", "paper", "eat", "eat", "eat", "eat" };
+            Sheet("-wear.png", Enumerable.Range(0, 60).Select(i =>
+                (skins[(i + i / 15) % skins.Length].Key, i < poses.Length ? "none" : hats[1 + i % (hats.Length - 1)].Key, i < poses.Length ? poses[i] : new[] { "idle", "happy", "wave", "love" }[i % 4], i < poses.Length ? poses[i] : patterns[i % patterns.Length].Key)).ToArray(),
+                i =>
+                {
+                    NIsland.Controls.MascotRig.Meal = i switch { 13 => 23, 14 => 21, 15 => 22, _ => 12 };
+                    return i < poses.Length ? null : new NIsland.Controls.Outfit { Pattern = patterns[i % patterns.Length].Key, Glasses = glasses[i % glasses.Length].Key, Neck = necks[i % necks.Length].Key };
+                });
+            NIsland.Controls.MascotRig.Meal = 12;
+
             // переходы: случайная череда настроений на размере островка — кадр всегда есть и персонаж не пропадает
             var rnd = new Random(5);
             var rig = new NIsland.Controls.MascotRig(3) { Accent = accent };
@@ -345,7 +358,7 @@ namespace NIsland.Services
                 {
                     rig.Step(k == 3 ? 0.25 : 0.033, mood);
                     var sw = System.Diagnostics.Stopwatch.StartNew();
-                    bool ok = rig.Draw(buf, w, h, 11, 22, 24);
+                    bool ok = rig.Draw(buf, w, h, 11, 22, 24, out _);
                     times.Add(sw.Elapsed.TotalMilliseconds);
                     frames++;
                     if (!ok || buf.Count(v => (uint)v >> 24 > 200) < 120) { bad++; if (bad < 5) sb.AppendLine($"PROBLEM: кадр {rig.Skin}/{mood} ok={ok}"); }

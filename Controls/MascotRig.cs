@@ -37,14 +37,23 @@ namespace NIsland.Controls
 
         public double Time => _t;
 
-        static readonly string[] SkinIds = { "blob", "cat", "ghost", "robot", "bunny", "panda", "fox", "dino", "penguin", "alien" };
-        static readonly string[] HatIds = { "none", "cap", "crown", "bow", "party", "headphones", "santa", "flower", "wizard", "chef", "grad", "halo", "nightcap", "propeller" };
+        static readonly string[] SkinIds = { "blob", "cat", "ghost", "robot", "bunny", "panda", "fox", "dino", "penguin", "alien", "frog", "bear", "unicorn", "axolotl", "owl" };
+        static readonly string[] HatIds = { "none", "cap", "crown", "bow", "party", "headphones", "santa", "flower", "wizard", "chef", "grad", "halo", "nightcap", "propeller", "viking", "cowboy", "tophat", "beanie", "sprout" };
+        static readonly string[] GlassIds = { "none", "glasses", "shades", "heart", "3d", "monocle" }, NeckIds = { "none", "bowtie", "medal", "bell", "cape" };
+        static readonly string[] PatternIds = { "none", "spots", "stripes", "stars", "gradient", "galaxy", "rainbow", "hearts", "belly" };
+
+        /// <summary>Во что одет: очки, украшение на шее, узор и его цвет. Шапка — отдельно, она бывает «авто».</summary>
+        public Outfit Wear = new();
+        /// <summary>Что в лапах, когда ест: номер предмета.</summary>
+        public static int Meal = 12;
+        double _since;   // сколько длится нынешнее настроение
 
         /// <summary>Родной цвет облика — для настройки «Свой».</summary>
         public static Color OwnColor(string skin) => ColorUtil.Parse(skin switch
         {
             "cat" => "#FFB057", "ghost" => "#C9B8FF", "robot" => "#8FA3C8", "bunny" => "#FFC4DC", "panda" => "#B8C4D8",
-            "fox" => "#FF8A3C", "dino" => "#66D17A", "penguin" => "#5A82C0", "alien" => "#A8E05F", _ => "#7AB8FF",
+            "fox" => "#FF8A3C", "dino" => "#66D17A", "penguin" => "#5A82C0", "alien" => "#A8E05F",
+            "frog" => "#7ED957", "bear" => "#C98F5A", "unicorn" => "#C6A4FF", "axolotl" => "#FFB0C4", "owl" => "#B98F6A", _ => "#7AB8FF",
         }, Color.FromRgb(0x7A, 0xB8, 0xFF));
 
         static uint U(Color c) => (uint)(c.R << 16 | c.G << 8 | c.B);
@@ -75,9 +84,11 @@ namespace NIsland.Controls
         public void Step(double dt, string mood)
         {
             _t += dt;
+            _since += dt;
             mood ??= "idle";
             if (mood != _mood)
             {
+                _since = 0;
                 if (_any) { _from = _shown; _blend = 0; }
                 _mood = mood;
             }
@@ -145,15 +156,21 @@ namespace NIsland.Controls
             _pose = p;
         }
 
-        Rust.Pose _pose;
+        Rust.Pose _pose, _drawn;
+        bool _clean;   // последний кадр был без летающих значков
 
         /// <summary>Нарисовать в буфер BGRA (Pbgra32): scale — пикселей на единицу модели, (cx, cy) — центр тела.</summary>
-        public bool Draw(int[] px, int w, int h, double scale, double cx, double cy)
+        /// <param name="same">На картинке уже то же самое — буфер не тронут.</param>
+        public bool Draw(int[] px, int w, int h, double scale, double cx, double cy, out bool same)
         {
             var p = _pose;
             p.Scale = F(scale); p.Cx = F(cx); p.Cy = F(cy);
             p.Shadow = Shadow ? 1 : 0;
             int n = Math.Min(_bits.Count, _buf.Length);
+            same = n == 0 && _clean && Rust.MascotSame(_drawn, p);
+            if (same) return true;
+            _drawn = p;
+            _clean = n == 0;
             for (int i = 0; i < n; i++) _buf[i] = _bits[i];
             return Rust.Mascot(px, w, h, p, _buf, n);
         }
@@ -169,6 +186,7 @@ namespace NIsland.Controls
             {
                 Time = F(_t % 3600), Skin = Math.Max(0, Array.IndexOf(SkinIds, Skin)), Tint = U(Tint), Accent = U(Accent), Alpha = 1,
                 Yaw = F(LookX * 0.34), Pitch = F(-LookY * 0.16), Squash = F(1 + Sin(_t * 2.2) * 0.018), OpenL = 1, OpenR = 1, Eye = 1, LookX = F(LookX), LookY = F(LookY),
+                Pattern = Math.Max(0, Array.IndexOf(PatternIds, Wear.Pattern)), Neck = Math.Max(0, Array.IndexOf(NeckIds, Wear.Neck)), Tint2 = U(Wear.Second(Tint, Accent)),
                 MouthW = 0.125f, MouthC = 0.75f, Roll = F(sway * 0.015), Tail = F(sway * 0.5),
             };
             Hands(ref p, -0.88, -0.32 + sway * 0.015, 0.28, 0.88, -0.32 - sway * 0.015, 0.28);
@@ -367,7 +385,7 @@ namespace NIsland.Controls
                     if (bite > 0.5) Eyes(ref p, 1);
                     Mouth(ref p, 0.10, 0.8, bite > 0.5 ? 0.5 : 0.10 + 0.14 * Math.Abs(Sin(t * 11)), 0.4); p.Blush = 0.55f;
                     p.Squash = F(1 + Sin(t * 11) * 0.015);
-                    p.Prop = Item(12);
+                    p.Prop = Item(Meal);
                     for (int i = 0; i < 4; i++) { double ph = Frac(t * 1.4 + i / 4.0); Add(6, 0xFFE0A8, 0.18 + (Hash(i + Math.Floor(t * 1.4)) - 0.5) * 0.5 * ph, -0.28 - ph * 0.45, 1.1, 0.026, 0, (1 - ph) * Ease(_blend)); }
                     break;
                 }
@@ -579,11 +597,82 @@ namespace NIsland.Controls
                     for (int i = 0; i < 4; i++) { double ph = Frac(t * 1.2 + i / 4.0), an = Hash(i + Math.Floor(t * 1.2)) * 6.3; Add(6, Gold, 0.92 + Math.Cos(an) * ph * 0.35, 0.72 + Sin(an) * ph * 0.35, 1.0, 0.045, 0, (1 - ph) * Ease(_blend)); }
                     auto = "wizard";
                     break;
+                case "flip":
+                {
+                    // сальто назад: присел, крутанулся в воздухе, приземлился; потом гордая стойка
+                    double ph = _since / 1.0, u = Math.Clamp((ph - 0.22) / 0.62, 0, 1);
+                    if (u is > 0 and < 1) { p.Y = F(0.62 * 4 * u * (1 - u)); p.Pitch = F(-Ease(u) * Math.PI * 2); }
+                    p.Squash *= F(ph < 0.22 ? 1 - 0.16 * Sin(ph / 0.22 * Math.PI) : ph is > 0.84 and < 1.15 ? 1 - 0.14 * Sin((ph - 0.84) / 0.31 * Math.PI) : 1);
+                    double h = ph < 0.84 ? 0.45 : 0.62;
+                    Hands(ref p, -0.86, h, 0.3, 0.86, h, 0.3); Mouth(ref p, 0.15, 1, 0.45, 0.6); Brows(ref p, 0.2, 0.2, 0.5); p.Blush = 0.5f;
+                    if (ph > 1) Rise(1, Gold, 3, 0.8, 0.10, 0, 1.0);
+                    break;
+                }
+                case "handstand":
+                {
+                    double sway2 = Sin(t * 2.4) * 0.09;
+                    p.Roll = F(Math.PI * Ease(_since * 1.8) + sway2); p.Y = 0.16f;
+                    Hands(ref p, -0.42, 0.92, 0.10, 0.42, 0.92, 0.10); p.FootL = F(0.06 + Sin(t * 5) * 0.06); p.FootR = F(0.06 - Sin(t * 5) * 0.06);
+                    Mouth(ref p, 0.12, 0.9, 0.25, 0, 1); p.Blush = 0.9f; p.EarL = p.EarR = 0.8f; hat = "none"; auto = null;
+                    break;
+                }
+                case "juggle":
+                {
+                    Hands(ref p, -0.50, -0.20 + Sin(t * 8) * 0.10, 0.70, 0.50, -0.20 - Sin(t * 8) * 0.10, 0.70); p.LookY = 0.9f; p.Pitch = -0.10f; Mouth(ref p, 0.11, 0.9, 0.2);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        double ph = Frac(t * 0.8 + i / 4.0), x = (ph < 0.5 ? ph * 4 - 1 : 3 - ph * 4) * 0.52;
+                        Add(6, Confetti[i], x, 0.02 + (ph < 0.5 ? 1.15 : 1.35) * 4 * Frac(ph * 2) * (1 - Frac(ph * 2)), 1.0, 0.11, 0, Ease(_blend));
+                    }
+                    break;
+                }
+                case "meditate":
+                    Eyes(ref p, 2); Mouth(ref p, 0.10, 0.8); p.Y = F(0.22 + Sin(t * 1.3) * 0.05); p.FootL = p.FootR = 0.10f; p.Glow = F(0.35 + 0.2 * Sin(t * 1.3)); p.Squash = F(1 + Sin(t * 1.3) * 0.025); p.Roll = 0;
+                    Hands(ref p, -0.74, -0.42, 0.56, 0.74, -0.42, 0.56);
+                    Orbit(6, U(Accent), 6, 0.9, 0.05, 0.15);
+                    break;
+                case "bubbles":
+                    Hands(ref p, -0.82, -0.40, 0.3, 0.30, -0.22, 0.86); Mouth(ref p, 0.045, 0, 0.32); p.LookY = 0.35f; p.LookX = 0.3f; p.Blush = 0.4f; p.Squash = F(1 + Sin(t * 2.5) * 0.02);
+                    for (int i = 0; i < 6; i++)
+                    {
+                        double ph = Frac(t * 0.28 + i / 6.0), n = i + Math.Floor(t * 0.28 + i / 6.0);
+                        Add(11, i % 2 == 0 ? 0x9FE0FFu : 0xE6C8FFu, 0.16 + ph * (0.3 + Hash(n) * 0.7) + Sin(t * 2 + i) * 0.05, -0.16 + ph * 1.25, 1.1, 0.04 + Math.Min(1, ph * 4) * (0.06 + Hash(n + 3) * 0.06), 0, (ph > 0.9 ? (1 - ph) * 10 : 1) * 0.9 * Ease(_blend));
+                    }
+                    break;
+                case "paws":
+                    // два кулачка вперёд: угадай, где монетка
+                    Hands(ref p, -0.46, -0.16 + Sin(t * 5) * 0.03, 0.98, 0.46, -0.16 - Sin(t * 5) * 0.03, 0.98); p.LookX = F(Sin(t * 1.4) * 0.6); Mouth(ref p, 0.13, 1, 0, 0, 0); p.MouthX = 0.3f; Brows(ref p, 0.2, 0.2, 0.45 + Sin(t * 4) * 0.15); p.Roll = F(Sin(t * 2.5) * 0.04);
+                    break;
+                case "coinl":
+                case "coinr":
+                {
+                    bool left = mood == "coinl";
+                    Hands(ref p, left ? -0.62 : -0.84, left ? 0.10 : -0.40, left ? 0.80 : 0.3, left ? 0.84 : 0.62, left ? -0.40 : 0.10, left ? 0.3 : 0.80);
+                    p.LookX = left ? -0.8f : 0.8f; p.LookY = 0.2f; Mouth(ref p, 0.14, 1, 0.35, 0.5); p.Prop = left ? 19 : 18; p.Blush = 0.4f;
+                    break;
+                }
+                case "rock":
+                case "scissors":
+                case "paper":
+                {
+                    double shake = _since < 0.9 ? Math.Abs(Sin(_since * 10.5)) * 0.22 : 0;
+                    Hands(ref p, -0.84, -0.36, 0.3, 0.58, -0.12 + shake, 0.80); p.LookX = 0.3f; Mouth(ref p, 0.13, 0.9, 0.15); Brows(ref p, 0.3, 0.3, 0.2);
+                    p.Prop = _since < 0.9 ? 0 : mood == "rock" ? 15 : mood == "scissors" ? 16 : 17;
+                    break;
+                }
+                case "birthday":
+                    Hands(ref p, -0.40, -0.52, 0.80, 0.40, -0.52, 0.80); p.Prop = Item(20); Eyes(ref p, 1); Mouth(ref p, 0.15, 1, 0.45, 0.6); p.Blush = 0.7f; p.Y = F(Math.Abs(Sin(t * 3)) * 0.05); p.Roll = F(Sin(t * 3) * 0.05);
+                    Rise(4, Confetti[(int)(t * 3) % 6], 5, 0.5, 0.06, 0, 1.6, 0.9, 0.6);
+                    auto = "party";
+                    break;
                 case "balloon":
                     p.Y = F(0.16 + Sin(t * 1.6) * 0.06); p.Roll = F(Sin(t * 1.1) * 0.08); p.FootL = F(-0.05 + Sin(t * 3) * 0.05); p.FootR = F(-0.05 - Sin(t * 3) * 0.05); Eyes(ref p, 1); Mouth(ref p, 0.14, 1, 0.5, 0.7); p.Blush = 0.5f;
                     Hands(ref p, -0.94, -0.02, 0.3, 0.66, 0.30, 0.40); p.Prop = Item(13);
                     break;
             }
+
+            // очки по настроению (читает, крутой) важнее выбранных
+            if (p.Glasses == 0) p.Glasses = Math.Max(0, Array.IndexOf(GlassIds, Wear.Glasses));
 
             // головной убор: выбранный вручную или по случаю
             if (hat == "auto")
@@ -607,9 +696,9 @@ namespace NIsland.Controls
         // ------------------------------------------------------------------
 
         /// <summary>Портрет в PNG: персонаж на мягком фоне в тон. Можно звать из любого потока; null — ядра нет.</summary>
-        public static byte[] Portrait(string skin, string hat, string mood, Color tint, Color accent, int size)
+        public static byte[] Portrait(string skin, string hat, string mood, Color tint, Color accent, int size, Outfit wear = null)
         {
-            var shot = Shot(skin, hat, mood, tint, accent, size);
+            var shot = Shot(skin, hat, mood, tint, accent, size, wear: wear);
             if (shot == null) return null;
             var px = new int[size * size];
             shot.CopyPixels(px, size * 4, 0);
@@ -634,14 +723,14 @@ namespace NIsland.Controls
         }
 
         /// <summary>Снимок персонажа нужного размера с прозрачным фоном; null — ядра нет.</summary>
-        public static BitmapSource Shot(string skin, string hat, string mood, Color tint, Color accent, int size, double at = 1.1, int seed = 7, bool? winter = null)
+        public static BitmapSource Shot(string skin, string hat, string mood, Color tint, Color accent, int size, double at = 1.1, int seed = 7, bool? winter = null, Outfit wear = null)
         {
-            var rig = new MascotRig(seed) { Skin = skin, Hat = hat, Tint = tint, Accent = accent, Shadow = true, Winter = winter, Level = 0.5 };
+            var rig = new MascotRig(seed) { Skin = skin, Hat = hat, Tint = tint, Accent = accent, Shadow = true, Winter = winter, Level = 0.5, Wear = wear ?? new Outfit() };
             // дойти до нужного момента мелкими шагами, чтобы уши и шапка легли на место; моргание снимку ни к чему
             rig._blinkAt = 1e9;
             for (double t = 0; t < at; t += 0.05) rig.Step(0.05, mood);
             var px = new int[size * size];
-            if (!rig.Draw(px, size, size, size * 0.27, size * 0.5, size * 0.60)) return null;
+            if (!rig.Draw(px, size, size, size * 0.27, size * 0.5, size * 0.60, out _)) return null;
             var bmp = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, px, size * 4);
             bmp.Freeze();
             return bmp;

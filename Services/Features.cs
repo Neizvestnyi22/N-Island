@@ -121,6 +121,7 @@ namespace NIsland.Services
                     var key = DateTime.Today.ToString("yyyy-MM-dd");
                     Store.Data.PomodoroDone[key] = TodayCount + 1;
                     Store.SaveData();
+                    Pet.Did("pomodoro");
                 }
                 Round++;
                 Phase = Round % Math.Max(1, S.PomoRounds) == 0 ? PomoPhase.Long : PomoPhase.Short;
@@ -151,6 +152,7 @@ namespace NIsland.Services
             Store.Data.Water.Add(new WaterEntry { Time = DateTime.Now, Ml = ml });
             LastReminder = DateTime.Now;
             Store.SaveData();
+            Pet.Did("water");
             Changed?.Invoke();
         }
 

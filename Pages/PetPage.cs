@@ -15,7 +15,7 @@ using NIsland.Services;
 namespace NIsland.Pages
 {
     /// <summary>Персонаж крупно: покрутить мышкой, покормить, поиграть, поговорить, переодеть.</summary>
-    public class PetPage : PageBase
+    public partial class PetPage : PageBase
     {
         const double StageW = 176, StageH = 150;
         readonly Mascot _pet = new() { Width = 112, Height = 112, Shadow = true, MinFps = 20, Follow = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 12) };
@@ -57,39 +57,27 @@ namespace NIsland.Pages
                 bars.Children.Add(cell);
             }
 
-            var feed = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var f in Pet.Foods)
-            {
-                var key = f.Key;
-                feed.Children.Add(Pic(key, () => Say(Pet.Feed(key)), f.Name));
-            }
+            var head = new DockPanel { LastChildFill = false, Width = 440, HorizontalAlignment = HorizontalAlignment.Left };
+            _name.MaxWidth = 120; _name.TextTrimming = TextTrimming.CharacterEllipsis;
+            head.Children.Add(UI.Row(_name, _level.M(8, 2, 0, 0)));
+            var tabs = Tabs();
+            DockPanel.SetDock(tabs, Dock.Right);
+            head.Children.Add(tabs);
+            var sayBox = new Border { Background = UI.Res("CardBrush"), CornerRadius = new CornerRadius(4, 12, 12, 12), Padding = new Thickness(10, 5, 12, 6), Child = _say, HorizontalAlignment = HorizontalAlignment.Left, MinHeight = 28, MaxWidth = 440 };
             _game = UI.Pill("Лови звёзды", StartGame, true, "15 секунд: нажимай на падающие звёзды");
             _nap = UI.Pill("Спать", () => Say(Pet.Nap()));
-            var row1 = UI.Row(feed, _game.M(4, 0, 6, 0), UI.Pill("Играть", () => Say(Pet.Play())).M(0, 0, 6, 0), _nap);
-            var row2 = UI.Row(
-                UI.Pill("Поговорить", () => { var t = Pet.Talk(); _pet.Flash(Pet.TalkMood(t), 3.5, false); Say(t); }).M(0, 0, 6, 0),
-                Pic("ball", () => { _pet.Flash("magic", 3, false); Say(Pet.Ball()); }, "Шар-предсказатель: загадай вопрос"),
-                Pic("dice", () => { _pet.Flash("curious", 2); Say(Pet.Dice()); }, "Бросить кубик"),
-                Pic("coin", () => { _pet.Flash("spin", 1.1); Say(Pet.Coin()); }, "Подбросить монетку"),
-                Pic("timer", Timer5, "Таймер на 5 минут"),
-                UI.IconBtn("\uE76B", () => Cycle(-1), 11, 26, "Другой облик").M(4, 0, 0, 0),
-                UI.IconBtn("\uE76C", () => Cycle(1), 11, 26, "Другой облик").M(0, 0, 4, 0),
-                Pic("hat", NextHat, "Другой аксессуар"),
-                UI.IconBtn("\uE722", Photo, 13, 28, "Снимок персонажа — в буфер обмена"),
-                UI.IconBtn("\uE713", () => App.ShowSettings("mascot"), 13, 28, "Настройки персонажа"));
-
-            var head = UI.Row(_name, _level.M(10, 2, 0, 0));
-            var sayBox = new Border { Background = UI.Res("CardBrush"), CornerRadius = new CornerRadius(4, 12, 12, 12), Padding = new Thickness(10, 5, 12, 6), Child = _say, HorizontalAlignment = HorizontalAlignment.Left, MinHeight = 28, MaxWidth = 420 };
-            var right = UI.Col(head, sayBox.M(0, 5, 0, 8), bars, row1.M(0, 10, 0, 0), row2.M(0, 7, 0, 0)).M(10, 0, 0, 0);
+            var right = UI.Col(head, sayBox.M(0, 5, 0, 8), bars, Body().M(0, 10, 0, 0)).M(10, 0, 0, 0);
             Content = UI.Grid("a,*").Add(_stage, right.At(0, 1));
 
-            _drop.Tick += (_, __) => Drop();
+            _drop.Tick += (_, __) => NextStar();
             Pet.Changed += () => Dispatcher.BeginInvoke(new Action(() => { if (Visible) Render(); }));
             Pet.Reacted += (m, s, bit, n) => Dispatcher.BeginInvoke(new Action(() => { if (!Visible) return; _pet.Flash(m, s, m is not ("eat" or "coffee" or "sleepy")); if (bit >= 0) _pet.Burst(bit, n, bit == 0 ? 0xFF375Fu : bit == 1 ? 0xFFD60Au : 0); }));
+            Pet.News += t => Dispatcher.BeginInvoke(new Action(() => { if (Visible) { Say(t); _pet.Burst(1, 14, 0xFFD60A); } }));
             this.Live(TimeSpan.FromSeconds(1), () => { Second(); return System.Threading.Tasks.Task.CompletedTask; });
         }
 
         public override double ExtraWidth => 110;
+        public override double ExtraHeight => 14;
 
         public override void OnShown()
         {
@@ -97,9 +85,11 @@ namespace NIsland.Pages
             Render();
             _pet.Flash(Pet.Hungry ? "hungry" : "wave", 2.4, false);
             Say(Pet.Hungry ? "Я бы чего-нибудь съел…" : Pet.Talk());
+            Pet.Visit();
+            if (Pet.Birthday) { _pet.Flash("birthday", 8, false); Say("У меня сегодня день рождения!"); }
         }
 
-        public override void OnHidden() => EndGame(false);
+        public override void OnHidden() { EndGame(false); StopRps(); Pet.PawStop(); Show("care"); }
 
         static Button Pic(string icon, Action click, string tip)
         {
@@ -142,7 +132,7 @@ namespace NIsland.Pages
         {
             var isl = App.Island;
             _pet.Skin = S.Mascot == "none" ? "blob" : S.Mascot;
-            _pet.Hat = S.MascotHat; _pet.Flat = S.MascotFlat; _pet.Items = S.MascotItems; _pet.Speed = Math.Clamp(S.MascotSpeed, 50, 200) / 100.0;
+            _pet.Hat = S.MascotHat; _pet.Wear = Outfit.Of(S); _pet.Nature = S.MascotNature; _pet.Flat = S.MascotFlat; _pet.Items = S.MascotItems; _pet.Speed = Math.Clamp(S.MascotSpeed, 50, 200) / 100.0;
             isl?.PaintMascot(_pet);
             var mood = isl?.MascotState ?? "idle";
             _pet.Mood = _left > 0 ? "curious" : Pet.Napping ? "sleep" : mood is "sleep" ? "sleepy" : mood;
@@ -163,6 +153,7 @@ namespace NIsland.Pages
                 _fill[i].Opacity = S.PetCare && v[i] < 22 ? 0.65 : 1;
             }
             _nap.Content = Pet.Napping ? "Разбудить" : "Спать";
+            RenderTabs();
         }
 
         // ---- повернуть и погладить ----
@@ -197,7 +188,8 @@ namespace NIsland.Pages
             _stage.ReleaseMouseCapture();
             if (!_moved)
             {
-                if (e.ClickCount >= 2) _pet.DoublePoke(); else Say(Pet.Stroke());
+                if (Pet.PawWaiting) PickPaw(e.GetPosition(_stage).X < StageW / 2);
+                else if (e.ClickCount >= 2) _pet.DoublePoke(); else Say(Pet.Stroke());
             }
             else if (Math.Abs(_turn) > Math.PI * 3) { _pet.Flash("dizzy", 2.5, false); Say("Ой, голова кружится!"); }
             e.Handled = true;
@@ -214,10 +206,10 @@ namespace NIsland.Pages
             Say("Лови!");
             _drop.Start();
             Mirror();
-            Drop();
+            NextStar();
         }
 
-        void Drop()
+        void NextStar()
         {
             if (_left <= 0) { if (_sky.Children.Count == 0) EndGame(true); return; }
             _left--;
@@ -260,29 +252,9 @@ namespace NIsland.Pages
             _pet.Flash("guard", 2.4, false);
         }
 
-        void Cycle(int d)
-        {
-            var k = Mascot.Skins;
-            int i = Array.FindIndex(k, x => x.Key == S.Mascot);
-            S.Mascot = k[((i < 0 ? 0 : i + d) % k.Length + k.Length) % k.Length].Key;
-            _pet.Flash("spin", 1.0);
-            Render();
-            Say(Mascot.Skins.First(x => x.Key == S.Mascot).Name);
-        }
-
-        void NextHat()
-        {
-            var k = Mascot.Hats;
-            int i = Array.FindIndex(k, x => x.Key == S.MascotHat);
-            S.MascotHat = k[(i + 1) % k.Length].Key;
-            _pet.Flash("proud", 1.8);
-            Render();
-            Say(k[(i + 1) % k.Length].Name);
-        }
-
         void Photo()
         {
-            var shot = MascotRig.Shot(_pet.Skin, S.MascotHat, "happy", _pet.Tint, _pet.Accent, 512);
+            var shot = MascotRig.Shot(_pet.Skin, S.MascotHat, "happy", _pet.Tint, _pet.Accent, 512, wear: Outfit.Of(S));
             if (shot == null) { Say("Снимок доступен только объёмному персонажу."); return; }
             try
             {
@@ -301,6 +273,7 @@ namespace NIsland.Pages
                 Clipboard.SetDataObject(d, true);
                 _pet.Flash("photo", 2.2, false);
                 Say("Снимок в буфере обмена — вставь куда угодно.");
+                Pet.Did("photo");
             }
             catch (Exception e) when (e is System.Runtime.InteropServices.ExternalException or IOException) { Say("Буфер обмена занят другой программой."); }
         }

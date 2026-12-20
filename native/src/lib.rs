@@ -23,7 +23,7 @@ mod viz;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Меняется вместе с сигнатурами: C# сверяет и не пользуется ядром от другой версии.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 4;
 
 fn guard(f: impl FnOnce() -> bool) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(false) as i32
@@ -185,6 +185,15 @@ pub unsafe extern "C" fn ni_mascot(px: *mut u32, w: i32, h: i32, pose: *const ma
         let (Some(px), Some(pose)) = (unsafe { view_mut(px, n) }, unsafe { load(pose) }) else { return false };
         let bits = if count == 0 { &[][..] } else { let Some(b) = (unsafe { view(bits, count as usize) }) else { return false }; b };
         mascot::draw(px, w, h, &pose, bits)
+    })
+}
+
+/// 1 — новая поза нарисуется так же, как уже нарисованная: кадр можно не считать.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_mascot_same(drawn: *const mascot::Pose, next: *const mascot::Pose) -> i32 {
+    guard(|| {
+        let (Some(a), Some(b)) = (unsafe { load(drawn) }, unsafe { load(next) }) else { return false };
+        mascot::same(&a, &b)
     })
 }
 

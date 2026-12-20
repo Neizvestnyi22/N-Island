@@ -220,7 +220,7 @@ $('v').onclick=function(){ask('poke')};document.querySelectorAll('button').forEa
             if (!Controls.Mascot.Skins.Any(k => k.Key == skin)) skin = "blob";
             hat ??= st.MascotHat ?? "auto";
             // в 4 КБ помещается только прежний плоский набор: новые облики, шапки и эмоции — ближайшие из него
-            skin = Controls.Mascot.OldSkin(skin); hat = Controls.Mascot.OldHat(hat);
+            skin = Controls.Mascot.OldSkin(skin); hat = Controls.Mascot.FlatHat(hat, st.MascotGlasses);
             var hats = hat == "auto" ? new[] { "headphones", "party" } : new[] { hat == "santa" ? "party" : hat };
             var moods = new HashSet<string>(PetMoods);
             try { mood ??= App.Island?.MascotMood; } catch { }
@@ -269,7 +269,7 @@ $('v').onclick=function(){ask('poke')};document.querySelectorAll('button').forEa
             var d = new Dictionary<string, object>
             {
                 ["m"] = Controls.Mascot.OldMood(mood ?? App.Island?.MascotMood ?? "happy"),
-                ["k"] = Controls.Mascot.OldSkin(s.Mascot ?? "blob"), ["h"] = Controls.Mascot.OldHat(s.MascotHat ?? "auto"),
+                ["k"] = Controls.Mascot.OldSkin(s.Mascot ?? "blob"), ["h"] = Controls.Mascot.FlatHat(s.MascotHat ?? "auto", s.MascotGlasses),
                 ["n"] = Pet.Name + " · " + Cut(Environment.MachineName, 16),
                 ["c"] = tint,
             };

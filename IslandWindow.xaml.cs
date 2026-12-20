@@ -1701,6 +1701,11 @@ namespace NIsland
                 case nameof(Settings.MascotColor):
                 case nameof(Settings.MascotMoods):
                 case nameof(Settings.MascotHat):
+                case nameof(Settings.MascotPattern):
+                case nameof(Settings.MascotPatternColor):
+                case nameof(Settings.MascotGlasses):
+                case nameof(Settings.MascotNeck):
+                case nameof(Settings.MascotNature):
                 case nameof(Settings.MascotSize):
                 case nameof(Settings.MascotSpeed):
                 case nameof(Settings.MascotIdle):

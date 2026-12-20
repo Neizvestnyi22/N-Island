@@ -190,7 +190,7 @@ namespace NIsland.Pages
             {
                 var item = t;
                 var chk = new CheckBox { Style = UI.St("RoundCheck"), IsChecked = t.Done, VerticalAlignment = VerticalAlignment.Center };
-                chk.Click += (_, __) => { item.Done = chk.IsChecked == true; Store.SaveData(); Render(); };
+                chk.Click += (_, __) => { item.Done = chk.IsChecked == true; Store.SaveData(); if (item.Done) Pet.Did("todo"); Render(); };
                 var text = UI.Text(t.Text, 13, false, t.Done ? UI.Faint : Brushes.White);
                 if (t.Done) text.TextDecorations = TextDecorations.Strikethrough;
                 var del = UI.IconBtn("", () => { Store.Data.Todos.Remove(item); Store.SaveData(); Render(); }, 11, 24, "Удалить");

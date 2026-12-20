@@ -54,6 +54,8 @@ pub struct Pose {
     pub lx: f32, pub ly: f32, pub lz: f32, pub rx: f32, pub ry: f32, pub rz: f32,
     pub foot_l: f32, pub foot_r: f32, pub ear_l: f32, pub ear_r: f32, pub tail: f32, pub hat_y: f32,
     pub shadow: f32, pub scarf: f32,
+    /// Узор на шёрстке и его цвет; украшение на шее.
+    pub pattern: i32, pub tint2: u32, pub neck: i32,
 }
 
 /// Летающий значок: вид, цвет, место, размер, поворот, непрозрачность.
@@ -74,6 +76,11 @@ pub mod skin {
     pub const DINO: i32 = 7;
     pub const PENGUIN: i32 = 8;
     pub const ALIEN: i32 = 9;
+    pub const FROG: i32 = 10;
+    pub const BEAR: i32 = 11;
+    pub const UNICORN: i32 = 12;
+    pub const AXOLOTL: i32 = 13;
+    pub const OWL: i32 = 14;
 }
 
 // ---------------------------------------------------------------- тела
@@ -92,13 +99,15 @@ struct Part {
     a: V, round: f32,
     col: V, spec: f32, gloss: f32, emit: f32, metal: f32, stripe: V,
     // границы: центр в модели и его место в мире, радиус, круг на экране
-    bc: V, br: f32, sx: f32, sy: f32, sr: f32, wc: V,
+    bc: V, br: f32, sx: f32, sy: f32, sr: f32, wc: V, wr: f32,
+    // посчитанное заранее из размеров: деления, корни и синусы на каждом шаге луча не нужны
+    k1: V, k2: V,
 }
 
 impl Part {
     fn new(kind: Kind, pos: V, a: V, col: V) -> Part {
         Part { kind, blend: 0.0, cast: false, body: false, pos, ax: V(1.0, 0.0, 0.0), ay: V(0.0, 1.0, 0.0), az: V(0.0, 0.0, 1.0), a, round: 0.0,
-            col, spec: 0.35, gloss: 40.0, emit: 0.0, metal: 0.0, stripe: col, bc: pos, br: 0.0, sx: 0.0, sy: 0.0, sr: 0.0, wc: V::default() }
+            col, spec: 0.35, gloss: 40.0, emit: 0.0, metal: 0.0, stripe: col, bc: pos, br: 0.0, sx: 0.0, sy: 0.0, sr: 0.0, wc: V::default(), wr: 0.0, k1: V::default(), k2: V::default() }
     }
     fn ell(pos: V, r: V, col: V) -> Part { Part::new(Kind::Ell, pos, r, col) }
     fn ball(pos: V, r: f32, col: V) -> Part { Part::new(Kind::Ell, pos, V(r, r, r), col) }
@@ -140,6 +149,17 @@ impl Part {
             Kind::Cyl => (self.pos, hyp(a.0, a.1) + self.round),
             Kind::Ghost => (self.pos, 1.12),
         };
+        let one = V(1.0, 1.0, 1.0);
+        match self.kind {
+            Kind::Ell | Kind::Dome => (self.k1, self.k2) = (one.over(a), one.over(a * a)),
+            Kind::Cone => {
+                let b = ((a.0 - a.2) / a.1).clamp(-0.999, 0.999);
+                let c = (1.0 - b * b).sqrt();
+                self.k1 = V(b, c, c * a.1);
+            }
+            Kind::Ring => { let (s, c) = a.2.sin_cos(); self.k1 = V(s, c, 0.0); }
+            _ => {}
+        }
     }
 
     /// Расстояние до поверхности (чуть меньше настоящего — луч не перешагнёт).
@@ -150,31 +170,30 @@ impl Part {
         let a = self.a;
         match self.kind {
             Kind::Ell => {
-                let k0 = l.over(a).len();
-                let k1 = l.over(a * a).len();
+                let k0 = (l * self.k1).len();
+                let k1 = (l * self.k2).len();
                 if k1 < 1e-6 { -a.0.min(a.1).min(a.2) } else { k0 * (k0 - 1.0) / k1 }
             }
             Kind::Dome => {
                 // купол зонта: верх эллипсоида, полый снизу
-                let k0 = l.over(a).len();
-                let k1 = l.over(a * a).len().max(1e-6);
+                let k0 = (l * self.k1).len();
+                let k1 = (l * self.k2).len().max(1e-6);
                 let d = k0 * (k0 - 1.0) / k1;
                 (d.abs() - 0.02).max(-l.1) * 0.9
             }
             Kind::Cone => {
                 let (r1, h, r2) = (a.0, a.1, a.2);
-                let b = ((r1 - r2) / h).clamp(-0.999, 0.999);
-                let c = (1.0 - b * b).sqrt();
+                let V(b, c, ch) = self.k1;
                 let x = hyp(l.0, l.2);
                 let k = -x * b + l.1 * c;
-                if k < 0.0 { hyp(x, l.1) - r1 } else if k > c * h { hyp(x, l.1 - h) - r2 } else { x * c + l.1 * b - r1 }
+                if k < 0.0 { hyp(x, l.1) - r1 } else if k > ch { hyp(x, l.1 - h) - r2 } else { x * c + l.1 * b - r1 }
             }
             Kind::Box => {
                 let d = V(l.0.abs() - a.0, l.1.abs() - a.1, l.2.abs() - a.2);
                 V(d.0.max(0.0), d.1.max(0.0), d.2.max(0.0)).len() + d.0.max(d.1).max(d.2).min(0.0) - self.round
             }
             Kind::Ring => {
-                let (s, c) = a.2.sin_cos();
+                let V(s, c, _) = self.k1;
                 let x = l.0.abs();
                 let k = if c * x > s * l.1 { x * s + l.1 * c } else { hyp(x, l.1) };
                 (l.dot(l) + a.0 * a.0 - 2.0 * a.0 * k).max(0.0).sqrt() - a.1
@@ -198,6 +217,29 @@ impl Part {
     }
 }
 
+impl Part {
+    /// Куда смотрит поверхность тела у точки `p`. Эллипсоид и лапа — по формуле, остальное — по четырём точкам рядом.
+    fn slope(&self, p: V, time: f32, h: f32) -> V {
+        let q = p - self.pos;
+        let l = V(self.ax.dot(q), self.ay.dot(q), self.az.dot(q));
+        let l = match self.kind {
+            Kind::Ell => l * self.k2,
+            Kind::Cone => {
+                let V(b, c, ch) = self.k1;
+                let x = hyp(l.0, l.2);
+                let k = -x * b + l.1 * c;
+                if k < 0.0 { l } else if k > ch { V(l.0, l.1 - self.a.1, l.2) } else { let r = c / x.max(1e-6); V(l.0 * r, b, l.2 * r) }
+            }
+            _ => {
+                let mut g = V::default();
+                for e in [V(1.0, -1.0, -1.0), V(-1.0, -1.0, 1.0), V(-1.0, 1.0, -1.0), V(1.0, 1.0, 1.0)] { g += e * self.dist(p + e * h, time); }
+                return g.norm();
+            }
+        };
+        (self.ax * l.0 + self.ay * l.1 + self.az * l.2).norm()
+    }
+}
+
 fn turn(v: V, x: f32, y: f32, z: f32) -> V {
     let (s, c) = x.sin_cos();
     let v = V(v.0, v.1 * c - v.2 * s, v.1 * s + v.2 * c);
@@ -215,7 +257,7 @@ const BLACK: V = V(0.02, 0.02, 0.026);
 const GOLD: V = V(1.0, 0.62, 0.10);
 const STEEL: V = V(0.62, 0.64, 0.70);
 
-struct Scene { parts: Vec<Part>, base: V, r: [V; 3], t: V, s: V, smin: f32, px: f32, pose: Pose }
+struct Scene { parts: Vec<Part>, base: V, second: V, r: [V; 3], t: V, s: V, smin: f32, px: f32, pose: Pose }
 
 fn build(p: &Pose) -> Scene {
     use skin::*;
@@ -227,9 +269,10 @@ fn build(p: &Pose) -> Scene {
         PANDA => WHITE.mix(tint, 0.08),
         ROBOT => tint.mix(V(0.75, 0.78, 0.85), 0.35),
         PENGUIN => tint * 0.35 + V(0.01, 0.012, 0.02),
+        UNICORN => WHITE.mix(tint, 0.22),
         _ => tint,
     };
-    let foot_col = match sk { PANDA => BLACK, ROBOT => V(0.28, 0.3, 0.36), PENGUIN => V(0.95, 0.38, 0.04), _ => base * 0.72 };
+    let foot_col = match sk { PANDA => BLACK, ROBOT => V(0.28, 0.3, 0.36), PENGUIN => V(0.95, 0.38, 0.04), OWL => V(0.95, 0.45, 0.08), UNICORN => tint * 0.8, _ => base * 0.72 };
     let limb_col = match sk { PANDA => BLACK, ROBOT => V(0.28, 0.3, 0.36), _ => base };
     let mut v: Vec<Part> = Vec::with_capacity(40);
     let body_spec = if sk == ROBOT { 0.9 } else { 0.55 };
@@ -245,7 +288,7 @@ fn build(p: &Pose) -> Scene {
     for side in [-1.0f32, 1.0] {
         let hand = if side < 0.0 { V(p.lx, p.ly, p.lz) } else { V(p.rx, p.ry, p.rz) };
         let shoulder = V(side * 0.70, -0.10, 0.12);
-        if sk == PENGUIN {
+        if matches!(sk, PENGUIN | OWL) {
             let d = hand - shoulder;
             v.push(Part::ell(shoulder + d * 0.55, V(0.13, 0.30, 0.20), base).along(-d).soft(0.08).shine(0.5, 40.0));
         } else {
@@ -253,8 +296,8 @@ fn build(p: &Pose) -> Scene {
         }
         if sk != GHOST {
             let lift = if side < 0.0 { p.foot_l } else { p.foot_r };
-            let r = match sk { PENGUIN => V(0.25, 0.09, 0.30), BUNNY => V(0.21, 0.13, 0.34), _ => V(0.21, 0.135, 0.27) };
-            let soft = if matches!(sk, PENGUIN | ROBOT | PANDA) { 0.02 } else { 0.09 };
+            let r = match sk { PENGUIN => V(0.25, 0.09, 0.30), OWL => V(0.19, 0.10, 0.27), FROG => V(0.29, 0.10, 0.32), BUNNY => V(0.21, 0.13, 0.34), _ => V(0.21, 0.135, 0.27) };
+            let soft = if matches!(sk, PENGUIN | ROBOT | PANDA | OWL | UNICORN) { 0.02 } else { 0.09 };
             v.push(Part::ell(V(side * 0.36, -0.73 + lift, 0.20 + lift * 0.3), r, foot_col).soft(soft).shine(0.45, 36.0));
         }
     }
@@ -314,6 +357,62 @@ fn build(p: &Pose) -> Scene {
             let sway = (p.time * 1.7).sin() * 0.12 + p.tail * 0.3;
             v.push(Part::limb(V(0.3, -0.5, -0.45), V(1.12 + sway, -0.62, -0.5), 0.26, 0.05, base).soft(0.2).shine(0.5, 40.0));
         }
+        FROG => {
+            // глаза-бугры на макушке: лицо рисуется и на них
+            for side in [-1.0f32, 1.0] {
+                v.push(Part { body: true, ..Part::ball(V(side * FROG_X, 0.60, 0.26), 0.27, base).soft(0.12).shine(body_spec, 46.0) });
+            }
+        }
+        BEAR => {
+            for (side, droop) in ears {
+                let o = V(side * (0.54 + droop * 0.06), 0.60 - droop * 0.14, -0.02);
+                v.push(Part::ell(o, V(0.23, 0.23, 0.14), base).soft(0.05).shine(0.35, 30.0));
+                v.push(Part::ell(o + V(0.0, -0.01, 0.10), V(0.13, 0.13, 0.07), base.mix(WHITE, 0.45)).soft(0.015).shine(0.15, 20.0));
+            }
+            v.push(Part::ball(V(0.0, -0.46, -0.72), 0.16, base).soft(0.06));
+        }
+        UNICORN => {
+            let rainbow = [0xFF6B9B, 0xFFB340, 0xFFE27A, 0x6BE39A, 0x6BC4FF, 0xB08CFF];
+            for (side, droop) in ears {
+                let at = V(side * 0.46, 0.56, 0.02);
+                let tip = at + turn(V(0.0, 0.34, 0.0), -droop * 0.4, 0.0, -side * (0.30 + droop * 0.9));
+                v.push(Part::limb(at, tip, 0.15, 0.04, base).soft(0.06).shine(0.4, 36.0));
+            }
+            if p.hat == 0 {
+                v.push(Part::limb(V(0.0, 0.70, 0.26), V(0.0, 1.22, 0.46), 0.115, 0.02, GOLD).stripes(V(1.0, 0.85, 0.45)).shine(1.0, 60.0).cast());
+            }
+            // грива — от чёлки к спине, хвост — тех же цветов
+            let w = (p.time * 1.6).sin() * 0.03 + p.tail * 0.06;
+            for (i, c) in rainbow.iter().enumerate() {
+                let a = -0.28 + i as f32 * 0.44;
+                if i < 2 && p.hat != 0 { continue; }
+                v.push(Part::ball(V(0.14 * (1.0 - i as f32 * 0.1) + w, 0.80 * a.cos(), -0.78 * a.sin()), 0.20, lin(*c)).soft(0.04).shine(0.4, 30.0));
+            }
+            let sway = (p.time * 1.8).sin() * 0.12 + p.tail * 0.3;
+            for (i, c) in [0xFF6B9B, 0x6BE39A, 0xB08CFF].iter().enumerate() {
+                let y = i as f32 * 0.13;
+                v.push(Part::limb(V(0.46, -0.36 - y * 0.4, -0.44), V(1.04 + sway - y * 0.3, -0.18 - y, -0.40), 0.10, 0.07, lin(*c)).soft(0.05).shine(0.4, 30.0));
+            }
+        }
+        AXOLOTL => {
+            // по три «пёрышка» жабр с каждой стороны
+            let gill = base.mix(lin(0xFF3B6B), 0.62) * 0.9;
+            for (side, droop) in ears {
+                for i in 0..3 {
+                    let a = 0.75 - i as f32 * 0.55 - droop * 0.35 + (p.time * 1.7 + i as f32 * 0.8).sin() * 0.06;
+                    let from = V(side * 0.70, 0.30 - i as f32 * 0.17, -0.05);
+                    v.push(Part::limb(from, from + V(side * a.cos() * 0.42, a.sin() * 0.42, -0.04), 0.085, 0.05, gill).soft(0.05).shine(0.45, 36.0));
+                }
+            }
+            let sway = (p.time * 1.5).sin() * 0.14 + p.tail * 0.3;
+            v.push(Part::limb(V(0.3, -0.5, -0.45), V(1.08 + sway, -0.50, -0.5), 0.22, 0.06, base).soft(0.2).shine(0.5, 40.0));
+        }
+        OWL => {
+            for (side, droop) in ears {
+                let at = V(side * 0.46, 0.58, 0.06);
+                v.push(Part::limb(at, at + turn(V(0.0, 0.32, 0.0), 0.0, 0.0, -side * (0.55 + droop * 0.8)), 0.16, 0.03, base * 0.75).soft(0.10).shine(0.35, 30.0));
+            }
+        }
         ALIEN => {
             for side in [-1.0f32, 1.0] {
                 let w = (p.time * 2.4 + side).sin() * 0.05;
@@ -340,8 +439,9 @@ fn build(p: &Pose) -> Scene {
     match sk {
         CAT => v.push(Part::ell(nose(-0.075, 0.735), V(0.062, 0.044, 0.045), V(0.80, 0.20, 0.26)).shine(0.9, 60.0)),
         BUNNY => v.push(Part::ell(nose(-0.075, 0.735), V(0.055, 0.042, 0.04), V(0.85, 0.25, 0.32)).shine(0.8, 60.0)),
-        PANDA | FOX => v.push(Part::ell(nose(-0.085, 0.745), V(0.085, 0.058, 0.055), DARK).shine(1.0, 70.0)),
+        PANDA | FOX | BEAR => v.push(Part::ell(nose(-0.085, 0.745), V(0.085, 0.058, 0.055), DARK).shine(1.0, 70.0)),
         PENGUIN => v.push(Part::ell(nose(-0.11, 0.75), V(0.12, 0.06, 0.15), V(0.95, 0.40, 0.04)).shine(0.6, 50.0)),
+        OWL => v.push(Part::limb(nose(-0.01, 0.74), nose(-0.15, 0.84), 0.075, 0.03, V(0.95, 0.45, 0.06)).shine(0.6, 50.0)),
         _ => {}
     }
     if p.scarf > 0.01 {
@@ -349,6 +449,7 @@ fn build(p: &Pose) -> Scene {
         v.push(Part::ring(V(0.0, -0.44, 0.0), 0.70, 0.115, PI, c).rot(PI / 2.0, 0.0, 0.0).stripes(WHITE).shine(0.1, 12.0));
         v.push(Part::limb(V(0.34, -0.46, 0.64), V(0.42, -0.80, 0.70), 0.10, 0.12, c).stripes(WHITE).shine(0.1, 12.0));
     }
+    neck(&mut v, p, acc);
     hat(&mut v, p, acc);
     glasses(&mut v, p);
     prop(&mut v, p, acc);
@@ -372,14 +473,22 @@ fn build(p: &Pose) -> Scene {
         q.wc = r[0] * m.0 + r[1] * m.1 + r[2] * m.2 + t;
         let f = CAM / (CAM - q.wc.2);
         (q.sx, q.sy) = (q.wc.0 * f, q.wc.1 * f);
+        q.wr = (q.br * big + q.blend * 0.35) * 1.02 + 0.005;
         q.sr = (q.br * big + q.blend * 0.35) * f * 1.04 + 0.01;
     }
-    Scene { parts: v, base, r, t, s, smin: s.0.min(s.1), px: 1.0 / p.scale, pose: *p }
+    let second = lin(p.tint2);
+    if matches!(p.pattern, 4..=6) {
+        // переливы идут по всему телу: уши, лапы и хвост — того же оттенка, что бок рядом с ними
+        for q in v.iter_mut().filter(|q| !q.body && q.col == base && q.stripe == q.col) { q.col = wash(p.pattern, q.bc, base, second); q.stripe = q.col; }
+    }
+    Scene { parts: v, base, second, r, t, s, smin: s.0.min(s.1), px: 1.0 / p.scale, pose: *p }
 }
 
 fn hat(v: &mut Vec<Part>, p: &Pose, acc: V) {
-    let y = 0.66 + p.hat_y + match p.skin { skin::ROBOT => 0.05, skin::PENGUIN => 0.08, _ => 0.0 };
-    let at = |x: f32, dy: f32, z: f32| V(x, y + dy, z);
+    let y = 0.66 + p.hat_y + match p.skin { skin::ROBOT => 0.05, skin::PENGUIN => 0.08, skin::FROG => 0.13, _ => 0.0 };
+    // у лягушонка спереди глаза — шапка сидит за ними
+    let back = if p.skin == skin::FROG && !matches!(p.hat, 3 | 7) { -0.26 } else { 0.0 };
+    let at = |x: f32, dy: f32, z: f32| V(x, y + dy, z + back);
     let sway = (p.time * 2.3).sin() * 0.05 - p.roll * 0.35;
     let flat = |q: Part| q.rot(PI / 2.0, 0.0, 0.0);
     match p.hat {
@@ -487,21 +596,120 @@ fn hat(v: &mut Vec<Part>, p: &Pose, acc: V) {
                 v.push(Part::ell(at(0.0, 0.44, 0.0) + turn(V(0.20, 0.0, 0.0), 0.0, a, 0.0), V(0.20, 0.02, 0.075), lin(0xFF453A)).rot(0.25, a, 0.0));
             }
         }
+        14 => {
+            // шлем викинга с рогами
+            v.push(Part::ell(at(0.0, -0.12, -0.02), V(0.62, 0.46, 0.60), STEEL).metal().cast());
+            v.push(flat(Part::ring(at(0.0, 0.0, -0.02), 0.57, 0.06, PI, GOLD)).metal());
+            for s in [-1.0f32, 1.0] {
+                let a = at(s * 0.52, 0.10, 0.0);
+                let b = a + V(s * 0.30, 0.10, 0.04);
+                v.push(Part::limb(a, b, 0.12, 0.095, V(0.92, 0.84, 0.66)).shine(0.6, 40.0));
+                v.push(Part::limb(b, b + V(s * 0.06, 0.34, 0.04), 0.095, 0.02, V(0.92, 0.84, 0.66)).shine(0.6, 40.0));
+            }
+        }
+        15 => {
+            // ковбойская шляпа
+            let c = lin(0x9A5B2E);
+            v.push(Part::ell(at(0.0, 0.05, 0.0), V(0.84, 0.05, 0.60), c).shine(0.2, 18.0).cast());
+            for s in [-1.0f32, 1.0] {
+                v.push(Part::limb(at(s * 0.74, 0.10, -0.22), at(s * 0.74, 0.10, 0.22), 0.07, 0.07, c).soft(0.02).shine(0.2, 18.0));
+                v.push(Part::limb(at(s * 0.10, 0.12, 0.0), at(s * 0.12, 0.40, 0.0), 0.30, 0.15, c).shine(0.2, 18.0));
+            }
+            v.push(flat(Part::ring(at(0.0, 0.11, 0.0), 0.38, 0.045, PI, lin(0x3A2012))).shine(0.4, 30.0));
+        }
+        16 => {
+            // цилиндр
+            let c = V(0.025, 0.025, 0.035);
+            v.push(Part::cyl(at(0.0, 0.05, 0.0), 0.60, 0.01, 0.03, c).shine(0.8, 50.0).cast());
+            v.push(Part::cyl(at(0.0, 0.36, 0.0), 0.36, 0.28, 0.03, c).shine(0.8, 50.0));
+            v.push(Part::cyl(at(0.0, 0.16, 0.0), 0.372, 0.05, 0.03, acc).shine(0.5, 36.0));
+        }
+        17 => {
+            // вязаная шапка с помпоном
+            let c = acc.mix(lin(0x3C64C8), 0.35);
+            v.push(Part::ell(at(0.0, -0.06, -0.02), V(0.62, 0.50, 0.60), c).stripes(c.mix(WHITE, 0.35)).shine(0.05, 8.0).cast());
+            v.push(flat(Part::ring(at(0.0, 0.02, -0.02), 0.54, 0.10, PI, WHITE.mix(c, 0.12))).shine(0.05, 8.0));
+            v.push(Part::ball(at(sway * 0.4, 0.50, 0.0), 0.16, WHITE).shine(0.05, 8.0));
+        }
+        18 => {
+            // росток
+            let c = lin(0x4CC25A);
+            let top = at(sway * 0.8, 0.40, 0.0);
+            v.push(Part::limb(at(0.0, 0.04, 0.0), top, 0.04, 0.03, c * 0.8).shine(0.4, 30.0));
+            for s in [-1.0f32, 1.0] {
+                v.push(Part::ell(top + V(s * 0.20, 0.07, 0.02), V(0.21, 0.035, 0.11), c).rot(0.35, 0.0, s * (0.42 + sway)).shine(0.5, 36.0).cast());
+            }
+        }
         _ => {}
+    }
+}
+
+/// Украшение на шее.
+fn neck(v: &mut Vec<Part>, p: &Pose, acc: V) {
+    let flat = |q: Part| q.rot(PI / 2.0, 0.0, 0.0);
+    if p.neck == 4 {
+        // плащ за спиной, развевается
+        let w = (p.time * 2.2).sin() * 0.05 + p.tail * 0.12;
+        for i in 0..7 {
+            let k = (i as f32 - 3.0) / 3.0;
+            let wave = (p.time * 2.2 + i as f32 * 0.9).sin() * 0.05;
+            let (a, b) = (k * 1.05, k * 0.95);
+            let c = if i % 2 == 0 { acc } else { acc * 0.78 };
+            v.push(Part::limb(V(a.sin() * 0.66, 0.06, -a.cos() * 0.66), V(b.sin() * 1.02 + w, -0.74, -b.cos() * 0.98 + wave - 0.05), 0.10, 0.19, c).shine(0.3, 24.0));
+        }
+        v.push(Part::ring(V(0.0, 0.02, 0.0), 0.74, 0.045, 2.2, lin(0xFFD60A)).rot(-PI / 2.0, 0.0, 0.0).shine(0.8, 50.0));
+    }
+    // шарф важнее: вдвоём на одной шее тесно
+    if p.neck == 0 || p.neck == 4 || p.scarf > 0.01 { return; }
+    let o = V(0.0, -0.43, 0.74);
+    match p.neck {
+        1 => {
+            // бабочка
+            for s in [-1.0f32, 1.0] { v.push(Part::limb(o, o + V(s * 0.23, 0.0, -0.03), 0.05, 0.12, acc).shine(0.5, 36.0)); }
+            v.push(Part::ball(o + V(0.0, 0.0, 0.04), 0.07, acc * 0.7).shine(0.5, 36.0));
+        }
+        2 => {
+            // медаль на ленте
+            for s in [-1.0f32, 1.0] { v.push(Part::limb(V(s * 0.34, -0.22, 0.68), V(0.0, -0.46, 0.79), 0.035, 0.035, if s < 0.0 { lin(0x0A84FF) } else { lin(0xFF453A) }).shine(0.2, 18.0)); }
+            v.push(Part::cyl(V(0.0, -0.56, 0.80), 0.135, 0.015, 0.025, GOLD).rot(PI / 2.0 + 0.25, 0.0, 0.0).metal());
+            v.push(Part::cyl(V(0.0, -0.56, 0.825), 0.075, 0.015, 0.02, GOLD.mix(WHITE, 0.4)).rot(PI / 2.0 + 0.25, 0.0, 0.0).metal());
+        }
+        _ => {
+            // ошейник с бубенчиком
+            v.push(flat(Part::ring(V(0.0, -0.42, 0.0), 0.715, 0.05, PI, lin(0xE0334A))).shine(0.5, 36.0));
+            v.push(Part::ball(V(0.0, -0.52, 0.78), 0.10, GOLD).metal());
+        }
     }
 }
 
 fn glasses(v: &mut Vec<Part>, p: &Pose) {
     if p.glasses == 0 { return; }
     let z = 0.70;
-    let (x, y) = (p.look_x * 0.05, EYE_Y + p.look_y * 0.04);
+    let (ex, ey, er) = eyes(p.skin);
+    let z = if p.skin == skin::FROG { 0.46 } else { z };
+    let (x, y) = (p.look_x * 0.05, ey + p.look_y * 0.04);
     let c = V(0.02, 0.02, 0.028);
+    if p.glasses == 5 {
+        // монокль на цепочке
+        let o = V(ex + x, y, z + 0.06);
+        v.push(Part::ring(o, 0.235 * er, 0.03, PI, GOLD).rot(0.0, 0.30, 0.0).metal());
+        v.push(Part::limb(o + V(0.14, -0.18, 0.0), V(0.62, y - 0.52, 0.50), 0.014, 0.014, GOLD).metal());
+        return;
+    }
     for s in [-1.0f32, 1.0] {
-        let o = V(s * EYE_X + x, y, z - 0.02);
-        if p.glasses == 2 {
+        let o = V(s * ex + x, y, z - 0.02);
+        if p.glasses == 3 {
+            // сердечки: две дольки и остриё
+            let c = lin(0xFF2D6B);
+            for k in [-1.0f32, 1.0] { v.push(Part::limb(o + V(k * 0.085, 0.055, 0.07), o + V(0.0, -0.13, 0.07), 0.115, 0.03, c).shine(1.6, 110.0).cast()); }
+        } else if p.glasses == 4 {
+            // кино: красное и синее стекло в белой оправе
+            v.push(Part::cube(o + V(0.0, 0.0, 0.05), V(0.21, 0.15, 0.012), 0.04, V(0.85, 0.85, 0.88)).rot(0.0, s * 0.30, 0.0).shine(0.3, 24.0).cast());
+            v.push(Part::cube(o + V(0.0, 0.0, 0.075), V(0.17, 0.11, 0.012), 0.035, lin(if s < 0.0 { 0xFF2A2A } else { 0x1E6BFF })).rot(0.0, s * 0.30, 0.0).shine(1.6, 110.0));
+        } else if p.glasses == 2 {
             v.push(Part::cube(o + V(0.0, -0.01, 0.06), V(0.19, 0.11, 0.015), 0.055, c).rot(0.0, s * 0.30, -s * 0.05).shine(1.6, 110.0).cast());
         } else {
-            v.push(Part::ring(o + V(0.0, 0.0, 0.08), 0.235, 0.032, PI, c).rot(0.0, s * 0.30, 0.0).shine(0.9, 60.0));
+            v.push(Part::ring(o + V(0.0, 0.0, 0.08), 0.235 * er, 0.032, PI, c).rot(0.0, s * 0.30, 0.0).shine(0.9, 60.0));
         }
         v.push(Part::limb(V(s * 0.58 + x, y + 0.03, z - 0.12), V(s * 0.84, y + 0.05, 0.05), 0.03, 0.03, c).shine(0.9, 60.0));
     }
@@ -615,6 +823,64 @@ fn prop(v: &mut Vec<Part>, p: &Pose, acc: V) {
             let o = hand + V(-0.10, 0.12, 0.14);
             v.push(Part::cube(o, V(0.12, 0.22, 0.012), 0.025, V(0.04, 0.04, 0.055)).rot(0.15, 0.35, 0.10).shine(1.4, 110.0));
         }
+        15 => {
+            // камень
+            let o = hand + V(0.0, 0.14, 0.10);
+            let c = V(0.22, 0.23, 0.26);
+            v.push(Part::ell(o, V(0.21, 0.17, 0.18), c).rot(0.0, 0.0, 0.25).soft(0.03).shine(0.3, 20.0));
+            v.push(Part::ell(o + V(0.09, 0.06, 0.04), V(0.12, 0.11, 0.12), c).soft(0.03).shine(0.3, 20.0));
+        }
+        16 => {
+            // ножницы
+            let o = hand + V(0.0, 0.16, 0.12);
+            let cut = 0.16 + 0.10 * (p.time * 9.0).sin().abs();
+            for s in [-1.0f32, 1.0] {
+                v.push(Part::limb(o, o + V(s * cut, 0.36, 0.0), 0.045, 0.015, STEEL).metal());
+                v.push(Part::ring(o + V(s * 0.11, -0.12, 0.0), 0.075, 0.026, PI, red).shine(0.8, 50.0));
+            }
+        }
+        17 => {
+            // бумага: лист с загнутым уголком
+            let o = hand + V(0.0, 0.22, 0.12);
+            v.push(Part::cube(o, V(0.19, 0.25, 0.004), 0.012, WHITE).rot(0.0, 0.20, -0.08).shine(0.2, 18.0).cast());
+            for i in 0..3 { v.push(Part::limb(o + V(-0.12, 0.12 - i as f32 * 0.10, 0.03), o + V(0.11, 0.14 - i as f32 * 0.10, 0.0), 0.010, 0.010, lin(0x8FB4FF))); }
+        }
+        18 | 19 => {
+            // монетка в правой или в левой лапе
+            let o = if p.prop == 18 { hand } else { V(p.lx, p.ly, p.lz) } + V(0.0, 0.18, 0.10);
+            v.push(Part::cyl(o, 0.135, 0.012, 0.018, GOLD).rot(PI / 2.0, (p.time * 4.0).sin() * 0.9, 0.0).metal());
+        }
+        20 => {
+            // праздничный торт со свечой
+            v.push(Part::cyl(mid + V(0.0, -0.04, 0.0), 0.36, 0.10, 0.03, V(0.95, 0.78, 0.55)).shine(0.2, 18.0).cast());
+            v.push(Part::cyl(mid + V(0.0, 0.09, 0.0), 0.34, 0.03, 0.045, lin(0xFF8FC0)).shine(0.5, 36.0));
+            for i in 0..6 { let a = i as f32 * TAU / 6.0; v.push(Part::ball(mid + V(a.cos() * 0.27, 0.16, a.sin() * 0.27), 0.05, if i % 2 == 0 { red } else { WHITE }).shine(0.7, 50.0)); }
+            let c = mid + V(0.0, 0.34, 0.0);
+            v.push(Part::limb(mid + V(0.0, 0.14, 0.0), c, 0.03, 0.03, lin(0x6BC4FF)));
+            let f = 0.9 + 0.1 * (p.time * 13.0).sin();
+            v.push(Part::ell(c + V(0.0, 0.09, 0.0), V(0.04, 0.075 * f, 0.04), lin(0xFFC040)).glow(0.95));
+        }
+        21 => {
+            // кусок пиццы
+            let o = hand + V(0.0, 0.12, 0.12);
+            let tip = o + V(0.0, -0.20, 0.04);
+            for i in 0..5 { v.push(Part::limb(o + V((i as f32 - 2.0) * 0.075, 0.17, 0.0), tip, 0.045, 0.022, lin(0xFFC94A)).shine(0.5, 34.0)); }
+            v.push(Part::limb(o + V(-0.19, 0.20, 0.0), o + V(0.19, 0.20, 0.0), 0.052, 0.052, lin(0xC98544)).shine(0.2, 18.0));
+            for (x, y) in [(-0.07, 0.11), (0.08, 0.08), (0.0, -0.02)] { v.push(Part::ell(o + V(x, y, 0.05), V(0.042, 0.042, 0.02), lin(0xD23A2A)).shine(0.6, 40.0)); }
+        }
+        22 => {
+            // кружок арбуза
+            let o = hand + V(0.0, 0.14, 0.12);
+            v.push(Part::cyl(o, 0.17, 0.02, 0.02, lin(0xFF4D5E)).rot(PI / 2.0, 0.0, 0.0).shine(0.7, 50.0));
+            v.push(Part::ring(o, 0.185, 0.035, PI, lin(0x3CB95A)).shine(0.6, 40.0));
+            for i in 0..5 { let a = i as f32 * TAU / 5.0 + 0.4; v.push(Part::ell(o + V(a.cos() * 0.10, a.sin() * 0.10, 0.045), V(0.014, 0.024, 0.012), BLACK)); }
+        }
+        23 => {
+            // печенье с шоколадом
+            let o = hand + V(0.0, 0.12, 0.12);
+            v.push(Part::cyl(o, 0.155, 0.02, 0.03, lin(0xD9A05B)).rot(PI / 2.0, 0.0, 0.0).shine(0.2, 18.0));
+            for (x, y) in [(-0.06, 0.07), (0.07, 0.05), (0.02, -0.05), (-0.08, -0.05), (0.09, -0.07)] { v.push(Part::ball(o + V(x, y, 0.045), 0.026, lin(0x4A2A16)).shine(0.6, 40.0)); }
+        }
         _ => {}
     }
 }
@@ -623,6 +889,76 @@ fn prop(v: &mut Vec<Part>, p: &Pose, acc: V) {
 
 const EYE_X: f32 = 0.335;
 const EYE_Y: f32 = 0.10;
+const FROG_X: f32 = 0.37;
+
+/// Где глаза у облика и во сколько раз они больше обычных.
+fn eyes(sk: i32) -> (f32, f32, f32) {
+    match sk { skin::FROG => (FROG_X, 0.64, 0.95), skin::OWL => (0.31, 0.16, 1.22), skin::AXOLOTL => (0.42, 0.10, 0.80), skin::ALIEN => (EYE_X, EYE_Y, 1.32), _ => (EYE_X, EYE_Y, 1.0) }
+}
+
+/// Переливы по всему телу: градиент, космос, радуга.
+fn wash(kind: i32, p: V, base: V, second: V) -> V {
+    match kind {
+        4 => base.mix(second, step(0.55, -0.65, p.1)),
+        5 => {
+            let n = (p.0 * 4.1 + (p.1 * 3.3).sin() * 1.4).sin() * (p.1 * 3.7 + p.2 * 2.9).cos() * 0.5 + 0.5;
+            V(0.016, 0.012, 0.07).mix(V(0.20, 0.03, 0.34), n).mix(second, (n * n * 0.45).min(0.45))
+        }
+        _ => {
+            let k = ((0.75 - p.1) / 1.5).clamp(0.0, 0.999) * 5.0;
+            let c = [0xFF5A7A, 0xFFA040, 0xFFE060, 0x5AD88A, 0x50B4FF, 0xA880FF];
+            let i = k as usize;
+            lin(c[i]).mix(lin(c[i + 1]), step(0.25, 0.75, k - i as f32)).mix(base, 0.12)
+        }
+    }
+}
+
+/// Узор на теле в точке `p`. Рисунок живёт на боках и спине и обходит лицо.
+fn pattern(sc: &Scene, p: V, w: f32) -> V {
+    // куда «приклеены» пятна, звёзды и сердечки: направление от центра тела и размер
+    const AT: [(f32, f32, f32); 15] = [(-0.80, 0.42, 0.15), (0.82, 0.36, 0.13), (-0.30, 0.86, 0.14), (0.38, 0.80, 0.11), (-0.88, -0.22, 0.12), (0.90, -0.28, 0.15), (-0.36, -0.82, 0.12), (0.42, -0.76, 0.14),
+        (0.0, 0.50, 0.16), (-0.60, 0.10, 0.15), (0.62, 0.02, 0.14), (0.05, -0.30, 0.17), (-0.42, -0.50, 0.12), (0.50, -0.55, 0.11), (-0.20, 0.98, 0.10)];
+    let (base, second, kind) = (sc.base, sc.second, sc.pose.pattern);
+    let aa = |d: f32| (0.5 - d / (2.0 * w)).clamp(0.0, 1.0);
+    match kind {
+        1 | 3 | 7 => {
+            let n = p.norm();
+            let mut k = 0.0f32;
+            for (i, &(x, y, r)) in AT.iter().enumerate() {
+                // первые восемь — спереди по краям, остальные — на спине
+                let z = (1.0 - x * x - y * y).max(0.0).sqrt() * if i < 8 { 1.0 } else { -1.0 };
+                let c = V(x, y, z).norm();
+                if n.dot(c) < 0.9 { continue; }
+                let side = V(c.2, 0.0, -c.0).norm();
+                let up = V(c.1 * side.2 - c.2 * side.1, c.2 * side.0 - c.0 * side.2, c.0 * side.1 - c.1 * side.0);
+                let (a, b) = (n.dot(side) * 0.8, -n.dot(up) * 0.8);
+                k = k.max(aa(match kind { 1 => hyp(a, b * 1.15) - r, 3 => star(a, b, r * 1.15, 0.48), _ => heart(a / (r * 1.7), b / (r * 1.7) + 0.55) * r * 1.7 }));
+            }
+            base.mix(second, k * 0.9)
+        }
+        2 => {
+            // тигриные полосы сходятся к середине клиньями
+            let edge = p.0.abs().max(if p.2 < 0.0 { 1.0 } else { 0.0 });
+            let f = ((p.1 * 12.0 + (edge * 5.0).sin() * 0.7).sin() + 1.0) * 0.5;
+            base.mix(second, step(0.0, 0.10 + w, f - (1.18 - step(0.36, 0.95, edge) * 0.72)) * 0.92)
+        }
+        5 => {
+            // звёздочки: по одной в клетке, мерцают
+            let (a, b) = ((p.0.atan2(p.2)) * 3.4, p.1 * 4.6);
+            let (i, j) = (a.floor(), b.floor());
+            let h = |s: f32| { let v = ((i * 12.9898 + j * 78.233 + s) .sin() * 43758.547).abs(); v - v.floor() };
+            let d = hyp(a - i - 0.2 - h(0.0) * 0.6, b - j - 0.2 - h(3.7) * 0.6);
+            let glint = 0.55 + 0.45 * (sc.pose.time * (0.8 + h(5.1)) + h(9.2) * TAU).sin();
+            wash(5, p, base, second).mix(WHITE * 1.4, step(0.13, 0.02, d) * glint)
+        }
+        4 | 6 => wash(kind, p, base, second),
+        8 => {
+            // белое брюшко и носочки
+            base.mix(second, step(0.04, -0.04, ell2(p.0, p.1 + 0.42, 0.50, 0.40)) * step(0.0, 0.2, p.2))
+        }
+        _ => base,
+    }
+}
 
 fn ell2(x: f32, y: f32, a: f32, b: f32) -> f32 {
     let k0 = hyp(x / a, y / b);
@@ -677,7 +1013,8 @@ fn face(sc: &Scene, p: V, w: f32) -> Skin {
     let pose = &sc.pose;
     let sk = pose.skin;
     let aa = |d: f32| (0.5 - d / (2.0 * w)).clamp(0.0, 1.0);
-    let mut s = Skin { col: sc.base, spec: if sk == ROBOT { 0.9 } else { 0.55 }, gloss: 46.0, emit: 0.0, bump: V::default() };
+    let paint = if pose.pattern == 0 { sc.base } else { pattern(sc, p, w) };
+    let mut s = Skin { col: paint, spec: if sk == ROBOT { 0.9 } else { 0.55 }, gloss: 46.0, emit: 0.0, bump: V::default() };
     if p.2 < 0.05 { return s; }
     let front = step(0.05, 0.22, p.2);
     let (u, v) = (p.0 - pose.look_x * 0.05, p.1 - pose.look_y * 0.04);
@@ -691,7 +1028,7 @@ fn face(sc: &Scene, p: V, w: f32) -> Skin {
                 put(&mut s, sc.base * 0.45, aa(seg(p.0, p.1, (x, 0.66), (x * 0.86, 0.66 - l), 0.032)) * 0.8 * front, 0.4, 36.0);
             }
         }
-        BUNNY | DINO => put(&mut s, light, step(0.05, -0.05, ell2(p.0, p.1 + 0.46, 0.44, 0.30)) * front * 0.9, 0.4, 36.0),
+        BUNNY | DINO | FROG | AXOLOTL => put(&mut s, light, step(0.05, -0.05, ell2(p.0, p.1 + 0.46, 0.44, 0.30)) * front * 0.9, 0.4, 36.0),
         FOX => {
             // белые щёки и грудка
             let d = ell2(u.abs() - 0.34, v + 0.30, 0.42, 0.34).min(ell2(u, v + 0.28, 0.20, 0.26));
@@ -703,6 +1040,16 @@ fn face(sc: &Scene, p: V, w: f32) -> Skin {
                 let (n, c) = (0.5 * side).sin_cos();
                 put(&mut s, BLACK, aa(ell2(x * c - y * n, x * n + y * c, 0.20, 0.27)) * front, 0.4, 36.0);
             }
+        }
+        BEAR => put(&mut s, light, step(0.03, -0.03, ell2(u, v + 0.17, 0.30, 0.21)) * front, 0.4, 36.0),
+        OWL => {
+            // светлые круги вокруг глаз и пёрышки на груди
+            let (ex, ey, _) = eyes(OWL);
+            for (i, dy) in [0.36f32, 0.50, 0.64].iter().enumerate() {
+                let x = (p.0 / 0.16 + i as f32 * 0.5).rem_euclid(1.0) - 0.5;
+                put(&mut s, light, aa(arc(x * 0.16, p.1 + dy, 0.055, -0.05, 0.018)) * front * step(0.42, 0.34, p.0.abs()), 0.4, 36.0);
+            }
+            put(&mut s, light, step(0.02, -0.02, hyp(u.abs() - ex, v - ey) - 0.30) * front, 0.4, 36.0);
         }
         PENGUIN => {
             let d = ell2(u.abs() - 0.28, v - 0.08, 0.34, 0.36).min(ell2(p.0, p.1 + 0.34, 0.56, 0.48));
@@ -732,10 +1079,11 @@ fn face(sc: &Scene, p: V, w: f32) -> Skin {
     }
 
     // глаза
-    let er = 0.165 * pose.eye * if sk == ALIEN { 1.32 } else { 1.0 };
+    let (eye_x, eye_y, big) = eyes(sk);
+    let er = 0.165 * pose.eye * big;
     for side in [-1.0f32, 1.0] {
         let (kind, open) = if side < 0.0 { (pose.eye_l, pose.open_l) } else { (pose.eye_r, pose.open_r) };
-        let (x, y) = (u - side * EYE_X, v - EYE_Y);
+        let (x, y) = (u - side * eye_x, v - eye_y);
         if x.abs() > er * 2.2 || y.abs() > er * 2.6 { continue; }
         let pen = 0.044f32.max(w * 1.1);
         // у панды линии глаз должны читаться на чёрном пятне
@@ -793,8 +1141,8 @@ fn face(sc: &Scene, p: V, w: f32) -> Skin {
     if pose.brow > 0.02 {
         for side in [-1.0f32, 1.0] {
             let ang = if side < 0.0 { pose.brow_l } else { pose.brow_r };
-            let x = (u - side * EYE_X) * side;
-            let y = v - EYE_Y - er * 1.16 - 0.095 - pose.brow_y * 0.12 - ang * x * 0.9;
+            let x = (u - side * eye_x) * side;
+            let y = v - eye_y - er * 1.16 - 0.095 - pose.brow_y * 0.12 - ang * x * 0.9;
             let k = aa(arc(x, y, 0.135, 0.030, 0.034f32.max(w))) * pose.brow.min(1.0) * front;
             put(&mut s, if led { ink } else if sk == PANDA { BLACK } else { sc.base * 0.10 }, k, 0.3, 30.0);
             lit(&mut s, k);
@@ -815,7 +1163,7 @@ fn mouth(s: &mut Skin, sc: &Scene, u: f32, v: f32, w: f32, front: f32, ink: V, l
     let c = x.clamp(-mw, mw);
     let n = c / mw;
     // кошачья улыбка «ω» — пока рот закрыт
-    let omega = if matches!(sk, CAT | BUNNY | PANDA | FOX) { (1.0 - pose.mouth_o * 3.0).max(0.0) * pose.mouth_c.clamp(0.0, 1.0) } else { 0.0 };
+    let omega = if matches!(sk, CAT | BUNNY | PANDA | FOX | BEAR) { (1.0 - pose.mouth_o * 3.0).max(0.0) * pose.mouth_c.clamp(0.0, 1.0) } else { 0.0 };
     let mid = pose.mouth_c * mw * 0.62 * (n * n - 0.45) * (1.0 - omega) - omega * (0.055 * (n * PI).sin().abs() - 0.02)
         + pose.mouth_wave * 0.035 * (c * 34.0).sin();
     let slope = (2.0 * pose.mouth_c * 0.62 * n * (1.0 - omega)).abs() + omega * 0.6 + pose.mouth_wave * 0.7;
@@ -872,24 +1220,43 @@ fn map(parts: &[Part], live: &[u8], p: V, time: f32) -> (f32, usize) {
 }
 
 /// Цвет (B, G, R, A с умноженной прозрачностью, уже в экранной гамме) и расстояние до поверхности.
-type Hit = ([f32; 4], f32);
-const MISS: Hit = ([0.0; 4], 1e9);
+/// Цвет с прозрачностью, расстояние и «что здесь»: краска и тело. По последнему видно, край это или плавная тень.
+type Hit = ([f32; 4], f32, f32);
+const MISS: Hit = ([0.0; 4], 1e9, -9.0);
+
+/// Тела, которые вообще встречаются на строке картинки от `lo` до `hi`.
+struct Row { list: [u8; 64], n: usize }
+fn row(sc: &Scene, lo: f32, hi: f32) -> Row {
+    let mut r = Row { list: [0; 64], n: 0 };
+    for (i, q) in sc.parts.iter().enumerate().take(64) {
+        if q.sy - q.sr < hi && q.sy + q.sr > lo { r.list[r.n] = i as u8; r.n += 1; }
+    }
+    r
+}
 
 /// Один луч через точку (x, y) на плоскости модели; `near` — откуда начинать, если соседи уже посчитаны.
-fn ray(sc: &Scene, x: f32, y: f32, near: f32) -> Hit {
+#[inline(always)]
+fn ray(sc: &Scene, row: &Row, x: f32, y: f32, near: f32) -> Hit {
     let mut live = [0u8; 64];
     let mut n = 0;
-    let dir = V(x, y, -CAM).norm();
     let eye = V(0.0, 0.0, CAM);
+    let mut dir = V::default();
     let (mut from, mut to) = (1e9f32, 0.0f32);
-    for (i, q) in sc.parts.iter().enumerate() {
+    for &i in &row.list[..row.n] {
+        let q = &sc.parts[i as usize];
         let (dx, dy) = (x - q.sx, y - q.sy);
-        if dx * dx + dy * dy > q.sr * q.sr || n == 64 { continue; }
-        live[n] = i as u8;
+        if dx * dx + dy * dy > q.sr * q.sr { continue; }
+        if n == 0 { dir = V(x, y, -CAM).norm(); }
+        // где луч входит в шар вокруг тела и где выходит
+        let c = q.wc - eye;
+        let b = c.dot(dir);
+        let h = q.wr * q.wr - (c.dot(c) - b * b);
+        if h <= 0.0 { continue; }
+        let h = h.sqrt();
+        live[n] = i;
         n += 1;
-        let b = (q.wc - eye).dot(dir);
-        from = from.min(b - q.sr);
-        to = to.max(b + q.sr);
+        from = from.min(b - h);
+        to = to.max(b + h);
     }
     if n == 0 { return MISS; }
     let live = &live[..n];
@@ -911,30 +1278,26 @@ fn ray(sc: &Scene, x: f32, y: f32, near: f32) -> Hit {
     let q = &sc.parts[at];
     // кто из слитых тел рядом: только они влияют на нормаль и цвет
     let (mut close, mut dist, mut m) = ([0u8; 64], [0.0f32; 64], 0);
+    let tap = 0.004f32.max(sc.px * 0.35);
+    let (mut soft, mut g) = (1e9f32, V::default());
     if q.blend > 0.0 {
         for &i in live {
             let z = &sc.parts[i as usize];
             let (c, far) = (p - z.bc, z.br + 0.24);
             if z.blend <= 0.0 || c.dot(c) > far * far { continue; }
-            let e = z.dist(p, time).max(0.0);
-            if e < 0.22 { (close[m], dist[m]) = (i, e); m += 1; }
+            let e = z.dist(p, time);
+            if e >= 0.22 { continue; }
+            (close[m], dist[m]) = (i, e.max(0.0));
+            m += 1;
+            // плавное слияние — как в map, только вместе с наклоном поверхности
+            let h = (z.blend - (soft - e).abs()).max(0.0) / z.blend;
+            let k = if e < soft { 1.0 - h * 0.5 } else { h * 0.5 };
+            if k > 0.0 { g = g * (1.0 - k) + z.slope(p, time, tap) * k; }
+            soft = soft.min(e) - h * h * z.blend * 0.25;
         }
     }
     let close = &close[..m];
-    let g = if q.kind == Kind::Ell && m <= 1 {
-        // одинокий эллипсоид — нормаль по формуле
-        let l = p - q.pos;
-        let l = V(q.ax.dot(l), q.ay.dot(l), q.az.dot(l)).over(q.a * q.a);
-        q.ax * l.0 + q.ay * l.1 + q.az * l.2
-    } else {
-        // по четырём точкам рядом
-        let h = 0.004f32.max(sc.px * 0.35);
-        let mut g = V::default();
-        for e in [V(1.0, -1.0, -1.0), V(-1.0, -1.0, 1.0), V(-1.0, 1.0, -1.0), V(1.0, 1.0, 1.0)] {
-            g += e * if m > 1 { map(&sc.parts, close, p + e * h, time).0 } else { q.dist(p + e * h, time) };
-        }
-        g
-    };
+    if m == 0 { g = q.slope(p, time, tap); }
     let g = g.over(sc.s);
     let mut nrm = (sc.r[0] * g.0 + sc.r[1] * g.1 + sc.r[2] * g.2).norm();
     if nrm.dot(dir) > 0.0 { nrm = (nrm - dir * nrm.dot(dir)).norm(); }
@@ -947,7 +1310,7 @@ fn ray(sc: &Scene, x: f32, y: f32, near: f32) -> Hit {
             let z = &sc.parts[i as usize];
             let k = (-e * 46.0).exp();
             sum += k;
-            if z.body { k_body = k } else { col += z.col * k; }
+            if z.body { k_body += k } else { col += z.col * k; }
         }
         if k_body > 0.02 * sum {
             let f = face(sc, p, sc.px * 0.62);
@@ -979,7 +1342,8 @@ fn ray(sc: &Scene, x: f32, y: f32, near: f32) -> Hit {
             if k > 0.0 { shade *= 1.0 - 0.45 * (1.0 - step(r * 0.55, r * 1.5, (l2 - k * k).max(0.0).sqrt())); }
         }
     }
-    (light(&s, q, nrm, dir, shade, occ, sc, world, p), t)
+    let key = (s.col.0 * 0.3 + s.col.1 * 0.5 + s.col.2 * 0.2 + s.emit).max(0.0).sqrt() + if q.blend > 0.0 { 0.0 } else { 3.0 * (at + 1) as f32 };
+    (light(&s, q, nrm, dir, shade, occ, sc, world, p), t, key)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1118,51 +1482,143 @@ fn ok(p: &Pose) -> bool {
     f.iter().all(|v| v.is_finite() && v.abs() < 1e6) && p.scale > 1.0 && p.eye > 0.05
 }
 
+struct View { w: usize, cx: f32, cy: f32 }
+
+/// Что рисует строка: лучи через середины точек, через каждую вторую точку, через пропущенные точки (гладкое — средним
+/// из соседей) или через нужные углы (сглаживание).
+#[derive(Clone, Copy)]
+enum Pass<'a> { Middle, Coarse, Fill(&'a [Hit], usize), Corner(&'a [f32]) }
+
+const SKIP: f32 = 1e9;
+/// Вес середины точки против четырёх её углов.
+const MID: f32 = 0.36;
+
+#[inline(always)]
+fn line(sc: &Scene, v: &View, pass: Pass, y: usize, out: &mut [Hit]) {
+    let at = |x: f32, y: f32| ((x - v.cx) * sc.px, (v.cy - y) * sc.px);
+    let (mid, skip) = match pass { Pass::Corner(_) => (0.0, 1.0), Pass::Coarse => (0.5, 2.0), _ => (0.5, 1.0) };
+    let b = at(0.0, y as f32 * skip + mid).1;
+    let near_row = row(sc, b, b);
+    if near_row.n == 0 { return; }
+    for (x, o) in out.iter_mut().enumerate() {
+        let near = match pass {
+            Pass::Corner(need) => need[y * (v.w + 1) + x],
+            Pass::Fill(c, cw) => {
+                if let Some(h) = between(c, cw, x, y) { *o = h; continue; }
+                0.0
+            }
+            _ => 0.0,
+        };
+        if near < SKIP { *o = ray(sc, &near_row, at(x as f32 * skip + mid, 0.0).0, b, near); }
+    }
+}
+
+/// Точка между посчитанными через одну: там, где все соседи — одна и та же гладкая поверхность, хватает среднего.
+#[inline(always)]
+fn between(c: &[Hit], cw: usize, x: usize, y: usize) -> Option<Hit> {
+    let k = y / 2 * cw + x / 2;
+    if x % 2 == 0 && y % 2 == 0 { return Some(c[k]); }
+    let (r, d) = (x % 2, y % 2 * cw);
+    if x / 2 + r >= cw || k + d + r >= c.len() { return None; }
+    let n = [c[k], c[k + r], c[k + d], c[k + d + r]];
+    let (mut lo, mut hi) = (n[0], n[0]);
+    for q in &n[1..] {
+        for i in 0..4 { (lo.0[i], hi.0[i]) = (lo.0[i].min(q.0[i]), hi.0[i].max(q.0[i])); }
+        (lo.1, hi.1, lo.2, hi.2) = (lo.1.min(q.1), hi.1.max(q.1), lo.2.min(q.2), hi.2.max(q.2));
+    }
+    if hi.1 >= SKIP || hi.1 - lo.1 > 0.18 || hi.2 - lo.2 > 0.03 || (0..4).any(|i| hi.0[i] - lo.0[i] > 0.10) { return None; }
+    let mut o = n[0];
+    for i in 0..4 { o.0[i] = n.iter().map(|q| q.0[i]).sum::<f32>() * 0.25; }
+    Some(o)
+}
+
+/// То же, но на новых процессорах — широкими командами.
+fn wide(sc: &Scene, v: &View, pass: Pass, y: usize, out: &mut [Hit]) {
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    {
+        #[target_feature(enable = "avx2,fma,bmi2")]
+        fn fast(sc: &Scene, v: &View, pass: Pass, y: usize, out: &mut [Hit]) { line(sc, v, pass, y, out) }
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("bmi2") {
+            // SAFETY: наличие команд только что проверено
+            return unsafe { fast(sc, v, pass, y, out) };
+        }
+    }
+    line(sc, v, pass, y, out)
+}
+
+/// Каким точкам нужно сглаживание: их углы получают расстояние, с которого начинать луч.
+/// Угол общий для четырёх точек, поэтому на контур уходит втрое меньше лучей, чем по четыре на каждую точку.
+fn edges(body: &[Hit], w: usize, h: usize, need: &mut Vec<f32>) {
+    need.clear();
+    need.resize((w + 1) * (h + 1), SKIP);
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let (c, t, key) = body[i];
+            let (mut diff, mut lo, mut hi, mut paint) = (0.0f32, t, t, 0.0f32);
+            for (ok, j) in [(x > 0, i.wrapping_sub(1)), (x + 1 < w, i + 1), (y > 0, i.wrapping_sub(w)), (y + 1 < h, i + w)] {
+                if !ok { continue; }
+                let (e, u, z) = body[j];
+                if u >= SKIP && t >= SKIP { continue; }
+                for k in 0..4 { diff = diff.max((c[k] - e[k]).abs()); }
+                (lo, hi) = (lo.min(u), hi.max(u));
+                paint = paint.max((key - z).abs());
+            }
+            // поверхность вокруг ровная (глаз, рот) — луч начинает у самой поверхности
+            let flat = hi - lo < 0.3;
+            // ни контура, ни рисунка — только тень на круглом боку: она и так гладкая
+            let smooth = flat && paint < 0.04;
+            if diff < if smooth { 0.30 } else if flat { 0.10 } else { 0.07 } { continue; }
+            let near = (lo - if flat { 0.12 } else { 0.40 }).max(0.0);
+            let k = y * (w + 1) + x;
+            for j in [k, k + 1, k + w + 1, k + w + 2] { need[j] = need[j].min(near); }
+        }
+    }
+}
+
 pub fn draw(out: &mut [u32], w: usize, h: usize, p: &Pose, bits: &[Bit]) -> bool {
     if !ok(p) { return false; }
+    thread_local! { static WORK: std::cell::RefCell<Work> = const { std::cell::RefCell::new(Work { body: Vec::new(), coarse: Vec::new(), corner: Vec::new(), need: Vec::new(), px: Vec::new() }) }; }
+    // рабочие буферы остаются между кадрами: выделять и обнулять их заново — лишняя работа
+    WORK.with(|k| paint(&mut k.borrow_mut(), out, w, h, p, bits));
+    true
+}
+
+struct Work { body: Vec<Hit>, coarse: Vec<Hit>, corner: Vec<Hit>, need: Vec<f32>, px: Vec<[f32; 4]> }
+
+fn paint(work: &mut Work, out: &mut [u32], w: usize, h: usize, p: &Pose, bits: &[Bit]) {
     let sc = build(p);
-    let mut body = vec![MISS; w * h];
+    let Work { body, coarse, corner, need, px } = work;
+    body.clear();
+    body.resize(w * h, MISS);
+    px.clear();
+    px.resize(w * h, [0.0; 4]);
     let at = |x: f32, y: f32| ((x - p.cx) * sc.px, (p.cy - y) * sc.px);
     // большая картинка — в несколько потоков, маленькая (остров) быстрее в одном
     let jobs = if w * h > 24_000 { std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 4) } else { 1 };
-    rows(&mut body, w, h, jobs, |y, line| {
-        for (x, o) in line.iter_mut().enumerate() {
-            let (a, b) = at(x as f32 + 0.5, y as f32 + 0.5);
-            *o = ray(&sc, a, b, 0.0);
-        }
-    });
-    // края и мелкие детали — ещё четырьмя лучами
-    let first = body.clone();
-    rows(&mut body, w, h, jobs, |y, line| {
-        for (x, o) in line.iter_mut().enumerate() {
-            let i = y * w + x;
-            let (c, t) = first[i];
-            let (mut diff, mut lo, mut hi) = (0.0f32, t, t);
-            for (ok, j) in [(x > 0, i.wrapping_sub(1)), (x + 1 < w, i + 1), (y > 0, i.wrapping_sub(w)), (y + 1 < h, i + w)] {
-                if !ok { continue; }
-                let (e, u) = first[j];
-                for k in 0..4 { diff = diff.max((c[k] - e[k]).abs()); }
-                (lo, hi) = (lo.min(u), hi.max(u));
-            }
-            // поверхность вокруг ровная (глаз, рот) — луч начинает у самой поверхности, а плавный блик сглаживать незачем
-            let flat = hi - lo < 0.3;
-            if diff < if flat { 0.10 } else { 0.07 } { continue; }
-            let near = if flat { lo - 0.12 } else { 0.0 };
-            let mut sum = c;
-            // слабый перепад — двумя лучами, контур — четырьмя
-            let spots = [(0.125f32, 0.375f32), (0.875, 0.625), (0.375, 0.875), (0.625, 0.125)];
-            let spots = if flat && diff < 0.22 { &spots[..2] } else { &spots[..] };
-            for &(dx, dy) in spots {
-                let (a, b) = at(x as f32 + dx, y as f32 + dy);
-                let r = ray(&sc, a, b, near).0;
-                for k in 0..4 { sum[k] += r[k]; }
-            }
-            let k = 1.0 / (spots.len() + 1) as f32;
-            o.0 = sum.map(|v| v * k);
-        }
-    });
+    let view = View { w, cx: p.cx, cy: p.cy };
+    if p.scale > 40.0 {
+        // крупный персонаж — в основном гладкие бока: считаем каждую четвёртую точку, остальные — где есть что различать
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        coarse.clear();
+        coarse.resize(cw * ch, MISS);
+        rows(coarse, cw, ch, jobs, |y, line| wide(&sc, &view, Pass::Coarse, y, line));
+        rows(body, w, h, jobs, |y, line| wide(&sc, &view, Pass::Fill(coarse, cw), y, line));
+    } else {
+        rows(body, w, h, jobs, |y, line| wide(&sc, &view, Pass::Middle, y, line));
+    }
+    // края и мелкие детали — ещё и через углы точек
+    edges(body, w, h, need);
+    corner.clear();
+    corner.resize((w + 1) * (h + 1), MISS);
+    rows(corner, w + 1, h + 1, jobs, |y, line| wide(&sc, &view, Pass::Corner(need), y, line));
+    for (i, o) in body.iter_mut().enumerate() {
+        let k = i / w * (w + 1) + i % w;
+        let j = [k, k + 1, k + w + 1, k + w + 2];
+        if j.iter().any(|&j| need[j] >= SKIP) { continue; }
+        for c in 0..4 { o.0[c] = o.0[c] * MID + j.iter().map(|&j| corner[j].0[c]).sum::<f32>() * ((1.0 - MID) * 0.25); }
+    }
 
-    let mut px = vec![[0.0f32; 4]; w * h];
     if p.glow > 0.01 || p.shadow > 0.01 {
         let acc = lin(p.accent);
         let acc = [acc.2, acc.1, acc.0].map(|v| v.powf(1.0 / 2.2).min(1.0));
@@ -1179,18 +1635,44 @@ pub fn draw(out: &mut [u32], w: usize, h: usize, p: &Pose, bits: &[Bit]) -> bool
             }
         }
     }
-    for b in bits.iter().filter(|b| b.z < 0.0) { bit(&mut px, w, h, p, b); }
-    for (d, (s, _)) in px.iter_mut().zip(&body) {
+    for b in bits.iter().filter(|b| b.z < 0.0) { bit(px, w, h, p, b); }
+    for (d, (s, ..)) in px.iter_mut().zip(&*body) {
+        if s[3] <= 0.0 { continue; }
         let k = 1.0 - s[3];
         for i in 0..4 { d[i] = s[i] + d[i] * k; }
     }
-    for b in bits.iter().filter(|b| b.z >= 0.0) { bit(&mut px, w, h, p, b); }
-    for (o, c) in out.iter_mut().zip(&px) {
+    for b in bits.iter().filter(|b| b.z >= 0.0) { bit(px, w, h, p, b); }
+    for (o, c) in out.iter_mut().zip(&*px) {
+        if c[3] <= 0.0 { *o = 0; continue; }
         let q = |v: f32| (v * 255.0 + 0.5).clamp(0.0, 255.0) as u32;
         let a = q(c[3]);
         *o = a << 24 | q(c[2]).min(a) << 16 | q(c[1]).min(a) << 8 | q(c[0]).min(a);
     }
-    true
+}
+
+/// Нарисуется ли поза `b` так же, как уже нарисованная `a` — с точностью до десятой доли точки.
+/// В покое персонаж дышит медленно, и половина кадров на маленькой картинке не отличается ничем.
+pub fn same(a: &Pose, b: &Pose) -> bool {
+    if !ok(a) || !ok(b) { return false; }
+    let ints = |p: &Pose| [p.skin, p.hat, p.glasses, p.prop, p.eye_l, p.eye_r, p.tint as i32, p.accent as i32, p.pattern, p.tint2 as i32, p.neck];
+    if ints(a) != ints(b) || (a.scale, a.cx, a.cy) != (b.scale, b.cx, b.cy) { return false; }
+    // спираль в глазах крутится всегда, подол призрака колышется
+    if b.eye_l == 5 || b.eye_r == 5 { return false; }
+    if b.pattern == 5 && (a.time - b.time).abs() > 0.12 { return false; }
+    let eps = 0.10 / b.scale;
+    if b.skin == skin::GHOST && (a.time - b.time).abs() * 0.12 > eps { return false; }
+    let face = |p: &Pose| [p.look_x * 0.06, p.look_y * 0.06, p.open_l * 0.2, p.open_r * 0.2, p.eye * 0.2, p.lid * 0.3, p.lid_ang * 0.15, p.lower * 0.25, p.brow_y * 0.12, p.brow_l * 0.12,
+        p.brow_r * 0.12, p.mouth_w, p.mouth_c * 0.06, p.mouth_o * 0.3, p.mouth_wave * 0.035, p.mouth_x * 0.1];
+    if face(a).iter().zip(face(b)).any(|(x, y)| (x - y).abs() > eps) { return false; }
+    let tone = |p: &Pose| [p.alpha, p.glow, p.brow, p.tongue, p.teeth, p.blush, p.shadow];
+    if tone(a).iter().zip(tone(b)).any(|(x, y)| (x - y).abs() > 0.02) { return false; }
+    let (a, b) = (build(a), build(b));
+    let far = |p: V, q: V, k: f32| ((p.0 - q.0).abs().max((p.1 - q.1).abs()) * k > eps) || (p.2 - q.2).abs() * k > eps * 4.0;
+    let turn = |s: &Scene, v: V| s.r[0] * (v.0 * s.s.0) + s.r[1] * (v.1 * s.s.1) + s.r[2] * (v.2 * s.s.2);
+    a.parts.len() == b.parts.len() && a.parts.iter().zip(&b.parts).all(|(p, q)| {
+        p.kind == q.kind && !far(p.wc, q.wc, 1.0) && (p.br - q.br).abs() < eps
+            && !far(turn(&a, p.ax), turn(&b, q.ax), q.br) && !far(turn(&a, p.ay), turn(&b, q.ay), q.br) && !far(turn(&a, p.az), turn(&b, q.az), q.br)
+    })
 }
 
 fn rows(px: &mut [Hit], w: usize, h: usize, jobs: usize, f: impl Fn(usize, &mut [Hit]) + Sync) {
@@ -1220,9 +1702,9 @@ mod tests {
     fn every_look_draws() {
         let (w, h) = (60, 66);
         let mut px = vec![0u32; w * h];
-        for sk in 0..10 {
-            for hat in 0..14 {
-                let p = Pose { skin: sk, hat, prop: hat + 1, glasses: hat % 3, eye_l: hat % 10, eye_r: hat % 10, scarf: 1.0, ..pose(34.0) };
+        for sk in 0..15 {
+            for hat in 0..19 {
+                let p = Pose { skin: sk, hat, prop: (hat + sk * 3) % 23 + 1, glasses: hat % 6, pattern: hat % 9, tint2: 0x402060, neck: hat % 5, eye_l: hat % 10, eye_r: hat % 10, scarf: 1.0, ..pose(34.0) };
                 assert!(draw(&mut px, w, h, &p, &[]));
                 let solid = px.iter().filter(|v| *v >> 24 > 200).count();
                 assert!(solid > 400, "skin {sk} hat {hat}: {solid}");
@@ -1230,6 +1712,28 @@ mod tests {
                 assert!(px.iter().all(|v| { let a = v >> 24; (v >> 16 & 255) <= a && (v >> 8 & 255) <= a && (v & 255) <= a }));
             }
         }
+    }
+
+    /// Почти та же поза — та же картинка; заметный сдвиг, другое лицо или спираль в глазах — уже нет.
+    #[test]
+    fn still_pose_is_recognised() {
+        let a = pose(34.0);
+        assert!(same(&a, &a));
+        assert!(same(&a, &Pose { squash: 1.002, roll: 0.002, look_x: 0.02, ..a }));
+        for b in [Pose { x: 0.02, ..a }, Pose { roll: 0.05, ..a }, Pose { open_l: 0.8, ..a }, Pose { hat: 3, ..a }, Pose { skin: 2, ..a }, Pose { ly: -0.2, ..a }, Pose { scale: 18.0, ..a },
+            Pose { tint: 1, ..a }, Pose { blush: 0.1, ..a }, Pose { x: f32::NAN, ..a }] {
+            assert!(!same(&a, &b));
+        }
+        let spin = Pose { eye_l: 5, eye_r: 5, ..a };
+        assert!(!same(&spin, &spin));
+        let hat = Pose { hat: 13, ..a };
+        assert!((1..14).any(|k| !same(&Pose { hat: k, ..hat }, &Pose { hat: k, time: 0.4, ..hat })));
+        // пропущенный кадр и правда не отличим на глаз
+        let (mut p, mut q) = (vec![0u32; 60 * 66], vec![0u32; 60 * 66]);
+        let b = Pose { squash: 1.002, roll: 0.002, ..a };
+        assert!(draw(&mut p, 60, 66, &a, &[]) && draw(&mut q, 60, 66, &b, &[]));
+        let far = p.iter().zip(&q).filter(|(x, y)| (0..4).any(|s| ((**x >> (s * 8) & 255) as i32 - (**y >> (s * 8) & 255) as i32).abs() > 40)).count();
+        assert!(far < 12, "{far}");
     }
 
     #[test]
@@ -1253,8 +1757,12 @@ mod tests {
             let all = best(20, &mut || { draw(&mut px, w, h, &p, &[]); });
             let sc = build(&p);
             let (mut rays, mut steps) = (0u32, 0.0f32);
-            let one = best(5, &mut || { (rays, steps) = (0, 0.0); for y in 0..h { for x in 0..w { let r = ray(&sc, (x as f32 - p.cx) * sc.px, (p.cy - y as f32) * sc.px, 0.0); if r.1 < 1e8 { rays += 1; } steps += r.0[0]; } } });
-            println!("skin {sk}: frame {all:?}, one thread without smoothing {one:?}, hits {rays}, per hit {:?}", one / rays.max(1));
+            let view = View { w, cx: p.cx, cy: p.cy };
+            let mut ln = vec![MISS; w];
+            let one = best(5, &mut || { (rays, steps) = (0, 0.0); for y in 0..h { ln.fill(MISS); wide(&sc, &view, Pass::Middle, y, &mut ln); for r in &ln { if r.1 < 1e8 { rays += 1; } steps += r.0[0]; } } });
+            let mut sm = vec![0u32; 66 * 57];
+            let little = best(60, &mut || { draw(&mut sm, 66, 57, &Pose { scale: 16.5, cx: 33.0, cy: 36.3, ..p }, &[]); });
+            println!("skin {sk}: island {little:?}, frame {all:?}, one thread without smoothing {one:?}, hits {rays}, per hit {:?}", one / rays.max(1));
         }
     }
 
@@ -1264,12 +1772,22 @@ mod tests {
     fn sheet() {
         let (s, w, h) = (190.0f32, 250usize, 270usize);
         let mut all = vec![0xFF101014u32; w * 5 * h * 4];
+        let mode = std::env::var("NI_MODE").unwrap_or_default();
         for i in 0..20usize {
             let mut p = Pose { skin: (i % 10) as i32, shadow: 1.0, ..pose(s) };
             p.cx = w as f32 * 0.5;
             p.cy = h as f32 * 0.62;
             if i >= 10 {
                 p = Pose { hat: i as i32 - 9, prop: i as i32 - 9, yaw: 0.35, mouth_o: 0.6, tongue: 1.0, blush: 0.8, eye_l: (i % 10) as i32, eye_r: (i % 10) as i32, brow: 1.0, brow_l: 0.3, brow_r: 0.3, ..p };
+            }
+            if mode == "wear" {
+                let i = i as i32;
+                p = match i {
+                    0..5 => Pose { skin: 10 + i, ..p },
+                    5..10 => Pose { skin: 10 + i - 5, hat: 9 + i, yaw: 0.4, pitch: -0.1, glasses: i - 4, ..p },
+                    10..18 => Pose { skin: [0, 1, 4, 7, 11, 0, 1, 11][i as usize - 10], pattern: i - 9, tint2: 0x3A2A6A, yaw: if i % 2 == 0 { 0.5 } else { 0.0 }, neck: i % 5, ..p },
+                    _ => Pose { skin: 1, pattern: 1, tint2: 0x3A2A6A, yaw: if i == 18 { 3.0 } else { -0.7 }, neck: 4, ..p },
+                };
             }
             p.tint = [0x7AB8FF, 0xFFB057, 0xC9B8FF, 0x8FA3C8, 0xFFC4DC, 0x8CE0A0, 0xFF8A3C, 0x66D17A, 0x4A6FA5, 0xA8E05F][i % 10];
             let mut px = vec![0u32; w * h];
@@ -1279,7 +1797,18 @@ mod tests {
             let big = t.elapsed();
             let mut sm = vec![0u32; 56 * 60];
             let best = (0..30).map(|_| { let t = std::time::Instant::now(); draw(&mut sm, 56, 60, &Pose { scale: 16.5, cx: 28.0, cy: 36.0, ..p }, &[]); t.elapsed() }).min().unwrap();
-            println!("{i}: {big:?}  small {best:?}");
+            // насколько маленькая картинка далека от идеальной (та же, нарисованная в 8 раз крупнее и сжатая)
+            let mut huge = vec![0u32; 448 * 480];
+            draw(&mut sm, 56, 60, &Pose { scale: 16.5, cx: 28.0, cy: 36.0, ..p }, &[]);
+            draw(&mut huge, 448, 480, &Pose { scale: 132.0, cx: 224.0, cy: 288.0, ..p }, &[]);
+            let (mut err, mut worst) = (0.0f32, 0.0f32);
+            for y in 0..60 { for x in 0..56 { for s in [0, 8, 16, 24] {
+                let sum: u32 = (0..64).map(|k| huge[(y * 8 + k / 8) * 448 + x * 8 + k % 8] >> s & 255).sum();
+                let e = (sum as f32 / 64.0 - (sm[y * 56 + x] >> s & 255) as f32).abs();
+                err += e * e;
+                worst = worst.max(e);
+            } } }
+            println!("{i}: {big:?}  small {best:?}  error {:.2} worst {worst:.0}", (err / (56.0 * 60.0 * 4.0)).sqrt());
             for y in 0..h {
                 for x in 0..w {
                     let v = px[y * w + x];

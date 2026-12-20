@@ -11,7 +11,7 @@ namespace NIsland.Core
     public static unsafe class Rust
     {
         const string Dll = "nisland_core";
-        const uint Abi = 3;
+        const uint Abi = 4;
 
         static bool? _ok;
 
@@ -121,6 +121,7 @@ namespace NIsland.Core
             public float OpenL, OpenR, Eye, LookX, LookY, Lid, LidAng, Lower, Brow, BrowY, BrowL, BrowR, MouthW, MouthC;
             public float MouthO, MouthWave, MouthX, Tongue, Teeth, Blush, Lx, Ly, Lz, Rx, Ry, Rz, FootL, FootR;
             public float EarL, EarR, Tail, HatY, Shadow, Scarf;
+            public int Pattern; public uint Tint2; public int Neck;
 
             /// <summary>Смешать две позы: числа — плавно, облик и виды глаз — из второй.</summary>
             public static void Mix(in Pose a, in Pose b, float k, ref Pose p)
@@ -142,6 +143,13 @@ namespace NIsland.Core
         {
             if (!On || px.Length < w * h || count > bits.Length) return false;
             fixed (int* p = px) fixed (Pose* q = &pose) fixed (Bit* b = bits) return ni_mascot((uint*)p, w, h, q, b, count) == 1;
+        }
+
+        /// <summary>Новая поза нарисуется так же, как уже нарисованная, — кадр можно не считать.</summary>
+        public static bool MascotSame(in Pose drawn, in Pose next)
+        {
+            if (!On) return false;
+            fixed (Pose* a = &drawn) fixed (Pose* b = &next) return ni_mascot_same(a, b) == 1;
         }
 
         // ------------------------------------------------------------------
@@ -221,6 +229,8 @@ namespace NIsland.Core
         static extern int ni_post(uint* px, uint* dst, int w, int h, Post* p);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_mascot(uint* px, int w, int h, Pose* pose, Bit* bits, int count);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_mascot_same(Pose* drawn, Pose* next);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_samples(byte* data, int frames, int ch, int block, int kind, float* ring, int n, int pos);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]

@@ -278,9 +278,15 @@ namespace NIsland.Services
                         CRows(d).Add(new object[] { "b", "⚡ " + T("Бодрость"), (int)Math.Round(st.Energy) });
                         CRows(d).Add(new object[] { "b", "❤️ " + T("Радость"), (int)Math.Round(st.Joy) });
                     }
-                    Btns(d, Bt("🍎", "feed|apple"), Bt("🍪", "feed|cookie"), Bt("☕", "feed|coffee"), Bt("🍰", "feed|cake"));
+                    if (Store.Settings.PetCare)
+                        foreach (var q in Pet.Quests())
+                            CRows(d).Add(new object[] { "k", (q.Have >= q.Goal ? "✅ " : "▫️ ") + T(q.Text), $"{q.Have}/{q.Goal}" });
+                    Btns(d, Bt("🍎", "feed|apple"), Bt("🍪", "feed|cookie"), Bt("☕", "feed|coffee"), Bt("🍰", "feed|cake"), Bt("🍕", "feed|pizza"), Bt("🍉", "feed|melon"));
                     Btns(d, Bt("🎈 Играть", "play", "p"), Bt("❤️ Погладить", "stroke"), Bt(Pet.Napping ? "⏰ Разбудить" : "😴 Спать", "nap"));
                     Btns(d, Bt("💬 Поговорить", "talk"), Bt("🎱 Шар", "ball"), Bt("📸 Портрет", "photo"));
+                    Btns(d, Bt("🎪 Трюк", "trick"), Bt("👗 Наряд", "dress"), Pet.GiftReady ? Bt("🎁 Подарок", "gift", "p") : Bt("🏅 Награды", "awards"));
+                    if (Pet.PawWaiting) Btns(d, Bt("👈 Левая", "pawl", "p"), Bt("👉 Правая", "pawr", "p"));
+                    else Btns(d, Bt("✊", "rps|0"), Bt("✌️", "rps|1"), Bt("✋", "rps|2"), Bt("🪙 Где монетка?", "paw"));
                     Btns(d, Bt("👉 Тыкнуть", "poke"), Bt("🥳", "party"), Bt("😂", "laugh"), Bt("🕺", "dance"));
                     return d;
                 }
@@ -392,13 +398,22 @@ namespace NIsland.Services
         };
 
         /// <summary>Забота о персонаже из бота. Возвращает, что он ответил; null — это не забота.</summary>
-        static Task<string> PetCare(string op) => op.Split('|')[0] switch
+        Task<string> PetCare(string op) => op.Split('|')[0] switch
         {
             "feed" => Ui(() => "🍽 " + T(Pet.Feed(op.Contains('|') ? op.Split('|')[1] : "apple"))),
             "play" => Ui(() => "🎈 " + T(Pet.Play())),
             "stroke" => Ui(() => "❤️ " + T(Pet.Stroke())),
             "nap" => Ui(() => "😴 " + T(Pet.Nap())),
-            "talk" => Ui(() => { var t = Pet.Talk(); App.Island?.MascotReact(Pet.TalkMood(t), 3); return "💬 " + T(t); }),
+            "trick" => Ui(() => "🎪 " + T(Pet.Trick(op.Contains('|') ? op.Split('|')[1] : null))),
+            "gift" => Ui(() => "🎁 " + T(Pet.Gift())),
+            "dress" => Flag("control") ? Ui(() => "👗 " + T(Pet.DressUp())) : Task.FromResult(T("🔐 «Управление» выключено — включается на ПК")),
+            "rps" => Ui(() => int.TryParse(op.Split('|').Last(), out var mine) ? new[] { "✊", "✌️", "✋" }[Math.Clamp(mine, 0, 2)] + " " + T(Pet.Rps(mine).Text) : T("Выбери: rps 0 — камень, 1 — ножницы, 2 — бумага")),
+            "paw" => Ui(() => "🪙 " + T(Pet.PawHide())),
+            "pawl" => Ui(() => "🪙 " + T(Pet.PawPick(true).Text)),
+            "pawr" => Ui(() => "🪙 " + T(Pet.PawPick(false).Text)),
+            "quests" => Ui(() => string.Join("\n", Pet.Quests().Select(q => (q.Have >= q.Goal ? "✅ " : "▫️ ") + T(q.Text) + $" — {q.Have}/{q.Goal}"))),
+            "awards" => Ui(() => T($"Наград: {Pet.State.Badges.Count} из {Pet.Badges.Length}") + "\n" + string.Join("\n", Pet.Badges.Where(Pet.Has).Select(b => b.Emoji + " " + T(b.Name)))),
+            "talk" => Ui(() => { Pet.Did("talk"); var t = Pet.Talk(); App.Island?.MascotReact(Pet.TalkMood(t), 3); return "💬 " + T(t); }),
             "ball" => Ui(() => { App.Island?.MascotReact("magic", 3); return "🎱 " + T(Pet.Ball()); }),
             _ => Task.FromResult<string>(null),
         };
@@ -408,9 +423,11 @@ namespace NIsland.Services
         {
             await Action("upload_photo");
             var s = Store.Settings;
+            var wear = Controls.Outfit.Of(s);
             string skin = s.Mascot == "none" ? "blob" : s.Mascot, now = mood ?? App.Island?.MascotMood ?? "happy";
             var tint = ColorUtil.Parse(App.Island?.MascotTintHex, Controls.MascotRig.OwnColor(skin));
-            var png = await Task.Run(() => Controls.MascotRig.Portrait(skin, s.MascotHat, now == "idle" ? "happy" : now, tint, System.Windows.Media.Color.FromRgb(0x30, 0xD5, 0xFF), 720));
+            var png = await Task.Run(() => Controls.MascotRig.Portrait(skin, s.MascotHat, now == "idle" ? "happy" : now, tint, System.Windows.Media.Color.FromRgb(0x30, 0xD5, 0xFF), 720, wear));
+            await Ui(() => Pet.Did("photo"));
             if (png == null) { await Message(T("Портрет умеет рисовать только объёмный персонаж — на этом ПК его ядро не запустилось.")); return; }
             var cap = $"{PetFace(now)} <b>{H(Pet.Name)}</b> · {H(T(Controls.Mascot.MoodNames.FirstOrDefault(x => x.Key == now).Name ?? "рад"))}\n{T("Уровень")} {Pet.Level} · {H(T(Pet.Title))}";
             await Upload("sendPhoto", "photo", Bytes(png, "image/png"), "pet.png", cap, K(Row(B("📸 Ещё", "do:petphoto"), B("🫧 Персонаж", "do:pet"))));

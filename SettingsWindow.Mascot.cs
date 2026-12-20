@@ -22,15 +22,22 @@ namespace NIsland
             sp.Children.Add(Stage());
             sp.Children.Add(Panel(
                 Group("Кто живёт в островке",
-                    Wide(null, null, Looks3D(nameof(Settings.Mascot), new[] { ("none", "Нет") }.Concat(Mascot.Skins).ToArray(), hats: false)),
+                    Wide(null, null, Looks3D(nameof(Settings.Mascot), new[] { ("none", "Нет") }.Concat(Mascot.Skins).ToArray())),
                     Row("Имя", "Как его зовут. Пусто — по облику", Input(nameof(Settings.PetName), 160)),
                     Row("Цвет", "«Свой» — естественный цвет облика, «Обложка» — под играющий трек",
                         Seg(nameof(Settings.MascotColor), ("own", "Свой"), ("art", "Обложка"), ("accent", "Акцент"), ("#FFFFFF", "Белый"), ("#FFD60A", "Жёлтый"), ("#FF6B9B", "Розовый"), ("#B48CFF", "Сиреневый"), ("#5EE6C8", "Мятный"))),
                     Row("Размер", null, Stepper(nameof(Settings.MascotSize), 70, 140, 10, v => v + "%")),
                     Rust.On ? Row("Плоский рисунок", "Прежний вид без объёма — ещё легче для очень слабого компьютера", Toggle(nameof(Settings.MascotFlat))) : null),
-                Group("Аксессуар",
-                    Wide(null, "«Авто» — наушники, когда играет музыка, колпак на праздник, шапка Деда Мороза зимой", Looks3D(nameof(Settings.MascotHat), Mascot.Hats, hats: true))),
+                Group("Гардероб",
+                    Row("Случайный наряд", "Шапка, очки, украшение и узор наугад — всё сочетается друг с другом", UI.Row(UI.Pill("Нарядить", () => Pet.DressUp(), true).M(0, 0, 8, 0), UI.Pill("Снять всё", Undress))),
+                    Wide("На голове", "«Авто» — наушники, когда играет музыка, колпак на праздник, шапка Деда Мороза зимой", Looks3D(nameof(Settings.MascotHat), Mascot.Hats)),
+                    Wide("Очки", null, Looks3D(nameof(Settings.MascotGlasses), Mascot.Glasses)),
+                    Wide("На шее", null, Looks3D(nameof(Settings.MascotNeck), Mascot.Necks)),
+                    Wide("Узор шёрстки", null, Looks3D(nameof(Settings.MascotPattern), Mascot.Patterns)),
+                    Row("Цвет узора", "«Авто» — подходящий к узору и облику",
+                        Seg(nameof(Settings.MascotPatternColor), ("auto", "Авто"), ("accent", "Акцент"), ("#FFFFFF", "Белый"), ("#FFD60A", "Жёлтый"), ("#FF6B9B", "Розовый"), ("#7A4DFF", "Фиолетовый"), ("#30D158", "Зелёный"), ("#2A2230", "Тёмный")))),
                 Group("Характер",
+                    Row("Нрав", "Чем занимается, когда скучно: игривый — трюками и пузырями, спокойный — чтением и кофе", Seg(nameof(Settings.MascotNature), Mascot.Natures.Select(x => ((object)x.Key, x.Name)).ToArray())),
                     Row("Настроение", "Реагирует на музыку, звонки, тревоги, батарею, ИИ и время суток. Выключи — будет просто улыбаться", Toggle(nameof(Settings.MascotMoods))),
                     Row("Живёт сам", "В покое подмигивает, машет, читает, пьёт кофе, зевает вечером", Toggle(nameof(Settings.MascotIdle))),
                     Row("Следит за курсором", "Поворачивает голову и глаза, когда мышь рядом", Toggle(nameof(Settings.MascotFollow))),
@@ -44,8 +51,50 @@ namespace NIsland
                     Row("Страница «Персонаж»", "Крупно в раскрытой чёлке: покрутить, покормить, поиграть, поговорить, переодеть", Toggle(nameof(Settings.PgPet))),
                     Row("Забота", "Сытость, бодрость и радость понемногу убывают. Ничего страшного не случится — он только попросит есть", Toggle(nameof(Settings.PetCare))),
                     Row("Тыкать в персонажа", "Клик по нему — реакция (подмигнёт, закружится, обрадуется); если тыкать часто — закружится голова", Toggle(nameof(Settings.MascotPoke))),
-                    Row("Играть с персонажем", "Двойной клик — восторг, колесо мыши над ним — щекотка, поводи курсором туда-сюда — погладишь", Toggle(nameof(Settings.MascotPlay))))));
+                    Row("Играть с персонажем", "Двойной клик — восторг, колесо мыши над ним — щекотка, поводи курсором туда-сюда — погладишь", Toggle(nameof(Settings.MascotPlay)))),
+                Group("Награды", Wide(null, "Выдаются за заботу, игры и наряды. Серая — ещё впереди", BadgeWall())),
+                Group("Дневник", Wide(null, "Что запомнил персонаж: задания, рекорды, праздники", Diary()))));
             return sp;
+        }
+
+        static void Undress() { S.MascotHat = "none"; S.MascotGlasses = "none"; S.MascotNeck = "none"; S.MascotPattern = "none"; S.MascotPatternColor = "auto"; }
+
+        static UIElement BadgeWall()
+        {
+            var wrap = new WrapPanel { Tag = "wide" };
+            foreach (var b in Pet.Badges)
+            {
+                bool has = Pet.Has(b);
+                int have = Math.Clamp(b.Have(), 0, b.Goal);
+                var name = UI.Text(b.Name, 12, has);
+                name.TextTrimming = TextTrimming.CharacterEllipsis;
+                var about = UI.Text(has ? b.About : $"{I18n.T(b.About)} · {have}/{b.Goal}", 10.5, false, UI.Dim);
+                about.TextWrapping = TextWrapping.Wrap; about.MaxHeight = 30;
+                var text = UI.Col(name, about);
+                text.Width = 192;
+                wrap.Children.Add(new Border
+                {
+                    Width = 244, MinHeight = 52, Padding = new Thickness(8, 6, 6, 6), Margin = new Thickness(0, 0, 6, 6), CornerRadius = new CornerRadius(10), Background = UI.Hex(has ? "#1CFFD60A" : "#0CFFFFFF"),
+                    Child = UI.Row(NIsland.Pages.PetIcons.Get(has ? "medal" : "nomedal", 26), text.M(8, 0, 0, 0)), Opacity = has ? 1 : 0.7, ToolTip = b.About,
+                });
+            }
+            return wrap;
+        }
+
+        static UIElement Diary()
+        {
+            var col = new StackPanel { Tag = "wide" };
+            var list = Pet.State.Diary;
+            if (list.Count == 0) { col.Children.Add(UI.Text("Пока пусто. Поиграй с персонажем — и появятся первые записи.", 12, false, UI.Dim)); return col; }
+            foreach (var n in list.Take(20))
+            {
+                var when = UI.Text(n.At.Date == DateTime.Today ? n.At.ToString("HH:mm") : n.At.ToString("d MMM", Fmt.Ru), 11.5, false, UI.Dim);
+                when.Width = 64;
+                var text = UI.Text(n.Text, 12.5);
+                text.TextWrapping = TextWrapping.Wrap; text.MaxWidth = 480;
+                col.Children.Add(UI.Row(when, text).M(0, 0, 0, 6));
+            }
+            return col;
         }
 
         /// <summary>Персонаж крупно: виден сразу результат любой настройки; потяни мышкой — повернётся, нажми — следующая эмоция.</summary>
@@ -57,7 +106,7 @@ namespace NIsland
             void Upd()
             {
                 pet.Skin = S.Mascot == "none" ? "blob" : S.Mascot;
-                pet.Hat = S.MascotHat; pet.Flat = S.MascotFlat; pet.Items = S.MascotItems; pet.Follow = S.MascotFollow; pet.IdleAnims = S.MascotIdle;
+                pet.Hat = S.MascotHat; pet.Wear = Outfit.Of(S); pet.Nature = S.MascotNature; pet.Flat = S.MascotFlat; pet.Items = S.MascotItems; pet.Follow = S.MascotFollow; pet.IdleAnims = S.MascotIdle;
                 pet.Speed = Math.Clamp(S.MascotSpeed, 50, 200) / 100.0;
                 App.Island?.PaintMascot(pet);
                 pet.Opacity = S.Mascot == "none" ? 0.25 : 1;
@@ -97,9 +146,10 @@ namespace NIsland
         }
 
         /// <summary>Выбор облика или аксессуара картинками. Снимки рисуются по одному в паузах, чтобы раздел открывался сразу.</summary>
-        static UIElement Looks3D(string prop, (string Key, string Name)[] items, bool hats)
+        static UIElement Looks3D(string prop, (string Key, string Name)[] items)
         {
             if (!Rust.On) return Seg(prop, items.Select(x => ((object)x.Key, x.Name)).ToArray());
+            bool hats = prop != nameof(Settings.Mascot);   // примеряем на нынешний облик
             var p = P(prop);
             var wrap = new WrapPanel { Tag = "wide" };
             var cells = new List<(string Key, Border Box, Image Img)>();
@@ -132,9 +182,9 @@ namespace NIsland
             string drawn = null;
             void Draw()
             {
-                // снимки аксессуаров зависят от облика и цвета: перерисовываем, когда они сменились
+                // снимки вещей зависят от облика: перерисовываем, когда он сменился
                 var who = S.Mascot == "none" ? "blob" : S.Mascot;
-                var sig = hats ? who + S.MascotColor : "skins";
+                var sig = hats ? who : "skins";
                 if (drawn == sig) return;
                 drawn = sig;
                 int i = 0;
@@ -146,8 +196,17 @@ namespace NIsland
                     else
                     {
                         var skin = hats ? who : c.Key;
+                        var wear = new Outfit();
+                        string hat = "none";
+                        switch (prop)
+                        {
+                            case nameof(Settings.MascotHat): hat = c.Key == "auto" ? "headphones" : c.Key; break;
+                            case nameof(Settings.MascotGlasses): wear.Glasses = c.Key; break;
+                            case nameof(Settings.MascotNeck): wear.Neck = c.Key; break;
+                            case nameof(Settings.MascotPattern): wear.Pattern = c.Key; break;
+                        }
                         // у снимка поля под шапки и значки — вырезаем середину, чтобы облик был крупнее
-                        if (MascotRig.Shot(skin, hats ? (c.Key == "auto" ? "headphones" : c.Key) : "none", "happy", MascotRig.OwnColor(skin), Color.FromRgb(0x30, 0xD5, 0xFF), 152) is { } shot)
+                        if (MascotRig.Shot(skin, hat, "happy", MascotRig.OwnColor(skin), Color.FromRgb(0x30, 0xD5, 0xFF), 152, wear: wear) is { } shot)
                             c.Img.Source = new System.Windows.Media.Imaging.CroppedBitmap(shot, new Int32Rect(22, 14, 108, 108));
                     }
                     wrap.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Next));

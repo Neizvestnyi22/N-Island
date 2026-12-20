@@ -618,7 +618,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 }
                     break;
                 case ("todo", "t"):
-                    await Ui(() => { var it = Store.Data.Todos.FirstOrDefault(x => x.Id == arg); if (it != null) { it.Done = !it.Done; Store.SaveData(); } });
+                    await Ui(() => { var it = Store.Data.Todos.FirstOrDefault(x => x.Id == arg); if (it != null) { it.Done = !it.Done; Store.SaveData(); if (it.Done) Pet.Did("todo"); } });
                     break;
                 case ("todo", "clean"):
                     await Ui(() => { foreach (var it in Store.Data.Todos.Where(x => x.Done).ToList()) Store.Data.Todos.Remove(it); Store.SaveData(); });

@@ -226,6 +226,12 @@ namespace NIsland.Core
         public bool MascotMoods { get => _mascotMoods; set => Set(ref _mascotMoods, value); } bool _mascotMoods = true;
         /// <summary>Аксессуар: auto, none, cap, crown, bow, party, headphones, glasses, santa, flower.</summary>
         public string MascotHat { get => _mascotHat; set => Set(ref _mascotHat, value); } string _mascotHat = "auto";
+        // 2.8: остальной наряд — узор шёрстки и его цвет (auto, accent или #RRGGBB), очки, украшение на шее; характер
+        public string MascotPattern { get => _mascotPattern; set => Set(ref _mascotPattern, value); } string _mascotPattern = "none";
+        public string MascotPatternColor { get => _mascotPatternColor; set => Set(ref _mascotPatternColor, value); } string _mascotPatternColor = "auto";
+        public string MascotGlasses { get => _mascotGlasses; set => Set(ref _mascotGlasses, value); } string _mascotGlasses = "none";
+        public string MascotNeck { get => _mascotNeck; set => Set(ref _mascotNeck, value); } string _mascotNeck = "none";
+        public string MascotNature { get => _mascotNature; set => Set(ref _mascotNature, value); } string _mascotNature = "auto";
         /// <summary>Размер персонажа, % (100 — 22 px).</summary>
         public int GlintSize { get => _glintSize; set => Set(ref _glintSize, Math.Clamp(value, 40, 250)); } int _glintSize = 100;           // размер блика, %
         public int GlintStrength { get => _glintStr; set => Set(ref _glintStr, Math.Clamp(value, 10, 150)); } int _glintStr = 100;        // яркость блика, %
@@ -761,6 +767,8 @@ namespace NIsland.Core
             Data.Todos ??= new();
             Data.Water ??= new();
             Data.Pet = NIsland.Services.Pet.Fix(Data.Pet);
+            // 2.8: очки больше не «шапка» — их носят вместе с ней
+            if (Settings.MascotHat is "glasses" or "shades") { Settings.MascotGlasses = Settings.MascotHat; Settings.MascotHat = "none"; }
             Data.Events ??= new();
             Data.Shelf ??= new();
             Data.PomodoroDone ??= new();

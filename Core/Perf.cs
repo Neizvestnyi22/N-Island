@@ -15,6 +15,37 @@ namespace NIsland.Core
         static readonly ConcurrentDictionary<string, int> Hits = new();
         static Timer _t;
 
+        static readonly ConcurrentDictionary<string, long> Ticks = new();
+        public static long Now => On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+
+        /// <summary>Сколько времени ушло на участок: в журнале — миллисекунды за 10 секунд.</summary>
+        public static void Time(string what, long from)
+        {
+            if (!On) return;
+            long t = System.Diagnostics.Stopwatch.GetTimestamp() - from;
+            Ticks.AddOrUpdate(what, t, (_, v) => v + t);
+        }
+
+        /// <summary>Кто и сколько занимает поток окон: имя обработчика → миллисекунды за 10 секунд.</summary>
+        public static void Watch(System.Windows.Threading.Dispatcher d)
+        {
+            if (!On) return;
+            var field = typeof(System.Windows.Threading.DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var args = typeof(System.Windows.Threading.DispatcherOperation).GetField("_args", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var began = new System.Collections.Generic.Stack<long>();
+            string Name(System.Windows.Threading.DispatcherOperation op)
+            {
+                var m = field?.GetValue(op) as Delegate;
+                // у таймера сам обработчик лежит в событии Tick
+                var timer = m?.Target as System.Windows.Threading.DispatcherTimer ?? args?.GetValue(op) as System.Windows.Threading.DispatcherTimer;
+                if (timer != null && typeof(System.Windows.Threading.DispatcherTimer).GetField("Tick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(timer) is Delegate tick) m = tick;
+                return m == null ? "?" : m.Method.DeclaringType?.Name + "." + m.Method.Name;
+            }
+            d.Hooks.OperationStarted += (_, e) => began.Push(System.Diagnostics.Stopwatch.GetTimestamp());
+            d.Hooks.OperationCompleted += (_, e) => { if (began.Count > 0) Time("ui:" + Name(e.Operation), began.Pop()); Hit("ui"); };
+            d.Hooks.OperationAborted += (_, e) => { };
+        }
+
         public static void Hit(string what)
         {
             if (!On) return;
@@ -23,6 +54,11 @@ namespace NIsland.Core
             {
                 var snap = Hits.ToArray();
                 Hits.Clear();
+                if (Ticks.ToArray() is { Length: > 0 } took)
+                {
+                    Ticks.Clear();
+                    Log.Info("PERF ms: " + string.Join(", ", took.OrderByDescending(k => k.Value).Take(24).Select(k => $"{k.Key}={k.Value * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0}")));
+                }
                 Log.Info("PERF 10s: " + string.Join(", ", snap.OrderByDescending(k => k.Value).Select(k => $"{k.Key}={k.Value}")));
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(ScanAnimations));
             }, null, 10000, 10000);

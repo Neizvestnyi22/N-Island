@@ -23,6 +23,16 @@ namespace NIsland.Services
         /// <summary>День последней заботы и сколько дней подряд.</summary>
         public DateTime CareDay { get; set; }
         public int Streak { get; set; }
+        // 2.8: счётчики за всё время и за день, задания, награды, дневник, подарок, праздник
+        public Dictionary<string, int> Total { get; set; } = new();
+        public Dictionary<string, int> Today { get; set; } = new();
+        public DateTime Day { get; set; }
+        public List<string> Quests { get; set; } = new();
+        public List<string> Done { get; set; } = new();
+        public List<string> Badges { get; set; } = new();
+        public List<PetNote> Diary { get; set; } = new();
+        public DateTime GiftDay { get; set; }
+        public DateTime PartyDay { get; set; }
     }
 
     /// <summary>
@@ -30,7 +40,7 @@ namespace NIsland.Services
     /// Плюс «поговорить»: подсказка по делу (заряд, память, погода, задачи, вода), шар-предсказатель, кубик и монетка.
     /// Все методы зовутся из потока интерфейса.
     /// </summary>
-    public static class Pet
+    public static partial class Pet
     {
         static Settings S => Store.Settings;
         public static PetState State => Store.Data.Pet;
@@ -44,6 +54,7 @@ namespace NIsland.Services
         public static readonly (string Key, string Emoji, string Name, double Food, double Energy, double Joy)[] Foods =
         {
             ("apple", "🍎", "Яблоко", 18, 2, 3), ("cookie", "🍪", "Печенье", 12, 4, 10), ("coffee", "☕", "Кофе", 3, 22, 5), ("cake", "🍰", "Торт", 26, 5, 14),
+            ("pizza", "🍕", "Пицца", 30, 3, 10), ("melon", "🍉", "Арбуз", 14, 6, 8),
         };
 
         public static bool Napping => State.NapUntil > DateTime.Now;
@@ -83,6 +94,7 @@ namespace NIsland.Services
             st.Food = Clamp(st.Food - h * (nap ? 2 : 4));
             st.Energy = Clamp(st.Energy + h * (nap ? 40 : -3.5));
             st.Joy = Clamp(st.Joy - h * (st.Food < 20 ? 6 : 3));
+            Dates();
             Store.SaveData();
             Changed?.Invoke();
         }
@@ -96,6 +108,10 @@ namespace NIsland.Services
             p.Food = Clamp(p.Food); p.Energy = Clamp(p.Energy); p.Joy = Clamp(p.Joy);
             p.Xp = Math.Clamp(p.Xp, 0, 1_000_000);
             if (p.NapUntil > DateTime.Now.AddHours(12)) p.NapUntil = default;
+            p.Total ??= new(); p.Today ??= new(); p.Quests ??= new(); p.Done ??= new(); p.Badges ??= new(); p.Diary ??= new();
+            p.Diary.RemoveAll(n => n?.Text == null);
+            // до 2.8 считали только это — переносим
+            if (p.Total.Count == 0) { p.Total["feed"] = Math.Max(0, p.Fed); p.Total["play"] = Math.Max(0, p.Played); p.Total["stroke"] = Math.Max(0, p.Petted); }
             if (p.Last > DateTime.Now.AddMinutes(5)) p.Last = DateTime.Now;
             return p;
         }
@@ -108,7 +124,7 @@ namespace NIsland.Services
             var day = DateTime.Today;
             if (st.CareDay.Date != day) { st.Streak = st.CareDay.Date == day.AddDays(-1) ? st.Streak + 1 : 1; st.CareDay = day; }
             Store.SaveData();
-            if (Level > was) { mood = "party"; sec = 4; bit = 1; count = 20; }
+            if (Level > was) { mood = "party"; sec = 4; bit = 1; count = 20; LevelUp(); }
             Reacted?.Invoke(mood, sec, bit, count);
             Changed?.Invoke();
         }
@@ -123,10 +139,15 @@ namespace NIsland.Services
             Wake();
             st.Energy = Clamp(st.Energy + f.Energy);
             st.Food = Clamp(st.Food + f.Food);
-            st.Joy = Clamp(st.Joy + (full ? 1 : f.Joy));
+            bool love = f.Key == Favorite;
+            st.Joy = Clamp(st.Joy + (full ? 1 : love ? f.Joy * 2 + 4 : f.Joy));
             st.Fed++;
             if (full) { Care(0, "relieved", 2.6); return "Уф, я уже наелся!"; }
-            Care(3, key == "coffee" ? "coffee" : "eat", 4.2);
+            NIsland.Controls.MascotRig.Meal = f.Key switch { "cookie" => 23, "cake" => 20, "pizza" => 21, "melon" => 22, _ => 12 };
+            Care(love ? 5 : 3, key == "coffee" ? "coffee" : "eat", 4.2, love ? 0 : -1, 8);
+            st.Total["ate:" + f.Key] = Total("ate:" + f.Key) + 1;
+            Did("feed");
+            if (love) return Pick(new[] { "Моё любимое!", "О-о-о, обожаю это!" });
             return Pick(key == "coffee" ? new[] { "Вот теперь я проснулся!", "Бодрит!" } : new[] { "Ням! Спасибо!", "Вкуснотища!", "М-м-м, ещё бы!" });
         }
 
@@ -137,7 +158,8 @@ namespace NIsland.Services
             Wake();
             st.Energy = Clamp(st.Energy - 6); st.Food = Clamp(st.Food - 3); st.Joy = Clamp(st.Joy + 16);
             st.Played++;
-            Care(5, Pick(new[] { "excited", "balloon", "game", "magic", "workout", "spin" }), 3.6, 4, 14);
+            Care(5, Pick(new[] { "excited", "balloon", "game", "magic", "workout", "juggle", "bubbles", "flip" }), 3.6, 4, 14);
+            Did("play");
             return Pick(new[] { "Ура, играем!", "Ещё! Ещё!", "Смотри, как я умею!" });
         }
 
@@ -147,6 +169,7 @@ namespace NIsland.Services
             st.Joy = Clamp(st.Joy + 6);
             st.Petted++;
             Care(1, "love", 2.6, 0, 8);
+            Did("stroke");
             return Pick(new[] { "Мур-р… то есть, приятно!", "Обнимашки!", "Ты лучше всех!" });
         }
 
@@ -157,8 +180,7 @@ namespace NIsland.Services
             if ((DateTime.Now - _touched).TotalSeconds < 20) return;
             _touched = DateTime.Now;
             State.Joy = Clamp(State.Joy + 3); State.Xp++; State.Petted++;
-            Store.SaveData();
-            Changed?.Invoke();
+            Did("stroke");
         }
 
         /// <summary>Уложить спать на полчаса или разбудить.</summary>
@@ -167,6 +189,7 @@ namespace NIsland.Services
             if (Napping) { Wake(); Care(0, "yawn", 2.2); return "А? Что? Я не сплю!"; }
             State.NapUntil = DateTime.Now.AddMinutes(30);
             Care(1, "sleepy", 1.6);
+            Did("nap");
             return "Спокойной ночи…";
         }
 
@@ -179,6 +202,8 @@ namespace NIsland.Services
             bool best = score > st.Best;
             st.Best = Math.Max(st.Best, score);
             st.Joy = Clamp(st.Joy + Math.Min(20, score)); st.Energy = Clamp(st.Energy - 5); st.Played++;
+            if (best && score > 4) Note($"Новый рекорд в «Лови звёзды»: {score}");
+            Did("star", score);
             Care(Math.Min(15, score), score == 0 ? "confused" : best ? "party" : "proud", 3.2, 1, Math.Min(20, score));
             return score == 0 ? "Ни одной! Давай ещё раз?" : best ? $"Рекорд: {score}!" : $"Поймано: {score}. Рекорд — {st.Best}";
         }
@@ -211,11 +236,16 @@ namespace NIsland.Services
             if (S.PgWater && S.WaterGoal > 0 && now.Hour >= 14 && Water.Progress < 0.4) must.Add("Ты сегодня мало пьёшь. Стакан воды?");
             if (must.Count > 0 && Rnd.Next(3) > 0) return Pick(must.ToArray());
 
+            if (GiftReady && Rnd.Next(3) == 0) return "У меня для тебя подарок! Открой его.";
+
             var say = new List<string>
             {
                 now.Hour switch { < 5 => "Уже глубокая ночь. Может, спать?", < 11 => "Доброе утро!", < 17 => "Как проходит день?", < 22 => "Добрый вечер!", _ => "Поздно уже… не засиживайся." },
                 "Посмотри вдаль секунд двадцать — глазам станет легче.", "Расправь плечи. Да-да, прямо сейчас.", "Потяни меня мышкой — я покручусь!", "Загадай вопрос и спроси у шара.",
             };
+            var left = S.PetCare ? Quests().Where(q => q.Have < q.Goal).ToList() : new();
+            if (left.Count > 0) say.Add($"Задание на сегодня: {left[Rnd.Next(left.Count)].Text}");
+            if (Foods.FirstOrDefault(f => f.Key == Favorite).Name is { } dish) say.Add($"Моё любимое блюдо: {dish}. Намёк понятен?");
             int todo = Store.Data.Todos.Count(t => !t.Done);
             if (todo > 0) say.Add($"В списке дел осталось: {todo}. Справимся!");
             if (WeatherService.Cached is { } w) say.Add($"За окном {Wx.T(w.Temp)}, {WeatherService.Describe(w.Code).Text?.ToLower()}.");
@@ -229,7 +259,7 @@ namespace NIsland.Services
         }
 
         public static string TalkMood(string said) =>
-            said == null ? "happy" : said.Contains("заряд") || said.Contains("Память") ? "alert" : said.Contains("съел") ? "hungry" : said.Contains("спать") || said.Contains("Поздно") ? "sleepy"
+            said == null ? "happy" : said.Contains("заряд") || said.Contains("Память") ? "alert" : said.Contains("съел") ? "hungry" : said.Contains("подарок") ? "gift" : said.Contains("блюдо") ? "eat" : said.Contains("спать") || said.Contains("Поздно") ? "sleepy"
             : said.Contains("песню") ? "sing" : said.Contains("воды") ? "coffee" : said.Contains("Горжусь") ? "proud" : "wave";
 
         /// <summary>Шар-предсказатель.</summary>

@@ -55,6 +55,7 @@ namespace NIsland.Controls
                     double near = Math.Clamp(2.6 - len / 2.2, 0, 1), m = Math.Max(1, len);
                     lx = _lookCur * (1 - near) + dx / m * near;
                     ly = dy / m * near;
+                    Watch(c.X / k, len, dt);
                 }
                 catch (InvalidOperationException) { }   // окно как раз закрывается
             }
@@ -75,7 +76,11 @@ namespace NIsland.Controls
                 RenderOptions.SetBitmapScalingMode(this, k < dpi.DpiScaleX ? BitmapScalingMode.HighQuality : BitmapScalingMode.Unspecified);
                 InvalidateVisual();
             }
-            if (!_rig.Draw(_px, w, h, s * 0.5 * k, w / 2.0, s * CenterY * k)) { _solidBroken = true; _bmp = null; InvalidateVisual(); return; }
+            long at = Perf.Now;
+            if (!_rig.Draw(_px, w, h, s * 0.5 * k, w / 2.0, s * CenterY * k, out bool same)) { _solidBroken = true; _bmp = null; InvalidateVisual(); return; }
+            Perf.Time("mascot-rust", at);
+            if (same) return;
+            Perf.Hit("mascot-new");
             _bmp.WritePixels(new Int32Rect(0, 0, w, h), _px, w * 4, 0);
         }
 
@@ -90,15 +95,18 @@ namespace NIsland.Controls
         }
 
         /// <summary>Новые облики и настроения → ближайшие из плоского набора (запасной рисунок и виджет в Telegram).</summary>
-        public static string OldSkin(string skin) => skin switch { "panda" or "fox" => "cat", "dino" or "penguin" => "blob", "alien" => "robot", _ => skin };
+        public static string OldSkin(string skin) => skin switch { "panda" or "fox" => "cat", "dino" or "penguin" => "blob", "alien" => "robot", "bear" or "owl" => "cat", "frog" or "axolotl" => "blob", "unicorn" => "bunny", _ => skin };
 
-        public static string OldHat(string hat) => hat switch { "wizard" or "propeller" => "party", "chef" or "grad" => "cap", "halo" => "crown", "nightcap" => "santa", "shades" => "glasses", _ => hat };
+        public static string OldHat(string hat) => hat switch { "wizard" or "propeller" => "party", "chef" or "grad" => "cap", "halo" => "crown", "nightcap" => "santa", "shades" => "glasses", "viking" or "cowboy" or "tophat" or "beanie" => "cap", "sprout" => "flower", _ => hat };
+
+        /// <summary>Плоский рисунок умеет только одну вещь на голове: нет шапки — покажем очки.</summary>
+        public static string FlatHat(string hat, string glasses) => hat is null or "none" && glasses is not (null or "none") ? "glasses" : OldHat(hat);
 
         public static string OldMood(string mood) => mood switch
         {
             "eat" or "coffee" or "relieved" => "happy", "hungry" => "sad", "read" or "work" or "game" => "focus", "sing" => "dance", "workout" => "hot",
             "photo" or "mischief" => "wink", "rain" => "cold", "gift" => "love", "search" => "curious", "guard" => "cool", "grumpy" => "angry", "sleepy" => "yawn",
-            "facepalm" => "confused", "magic" or "balloon" => "excited", "call" => "listen", _ => mood,
+            "facepalm" => "confused", "magic" or "balloon" or "flip" or "juggle" or "handstand" or "bubbles" => "excited", "birthday" => "party", "meditate" => "happy", "paws" or "rock" or "scissors" or "paper" => "curious", "coinl" or "coinr" => "happy", "call" => "listen", _ => mood,
         };
     }
 }

@@ -809,23 +809,58 @@ namespace NIsland.Services
     {
         static long _rx, _tx;
         static DateTime _at;
+        static readonly object Gate = new();
+        // полный список адаптеров собирается около 20 мс — держим его готовым, а опрашиваем только счётчики
+        static NetworkInterface[] _nics;
+        static DateTime _nicsAt;
+        static int _listing;
+
+        static NetSpeed()
+        {
+            NetworkChange.NetworkAddressChanged += (_, __) => _nicsAt = default;
+        }
+
+        static void List()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _listing, 1) == 1) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var now = DateTime.Now;
+                    var all = NetworkInterface.GetAllNetworkInterfaces()
+                        .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)).ToArray();
+                    lock (Gate)
+                    {
+                        // другой набор адаптеров — другая сумма: сравнивать её с прежней нельзя
+                        if (_nics == null || !_nics.Select(n => n.Id).SequenceEqual(all.Select(n => n.Id))) _at = default;
+                        _nics = all; _nicsAt = now;
+                    }
+                }
+                catch (NetworkInformationException) { }
+                finally { _listing = 0; }
+            });
+        }
         public static double Down { get; private set; }
         public static double Up { get; private set; }
 
         public static void Sample()
         {
+            if (_nics == null || (DateTime.Now - _nicsAt).TotalSeconds > 60) List();
+            lock (Gate)
+            {
+            if (_nics == null) return;
             long rx = 0, tx = 0;
             try
             {
-                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                foreach (var n in _nics)
                 {
-                    if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
                     var st = n.GetIPStatistics();
                     rx += st.BytesReceived;
                     tx += st.BytesSent;
                 }
             }
-            catch { return; }
+            catch { _nicsAt = default; return; }   // адаптер исчез — список соберётся заново
             var now = DateTime.Now;
             double sec = (now - _at).TotalSeconds;
             if (_at != default && sec > 0.2)
@@ -834,6 +869,7 @@ namespace NIsland.Services
                 Up = Math.Max(0, (tx - _tx) / sec);
             }
             _rx = rx; _tx = tx; _at = now;
+            }
         }
 
         public static string Fmt(double bps) =>

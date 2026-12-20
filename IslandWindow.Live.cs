@@ -145,6 +145,7 @@ namespace NIsland
             // новый трек — прислушивается; трек пролистали за пару секунд — удивляется
             MediaService.I.TrackChanged += () => Dispatcher.BeginInvoke(new Action(() =>
             {
+                Pet.Did("song");
                 var now = DateTime.Now;
                 // пролистал три трека подряд за полминуты — озадачен: «да что ж тебе всё не то?»
                 _skips = (now - _trackAt).TotalSeconds < 10 ? _skips + 1 : 0;
@@ -310,12 +311,14 @@ namespace NIsland
             var m = MediaService.I;
             var sys = SystemService.I;
             _mascot.Skin = S.Mascot;
+            _mascot.Hat = S.MascotHat;
+            _mascot.Wear = Outfit.Of(S);
             PaintMascot(_mascot);
             _mascot.Flat = S.MascotFlat;
             _mascot.Follow = S.MascotFollow && !S.LiteMode;   // в лёгком режиме — без опроса курсора
             _mascot.Items = S.MascotItems;
             // вид: аксессуар, размер, скорость, «живёт сам»
-            _mascot.Hat = S.MascotHat;
+            _mascot.Nature = S.MascotNature;
             _mascot.Speed = Math.Clamp(S.MascotSpeed, 50, 200) / 100.0;
             _mascot.IdleAnims = S.MascotIdle && S.MascotMoods;
             double size = Math.Round(22 * Math.Clamp(S.MascotSize, 70, 140) / 100.0);

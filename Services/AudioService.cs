@@ -384,8 +384,25 @@ namespace NIsland.Services
             _poll.Start();
         }
 
+        /// <summary>Устройство вывода то же, что и было, — подключаться заново незачем.</summary>
+        bool SameOutput()
+        {
+            if (_vol == null || _meter == null || _outId == null) return false;
+            IMMDevice dev = null;
+            try
+            {
+                _enum ??= (IMMDeviceEnumerator)NewEnumerator();
+                return _enum.GetDefaultAudioEndpoint(0, 1, out dev) == 0 && dev != null && dev.GetId(out var id) == 0 && id == _outId;
+            }
+            catch { _enum = null; return false; }
+            finally { if (dev != null) Marshal.ReleaseComObject(dev); }
+        }
+
+        IMMDeviceEnumerator _enum;
+
         void Acquire()
         {
+            if (SameOutput()) return;
             try
             {
                 if (_vol != null) { Marshal.ReleaseComObject(_vol); _vol = null; }
