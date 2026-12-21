@@ -145,6 +145,7 @@ namespace NIsland
 
             Island = new IslandWindow();
             Island.Show();
+            Safe("phone", PhoneSync.Init);
             CreateTray();
             // VPN-программы ищем в фоне через несколько секунд — чтобы всплывашка знала, какой именно VPN включился
             var vpnScan = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
@@ -416,6 +417,7 @@ namespace NIsland
 
         protected override void OnExit(ExitEventArgs e)
         {
+            try { PhoneSync.Stop(); } catch { }
             Store.Flush();
             base.OnExit(e);
         }
