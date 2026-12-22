@@ -38,11 +38,35 @@ namespace NIsland.Services
         TypedEventHandler<GlobalSystemMediaTransportControlsSession, PlaybackInfoChangedEventArgs> _onPlay;
         TypedEventHandler<GlobalSystemMediaTransportControlsSession, TimelinePropertiesChangedEventArgs> _onTimeline;
 
-        public bool HasSession => _s != null;
+        public bool HasSession => _s != null || _demo;
+        bool _demo;
+
+        /// <summary>Вымышленный трек для снимков и самопроверки: на экране плеер как в жизни, звука нет.</summary>
+        internal void Demo(double at = 74)
+        {
+            _demo = true;
+            AppId = "Spotify.exe"; Title = _rawTitle = "Северный ветер"; Artist = _rawArtist = "Полярная станция"; Album = "Тихая вода";
+            Art = Core.Scenery.Get("silk|#1B0F2E,#6B2D8C,#FF7A59,#FFE3C2", 300, 300);
+            ArtColor = Color.FromRgb(0xE8, 0x6A, 0x7A);
+            _appDuration = TimeSpan.FromSeconds(214); SetPos(at);
+            IsPlaying = true;
+            LyricsSynced = true;
+            Lyrics = new[] { "За окном горит окно", "И дорога снится мне", "Северный ветер, спой со мной", "Мы вернёмся по весне", "Тихо светит маяк", "Лодка тает вдалеке" }
+                .Select((t, i) => new LyricLine(TimeSpan.FromSeconds(60 + i * 6), t)).ToList();
+            LyricIndex = 2;
+            Changed?.Invoke(); LyricsChanged?.Invoke(); PlaybackChanged?.Invoke();
+        }
         public string AppId { get; private set; }
         public string AppName => FriendlyName(AppId);
         public bool FromBrowser => IsBrowser(AppId);
         public string Title { get; private set; } = "";
+        /// <summary>Как трек назвало само приложение — по этому ключу хранятся сдвиги и опознаётся смена трека.</summary>
+        string _rawTitle = "", _rawArtist = "";
+        public string Key => _rawTitle + "|" + _rawArtist;
+        /// <summary>Сайт, если играет браузер («YouTube», «SoundCloud»…), иначе null.</summary>
+        public string Site { get; private set; }
+        /// <summary>Откуда музыка: сайт или приложение.</summary>
+        public string SourceName => Site ?? AppName;
         public string Artist { get; private set; } = "";
         public string Album { get; private set; } = "";
         public BitmapSource Art { get; private set; }
@@ -97,6 +121,8 @@ namespace NIsland.Services
         // ---------- текст песни ----------
         public List<LyricLine> Lyrics { get; private set; }
         public bool LyricsSynced { get; private set; }
+        /// <summary>Текст с метками от другой версии песни: одно нажатие на строку, которую поют, — и он синхронный.</summary>
+        public bool LyricsLoose { get; private set; }
         public bool LyricsLoading { get; private set; }
         public bool LyricsInstrumental { get; private set; }
         public string LyricsSource { get; private set; }
@@ -105,7 +131,7 @@ namespace NIsland.Services
         public List<string> Translation { get; private set; }
 
         static Dictionary<string, double> _offsets => Store.Data.LyricOffsets;
-        string TrackKey => Title + "|" + Artist;
+        string TrackKey => Key;
         public string TrackKeyForUi => AppId + "|" + TrackKey;
         /// <summary>Сдвиг текста относительно музыки, с: общий из настроек + подстройка для этого трека (или выученная для приложения).</summary>
         public double LyricsOffset => Store.Settings.LyricsOffsetMs / 1000.0 + (HasTrackOffset ? TrackOffset : AppOffset);
@@ -115,8 +141,8 @@ namespace NIsland.Services
         /// Выученный сдвиг для приложения: если в Chrome текст всегда спешит на 0,5 с — после пары подстроек
         /// новые песни из Chrome сразу идут с поправкой.
         /// </summary>
-        public double AppOffset => Store.Settings.LyricsAppOffset && !string.IsNullOrEmpty(AppName) && Store.Data.AppLyricOffsets.TryGetValue(AppName, out var v) ? v : 0;
-        public void ResetAppOffset() { Store.Data.AppLyricOffsets.Remove(AppName ?? ""); Store.SaveData(); UpdateLyricIndex(true); }
+        public double AppOffset => Store.Settings.LyricsAppOffset && !string.IsNullOrEmpty(AppName) && (Store.Data.AppLyricOffsets.TryGetValue(SourceName, out var v) || Store.Data.AppLyricOffsets.TryGetValue(AppName, out v)) ? v : 0;
+        public void ResetAppOffset() { Store.Data.AppLyricOffsets.Remove(AppName ?? ""); Store.Data.AppLyricOffsets.Remove(SourceName ?? ""); Store.SaveData(); UpdateLyricIndex(true); }
         /// <summary>Строка появляется чуть раньше, чем её начнут петь (глаз успевает прочитать).</summary>
         static TimeSpan Lead => TimeSpan.FromMilliseconds(Math.Clamp(Store.Settings.LyricsLeadMs, 0, 1000));
         internal static double LeadSeconds => Lead.TotalSeconds;
@@ -126,17 +152,68 @@ namespace NIsland.Services
             double now = Math.Round((HasTrackOffset ? TrackOffset : AppOffset) + seconds, 2);
             _offsets[TrackKey] = now;
             if (_offsets.Count > 500) _offsets.Remove(_offsets.Keys.First());   // помним последние 500 песен
-            if (Store.Settings.LyricsAppOffset && !string.IsNullOrEmpty(AppName) && LyricsSynced)
+            if (Store.Settings.LyricsAppOffset && !string.IsNullOrEmpty(AppName) && LyricsSynced && !LyricsLoose && Math.Abs(now) <= 3)
             {
                 // плавное среднее: одна странная песня не ломает поправку для всего приложения
                 var app = Store.Data.AppLyricOffsets;
-                app[AppName] = Math.Round(app.TryGetValue(AppName, out var old) ? old * 0.6 + now * 0.4 : now * 0.5, 2);
+                app[SourceName] = Math.Round(app.TryGetValue(SourceName, out var old) ? old * 0.6 + now * 0.4 : now * 0.5, 2);
             }
             Store.SaveData();
             UpdateLyricIndex(true);
         }
 
-        public void ResetOffset() { _offsets.Remove(TrackKey); Store.SaveData(); UpdateLyricIndex(true); }
+        public void ResetOffset()
+        {
+            _offsets.Remove(TrackKey);
+            Store.SaveData();
+            if (LyricsLoose) { LyricsSynced = false; LyricIndex = -1; LyricsChanged?.Invoke(); }
+            UpdateLyricIndex(true);
+        }
+
+        /// <summary>«Эту строку поют сейчас»: сдвиг считается сам. Человек нажимает чуть позже начала строки — на это поправка.</summary>
+        public void SyncHere(int line)
+        {
+            if (Lyrics == null || line < 0 || line >= Lyrics.Count || !(LyricsSynced || LyricsLoose)) return;
+            double heard = Math.Max(0, Position.TotalSeconds - OutputLatency - (IsPlaying ? 0.25 * EffRate : 0));
+            _offsets.Remove(TrackKey);
+            _offsets[TrackKey] = Math.Round(Lyrics[line].Time.TotalSeconds - heard - Store.Settings.LyricsOffsetMs / 1000.0, 2);
+            if (_offsets.Count > 500) _offsets.Remove(_offsets.Keys.First());
+            Store.SaveData();
+            if (!LyricsSynced) { LyricsSynced = true; LyricsChanged?.Invoke(); }
+            UpdateLyricIndex(true);
+        }
+
+        // ---------- название и сайт ----------
+        double _lyricsFor;
+        int _reloads;
+
+        /// <summary>Показать название без мусора; true — оно поменялось.</summary>
+        bool Rename(bool sure)
+        {
+            var (t, a) = FromBrowser && Store.Settings.CleanTitles ? LyricsService.Nice(_rawTitle, _rawArtist, sure) : (_rawTitle, _rawArtist);
+            if (t == Title && a == Artist) return false;
+            Title = t; Artist = a;
+            return true;
+        }
+
+        void RenameHistory()
+        {
+            var last = Store.Data.Played.FirstOrDefault();
+            if (last != null && last.Title == _rawTitle && last.Artist == _rawArtist) { last.Title = Title; last.Artist = Artist; }
+        }
+
+        async Task FindSite(string key)
+        {
+            foreach (int wait in new[] { 300, 2500, 9000 })   // заголовок вкладки меняется чуть позже самого трека
+            {
+                await Task.Delay(wait);
+                if (key != Key || !FromBrowser) return;
+                var site = MediaSites.Find(_rawTitle, _rawArtist);
+                if (site == null) continue;
+                if (site != Site) { Site = site; Changed?.Invoke(); UpdateLyricIndex(true); }
+                return;
+            }
+        }
         /// <summary>Общий сдвиг поменяли в настройках — пересчитать текущую строчку.</summary>
         public void Resync() => UpdateLyricIndex(true);
 
@@ -161,6 +238,34 @@ namespace NIsland.Services
             var pos = LyricsPosition + Lead;
             double total = Math.Max(0.1, (end - start).TotalSeconds);
             return (Math.Clamp((pos - start).TotalSeconds / total, 0, 1), end - pos);
+        }
+
+        /// <summary>
+        /// Дальнейшее движение заливки по текущей строке: через сколько и докуда (0…1). С пословным текстом
+        /// заливка идёт за голосом — где тянут, там медленно, где частят — быстро; без него — ровно до конца строки.
+        /// </summary>
+        public System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames LineSweep(out double now)
+        {
+            var (p, left) = LineProgress();
+            now = p;
+            var a = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames();
+            void Key(double sec, double to) { if (sec > 0.01) a.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(to, TimeSpan.FromSeconds(sec / EffRate))); }
+            var words = LyricIndex >= 0 && LyricIndex < (Lyrics?.Count ?? 0) ? Lyrics[LyricIndex].Words : null;
+            if (words is { Count: > 1 })
+            {
+                double all = Math.Max(1, words.Sum(w => w.Text.Length)), done = 0, pos = (LyricsPosition + Lead).TotalSeconds;
+                foreach (var w in words)
+                {
+                    double from = done / all, to = (done + w.Text.Length) / all, s = w.Start.TotalSeconds, e = Math.Max(s + 0.05, w.End.TotalSeconds);
+                    done += w.Text.Length;
+                    if (pos >= e) { now = to; continue; }
+                    if (pos >= s) now = from + (to - from) * (pos - s) / (e - s); else Key(s - pos, from);
+                    Key(e - pos, to);
+                }
+            }
+            else Key(left.TotalSeconds, 1);
+            a.KeyFrames.Insert(0, new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(now, TimeSpan.Zero));
+            return a;
         }
 
         /// <summary>Когда строка заканчивается: по последнему слову, иначе — начало следующей (не дольше 8 с на строку).</summary>
@@ -314,14 +419,14 @@ namespace NIsland.Services
             _appDuration = TimeSpan.Zero; _estDuration = 0; _timelineFresh = false; _timelineStamp = default; SetPos(0);
             if (s == null)
             {
-                Title = Artist = Album = "";
+                Title = Artist = Album = _rawTitle = _rawArtist = ""; Site = null;
                 Art = null; IsPlaying = false;
                 Lyrics = null; LyricIndex = -1; LyricsLoading = false;
                 Changed?.Invoke(); PlaybackChanged?.Invoke(); LyricsChanged?.Invoke();
                 return;
             }
             Subscribe(s, true);
-            Title = ""; Artist = "";
+            Title = Artist = _rawTitle = _rawArtist = ""; Site = null;
             _firstProps = true;
             LoadPlayback();
             LoadTimeline();
@@ -343,10 +448,11 @@ namespace NIsland.Services
 
             string title = (p.Title ?? "").Trim(), artist = (p.Artist ?? "").Trim(), album = (p.AlbumTitle ?? "").Trim();
             if (artist == "" && !string.IsNullOrEmpty(p.AlbumArtist)) artist = p.AlbumArtist.Trim();
-            bool newTrack = title != Title || artist != Artist;
+            bool newTrack = title != _rawTitle || artist != _rawArtist;
             bool realChange = newTrack && !_firstProps;   // первый показ сессии — не «смена трека»: время уже идёт
             _firstProps = false;
-            Title = title; Artist = artist; Album = album;
+            _rawTitle = title; _rawArtist = artist; Album = album;
+            if (newTrack) { _reloads = 0; Rename(sure: false); if (FromBrowser) _ = FindSite(Key); }
 
             if (realChange)
             {
@@ -455,6 +561,13 @@ namespace NIsland.Services
             bool validStamp = t.LastUpdatedTime.Year >= 2000 && t.LastUpdatedTime <= DateTimeOffset.Now.AddSeconds(2);
             bool same = t.LastUpdatedTime == _timelineStamp && pos == _timelinePos;
             if (periodic && (!validStamp || same)) return;
+            // приложение шлёт свежие метки с застывшей позицией (часто — вечный ноль), а звук идёт: верим своим часам
+            if (periodic && IsPlaying && pos == _timelinePos && (t.LastUpdatedTime - _timelineStamp).TotalSeconds > 1.5
+                && AudioService.I.Peak > 0.01 && (!HasTime || Position < Duration - TimeSpan.FromSeconds(3)))
+            {
+                _timelineStamp = t.LastUpdatedTime;
+                return;
+            }
 
             if (trackChange)
             {
@@ -475,6 +588,8 @@ namespace NIsland.Services
             _timelineFresh = true;
             bool hasDur = dur.TotalSeconds > 1 && dur.TotalHours < 24;
             _appDuration = hasDur ? dur : TimeSpan.Zero;
+            // длительность пришла позже текста или сменилась (кончилась реклама) — текст мог быть от другой версии
+            if (hasDur && !LyricsLoading && _rawTitle != "" && _reloads < 3 && Math.Abs(dur.TotalSeconds - _lyricsFor) > 3) { _reloads++; _ = LoadLyrics(); }
             // приложение без длительности, но с позицией (эфир, подкаст) — позицию всё равно берём; без позиции — считаем сами
             if (!hasDur && pos.TotalSeconds < 0.5) { Tick?.Invoke(); return; }
 
@@ -526,15 +641,18 @@ namespace NIsland.Services
         async Task LoadLyrics()
         {
             string key = TrackKey;
-            Lyrics = null; LyricIndex = -1; LyricsLoading = true; LyricsSynced = false; LyricsInstrumental = false; Translation = null;
+            Lyrics = null; LyricIndex = -1; LyricsLoading = true; LyricsSynced = LyricsLoose = false; LyricsInstrumental = false; Translation = null;
             LyricsChanged?.Invoke(); LyricIndexChanged?.Invoke();
             // дождёмся длительности трека — она приходит отдельным событием
             for (int i = 0; i < 8 && !_timelineFresh; i++) await Task.Delay(250);
             if (key != TrackKey) return;
-            var res = await LyricsService.Get(Title, Artist, Album, _appDuration, FromBrowser);
+            _lyricsFor = _appDuration.TotalSeconds;
+            var res = await LyricsService.Get(_rawTitle, _rawArtist, Album, _appDuration, FromBrowser);
             if (key != TrackKey) return;
+            if (res?.Lines is { Count: > 0 } && Rename(sure: true)) { RenameHistory(); Changed?.Invoke(); }
             Lyrics = res?.Lines is { Count: > 0 } ? res.Lines : null;
-            LyricsSynced = Lyrics != null && res.Synced;
+            LyricsLoose = Lyrics != null && res.Loose;
+            LyricsSynced = Lyrics != null && (res.Synced || (LyricsLoose && HasTrackOffset));
             LyricsInstrumental = res?.Instrumental == true;
             LyricsSource = res?.Source;
             LyricsLoading = false;
@@ -548,7 +666,7 @@ namespace NIsland.Services
         async Task EstimateDuration(LyricsResult res, string key)
         {
             double d = res?.Duration ?? 0;
-            if (d <= 1) d = await LyricsService.LookupDuration(Title, Artist, FromBrowser);
+            if (d <= 1) d = await LyricsService.LookupDuration(_rawTitle, _rawArtist, FromBrowser);
             if (key != TrackKey || !TimeEstimated || d <= 1) return;
             _estDuration = d;
             Tick?.Invoke();
@@ -621,12 +739,13 @@ namespace NIsland.Services
         public void SetLyrics(LyricsResult r)
         {
             Lyrics = r?.Lines is { Count: > 0 } ? r.Lines : null;
-            LyricsSynced = Lyrics != null && r.Synced;
+            LyricsLoose = Lyrics != null && r.Loose;
+            LyricsSynced = Lyrics != null && (r.Synced || (LyricsLoose && HasTrackOffset));
             LyricsInstrumental = r?.Instrumental == true;
             LyricsSource = r?.Source;
             LyricsLoading = false;
             LyricIndex = -1;
-            if (r != null) LyricsService.Remember(Title, Artist, r, FromBrowser);
+            if (r != null) LyricsService.Remember(_rawTitle, _rawArtist, r, FromBrowser);
             if (TimeEstimated && r?.Duration > 1) _estDuration = r.Duration;
             LyricsChanged?.Invoke();
             UpdateLyricIndex(true);
@@ -690,12 +809,12 @@ namespace NIsland.Services
             Store.SaveData();
         }
 
-        public bool IsFavorite => Store.Data.Favorites.Any(f => f.Title == Title && f.Artist == Artist);
+        public bool IsFavorite => Store.Data.Favorites.Any(f => (f.Title == Title && f.Artist == Artist) || (f.Title == _rawTitle && f.Artist == _rawArtist));
 
         public bool ToggleFavorite()
         {
             if (string.IsNullOrEmpty(Title)) return false;
-            var fav = Store.Data.Favorites.FirstOrDefault(f => f.Title == Title && f.Artist == Artist);
+            var fav = Store.Data.Favorites.FirstOrDefault(f => (f.Title == Title && f.Artist == Artist) || (f.Title == _rawTitle && f.Artist == _rawArtist));
             if (fav != null) Store.Data.Favorites.Remove(fav);
             else Store.Data.Favorites.Insert(0, new PlayedItem { Title = Title, Artist = Artist, App = AppName });
             Store.SaveData();

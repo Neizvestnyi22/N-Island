@@ -378,7 +378,7 @@ namespace NIsland.Services
                 {
                     time = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), mode = S.Mode, battery = sys.HasBattery ? (object)new { percent = sys.BatteryPercent, charging = sys.Charging } : null,
                     cpu = sys.CpuPercent(), ram = sys.RamPercent(), volume = Math.Round(AudioService.I.Volume * 100), muted = AudioService.I.Muted, output = AudioService.I.OutputName,
-                    playing = m.HasSession ? new { title = m.Title, artist = m.Artist, app = m.AppName, isPlaying = m.IsPlaying } : null,
+                    playing = m.HasSession ? new { title = m.Title, artist = m.Artist, app = m.SourceName, isPlaying = m.IsPlaying } : null,
                     weather = w != null ? new { city = w.City, temp = Math.Round(w.Temp), text = WeatherService.Describe(w.Code).Text } : null,
                     activeWindow = PcControl.ActiveTitle(), unreadNotifications = NotificationLog.Unread,
                 });
@@ -387,7 +387,7 @@ namespace NIsland.Services
             {
                 var m = MediaService.I;
                 if (!m.HasSession) return (object)"Сейчас ничего не играет";
-                return new { title = m.Title, artist = m.Artist, album = m.Album, app = m.AppName, isPlaying = m.IsPlaying, position = m.HasTime ? Fmt.Time(m.Position) : null, duration = m.HasTime ? Fmt.Time(m.Duration) : null, lyricLine = m.CurrentLyric };
+                return new { title = m.Title, artist = m.Artist, album = m.Album, app = m.SourceName, isPlaying = m.IsPlaying, position = m.HasTime ? Fmt.Time(m.Position) : null, duration = m.HasTime ? Fmt.Time(m.Duration) : null, lyricLine = m.CurrentLyric };
             })),
             new("media_lyrics", "Текст песни", "Полный текст текущей песни (с временем строк, если он синхронный).", 0, Schema(("timestamps", "boolean", "добавить время строк", false)), async a => await Ui(() =>
             {
@@ -500,17 +500,17 @@ namespace NIsland.Services
                 }),
             new("note_add", "Добавить заметку", "Дописать строку в заметки острова.", 1, Schema(("text", "string", "текст", true)),
                 async a => { await Ui(() => { Store.Data.Notes = (Store.Data.Notes ?? "").TrimEnd() + (string.IsNullOrWhiteSpace(Store.Data.Notes) ? "" : "\n") + Str(a, "text", ""); Store.SaveData(); }); return "Добавлено"; }),
-            new("todo_add", "Добавить задачу", "Новая задача в списке острова.", 1, Schema(("text", "string", "текст задачи", true)),
-                async a => { var id = await Ui(() => { var t = new TodoItem { Text = Str(a, "text", "") }; Store.Data.Todos.Insert(0, t); Store.SaveData(); return t.Id; }); return "Задача добавлена, id " + id; }),
+            new("todo_add", "Добавить задачу", "Новая задача в списке острова. Срок и повтор можно написать словами: «завтра в 9 отчёт», «каждый понедельник планёрка».", 1, Schema(("text", "string", "текст задачи", true)),
+                async a => { var id = await Ui(() => { return Daily.AddTodo(Str(a, "text", ""))?.Id ?? throw new InvalidOperationException("Пустой текст"); }); return "Задача добавлена, id " + id; }),
             new("todo_complete", "Отметить задачу", "Отметить задачу выполненной по id (из todos_list).", 1, Schema(("id", "string", "id задачи", true)),
-                async a => await Ui(() => { var t = Store.Data.Todos.FirstOrDefault(x => x.Id == Str(a, "id")); if (t == null) throw new InvalidOperationException("Нет такой задачи"); t.Done = true; Store.SaveData(); return "Готово: " + t.Text; })),
+                async a => await Ui(() => { var t = Store.Data.Todos.FirstOrDefault(x => x.Id == Str(a, "id")); if (t == null) throw new InvalidOperationException("Нет такой задачи"); Daily.Complete(t, true); return "Готово: " + t.Text; })),
             new("reminder_add", "Напоминание", "Напомнить пользователю: через N минут или в указанное время (HH:mm или yyyy-MM-dd HH:mm).", 1,
                 Schema(("text", "string", "о чём напомнить", true), ("minutes", "number", "через сколько минут", false), ("at", "string", "когда: HH:mm или yyyy-MM-dd HH:mm", false)),
                 async a =>
                 {
                     DateTime when;
                     var at = Str(a, "at");
-                    if (at != null && DateTime.TryParse(at, out var d)) { when = at.Length <= 5 ? DateTime.Today + d.TimeOfDay : d; if (when < DateTime.Now) when = when.AddDays(1); }
+                    if (at != null && DateTime.TryParse(at, out var d)) { when = at.Length <= 5 ? DateTime.Today + d.TimeOfDay : d; if (when < DateTime.Now) when = at.Length <= 5 ? when.AddDays(1) : throw new InvalidOperationException("Это время уже прошло"); }
                     else when = DateTime.Now.AddMinutes(Math.Max(1, Num(a, "minutes", 10)));
                     await Ui(() => { Store.Data.Events.Add(new CalEvent { Date = when.Date, Time = when.ToString("HH:mm"), Title = Str(a, "text", "") }); Store.SaveData(); });
                     return "Напомню " + when.ToString("yyyy-MM-dd HH:mm");

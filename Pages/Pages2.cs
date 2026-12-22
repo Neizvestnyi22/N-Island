@@ -98,13 +98,13 @@ namespace NIsland.Pages
             _modeDesc.Text = Modes.Current.Desc;
 
             _presets.Children.Clear();
-            _presets.Columns = 12;   // стилей больше, чем влезает в один ряд
+            _presets.Columns = 16;   // стилей больше, чем влезает в один ряд
             _presetName.Text = Presets.Current.Name;
             foreach (var p in Presets.All)
             {
                 var preset = p;
                 bool on = S.Preset == p.Key;
-                var fill = new LinearGradientBrush(ColorUtil.Parse(p.Bg1, Colors.Black), ColorUtil.Parse(p.Bg2, Colors.Black), 45);
+                Brush fill = p.Scene != null ? Scenery.Brush(p.Scene, 96, 96) : new LinearGradientBrush(ColorUtil.Parse(p.Bg1, Colors.Black), ColorUtil.Parse(p.Bg2, Colors.Black), 45);
                 var dot = new Grid { Width = 26, Height = 26, Cursor = Cursors.Hand, ToolTip = p.Name + (p.Glass ? " · стекло" : "") };
                 dot.Add(
                     new Ellipse { Fill = fill },
@@ -117,7 +117,7 @@ namespace NIsland.Pages
                     new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(ColorUtil.Parse(p.Accent, Colors.White)), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
                 var ring = new Border
                 {
-                    Width = 33, Height = 33, CornerRadius = new CornerRadius(16.5), Margin = new Thickness(0, 1, 0, 1), Background = Brushes.Transparent, BorderThickness = new Thickness(2),
+                    Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Margin = new Thickness(0, 1, 0, 1), Background = Brushes.Transparent, BorderThickness = new Thickness(2),
                     BorderBrush = on ? Brushes.White : Brushes.Transparent, Child = dot, HorizontalAlignment = HorizontalAlignment.Center,
                 };
                 ring.MouseLeftButtonUp += (_, e) => { Presets.Apply(preset); e.Handled = true; };
@@ -125,248 +125,6 @@ namespace NIsland.Pages
                 ring.MouseLeave += (_, __) => _presetName.Text = Presets.Current.Name;
                 _presets.Children.Add(ring);
             }
-        }
-    }
-
-    // =====================================================================
-    //  Центр уведомлений — «шторка»
-    // =====================================================================
-    public class CenterPage : PageBase
-    {
-        readonly StackPanel _list = new();
-        readonly TextBlock _count = UI.Text("", 12, true);
-        readonly Button _clear;
-
-        public CenterPage()
-        {
-            _clear = UI.Pill(UI.IconLabel("", "Очистить", 11), NotificationLog.Clear);
-            _clear.Padding = new Thickness(10, 3, 10, 3);
-            var head = UI.Grid("*,a").Add(_count, _clear.At(0, 1));
-            var scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 0) };
-            Content = UI.Grid(null, "a,*").M(8, 0, 8, 2).Add(head, scroll.At(1, 0));
-            NotificationLog.Changed += () => { if (Visible) Render(); };
-        }
-
-        public override void OnShown() { NotificationLog.MarkRead(); Render(); }
-        public override void OnHidden() => _list.Children.Clear();
-
-        void Render()
-        {
-            var items = NotificationLog.Items;
-            _clear.Show(items.Count > 0);
-            _count.Text = items.Count == 0 ? "Уведомлений нет" : $"Уведомления · {items.Count}";
-            _list.Children.Clear();
-            if (items.Count == 0)
-                _list.Children.Add(UI.Text("Здесь будут сообщения и звонки из всех приложений и сайтов — даже в режиме «Не беспокоить».",
-                    12, false, UI.Dim).M(2, 6, 0, 0));
-            foreach (var it in items.Take(40))
-            {
-                var item = it;
-                var icon = new Border
-                {
-                    Width = 30, Height = 30, CornerRadius = new CornerRadius(8),
-                    Background = it.IsCall ? UI.Hex("#3330D158") : UI.Hex("#22FFFFFF"),
-                    Child = UI.Icon(it.IsCall ? "" : "", 13, it.IsCall ? UI.Hex("#30D158") : Brushes.White),
-                };
-                var text = UI.Col(
-                    UI.Grid("*,a").Add(UI.Text(it.App, 11, true, UI.Dim), UI.Text(Ago.Of(it.Time), 10.5, false, UI.Faint).At(0, 1)),
-                    UI.Text(it.Title, 12.5, true),
-                    string.IsNullOrEmpty(it.Body) ? null : UI.Text(it.Body, 11.5, false, UI.Dim));
-                var del = UI.IconBtn("", () => NotificationLog.Remove(item), 9, 22, "Убрать");
-                del.Opacity = 0;
-                del.VerticalAlignment = VerticalAlignment.Top;
-                var row = new Border
-                {
-                    CornerRadius = new CornerRadius(12), Background = UI.Res("CardBrush"), Padding = new Thickness(8, 6, 6, 6),
-                    Margin = new Thickness(0, 0, 4, 5), Cursor = Cursors.Hand,
-                    Child = UI.Grid("a,*,a").Add(icon.VA(VerticalAlignment.Top), text.At(0, 1).M(10, 0, 4, 0), del.At(0, 2)),
-                };
-                row.MouseEnter += (_, __) => del.Opacity = 1;
-                row.MouseLeave += (_, __) => del.Opacity = 0;
-                row.MouseLeftButtonUp += (_, e) => { if (!e.Handled) CallService.OpenApp(item.AppId); };
-                _list.Children.Add(row);
-            }
-        }
-    }
-
-    // =====================================================================
-    //  Буфер обмена
-    // =====================================================================
-    public class ClipboardPage : PageBase
-    {
-        readonly TextBox _search = UI.Box("Поиск по истории буфера…");
-        readonly StackPanel _list = new();
-
-        public ClipboardPage()
-        {
-            _search.TextChanged += (_, __) => Render();
-            var head = UI.Grid("*,a").Add(_search, UI.IconBtn("", () => { ClipboardService.I.Clear(); Render(); }, 13, 30, "Очистить (кроме закреплённых)").At(0, 1).M(6, 0, 0, 0));
-            var scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 0) };
-            Content = UI.Grid(null, "a,*").M(8, 0, 8, 2).Add(head, scroll.At(1, 0));
-            ClipboardService.I.Copied += _ => { if (Visible) Render(); };
-        }
-
-        public override void OnShown() => Render();
-        public override void OnHidden() => _list.Children.Clear();
-
-        void Render()
-        {
-            _list.Children.Clear();
-            if (!S.ClipWatch)
-            {
-                _list.Children.Add(UI.Text("История буфера выключена в настройках", 12, false, UI.Dim).M(2, 6, 0, 0));
-                return;
-            }
-            var q = _search.Text.Trim();
-            var items = ClipboardService.I.Items.Where(x => q == "" || x.Text.Contains(q, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(x => x.Pinned).ToList();
-            if (items.Count == 0)
-                _list.Children.Add(UI.Text(q == "" ? "Скопируй любой текст — он появится здесь. Клик по записи — скопировать снова." : "Ничего не найдено",
-                    12, false, UI.Dim).M(2, 6, 0, 0));
-            foreach (var it in items)
-            {
-                var item = it;
-                var one = it.Text.Replace("\r", " ").Replace("\n", " ⏎ ").Trim();
-                if (one.Length > 140) one = one[..140] + "…";
-                var pin = UI.IconBtn(it.Pinned ? "" : "", () => { item.Pinned = !item.Pinned; Store.SaveData(); Render(); }, 11, 24, item.Pinned ? "Открепить" : "Закрепить");
-                var del = UI.IconBtn("", () => { ClipboardService.I.Items.Remove(item); Store.SaveData(); Render(); }, 9, 24, "Удалить");
-                pin.Opacity = it.Pinned ? 1 : 0;
-                del.Opacity = 0;
-                var row = new Border
-                {
-                    CornerRadius = new CornerRadius(10), Background = Brushes.Transparent, Padding = new Thickness(8, 4, 4, 4), Cursor = Cursors.Hand,
-                    Child = UI.Grid("*,a,a,a").Add(
-                        UI.Text(one, 12.5, it.Pinned),
-                        UI.Text(Ago.Of(it.Time), 10.5, false, UI.Faint).At(0, 1).M(8, 0, 4, 0),
-                        pin.At(0, 2), del.At(0, 3)),
-                };
-                row.MouseEnter += (_, __) => { row.Background = UI.Res("CardBrush"); pin.Opacity = 1; del.Opacity = 1; };
-                row.MouseLeave += (_, __) => { row.Background = Brushes.Transparent; pin.Opacity = item.Pinned ? 1 : 0; del.Opacity = 0; };
-                row.MouseLeftButtonUp += (_, e) =>
-                {
-                    if (e.Handled) return;
-                    ClipboardService.I.CopyBack(item.Text);
-                    App.Island.Toast("", "Скопировано", one.Length > 50 ? one[..50] + "…" : one);
-                };
-                _list.Children.Add(row);
-            }
-        }
-    }
-
-    // =====================================================================
-    //  Заметки
-    // =====================================================================
-    public class NotesPage : PageBase
-    {
-        readonly TextBox _box = new()
-        {
-            AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White, CaretBrush = Brushes.White,
-            FontSize = 13, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0),
-        };
-        readonly TextBlock _info = UI.Text("", 11);
-
-        public NotesPage()
-        {
-            _box.Template = Ago.PlainBox();
-            _box.SelectionBrush = UI.Res("AccentBrush");
-            _info.Foreground = UI.Faint;
-            _box.TextChanged += (_, __) =>
-            {
-                Store.Data.Notes = _box.Text;
-                Store.SaveData();
-                _info.Text = $"{_box.Text.Length} симв. · сохраняется само";
-            };
-            var foot = UI.Grid("*,a,a").Add(_info,
-                UI.IconBtn("", () => { if (_box.Text != "") { ClipboardService.I.CopyBack(_box.Text); App.Island.Toast("", "Заметка скопирована", null); } }, 12, 26, "Копировать всё").At(0, 1),
-                UI.IconBtn("", () => _box.Clear(), 12, 26, "Очистить").At(0, 2));
-            Content = UI.Grid(null, "*,a").M(8, 0, 8, 0).Add(_box, foot.At(1, 0).M(2, 2, 0, 0));
-        }
-
-        public override void OnShown()
-        {
-            if (_box.Text != Store.Data.Notes) _box.Text = Store.Data.Notes;
-            _info.Text = $"{_box.Text.Length} симв. · сохраняется само";
-        }
-    }
-
-    // =====================================================================
-    //  Таймер, секундомер, сон для музыки
-    // =====================================================================
-    public class TimerPage : PageBase
-    {
-        static TimerService T => TimerService.I;
-        readonly TextBlock _time = UI.Text("05:00", 32, true);
-        readonly Button _start;
-        readonly TextBlock _sw = UI.Text("00:00.0", 24, true);
-        readonly Button _swBtn;
-        readonly TextBlock _laps = UI.Text("", 11);
-        readonly StackPanel _sleep = new() { Orientation = Orientation.Horizontal };
-        readonly DispatcherTimer _ui = new() { Interval = TimeSpan.FromMilliseconds(100) };
-
-        public TimerPage()
-        {
-            _laps.Foreground = UI.Dim;
-            _laps.TextWrapping = TextWrapping.Wrap;
-            var chips = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var m in new[] { 1, 3, 5, 10, 15, 25, 60 })
-            {
-                int mm = m;
-                var b = UI.Pill(m + "м", () => { T.Reset(); T.SetMinutes(mm); });
-                b.Padding = new Thickness(8, 3, 8, 3);
-                b.FontSize = 11;
-                b.Margin = new Thickness(0, 0, 4, 0);
-                chips.Children.Add(b);
-            }
-            _start = UI.Pill("Старт", T.Toggle, true);
-            _start.Padding = new Thickness(18, 5, 18, 5);
-            var ctl = UI.Row(_start,
-                UI.IconBtn("", () => T.Add(-1), 11, 28, "−1 мин").M(6, 0, 0, 0),
-                UI.IconBtn("", () => T.Add(1), 11, 28, "+1 мин"),
-                UI.IconBtn("", T.Reset, 12, 28, "Сбросить"));
-
-            var left = UI.Col(_time, chips.M(0, 4, 0, 6), ctl, _sleep.M(0, 8, 0, 0)).M(12, 0, 0, 0);
-
-            _swBtn = UI.Pill("Старт", T.SwToggle);
-            _swBtn.Padding = new Thickness(14, 4, 14, 4);
-            var right = UI.Col(
-                UI.Text("Секундомер", 11.5, true, UI.Dim),
-                _sw,
-                UI.Row(_swBtn, UI.IconBtn("", T.SwLap, 12, 28, "Круг").M(4, 0, 0, 0), UI.IconBtn("", T.SwReset, 12, 28, "Сбросить")),
-                _laps.M(0, 4, 0, 0));
-            right.VerticalAlignment = VerticalAlignment.Top;
-            right.Margin = new Thickness(0, 4, 10, 0);
-
-            Content = UI.Grid("*,200").Add(left, right.At(0, 1));
-            _ui.Tick += (_, __) => Render();
-            T.Changed += () => { if (Visible) Render(); };
-        }
-
-        public override void OnShown() { Render(); _ui.Start(); }
-        public override void OnHidden() => _ui.Stop();
-
-        void Render()
-        {
-            _time.Text = Fmt.Time(T.Left);
-            _time.Foreground = T.Running ? UI.Hex("#FF9F0A") : Brushes.White;
-            _start.Content = T.Running ? "Пауза" : T.Paused ? "Дальше" : "Старт";
-            var e = T.SwElapsed;
-            _sw.Text = $"{(int)e.TotalMinutes:00}:{e.Seconds:00}.{e.Milliseconds / 100}";
-            _swBtn.Content = T.SwRunning ? "Стоп" : e > TimeSpan.Zero ? "Дальше" : "Старт";
-            _laps.Text = string.Join("   ", T.Laps.Take(4).Select((l, i) => $"#{T.Laps.Count - i} {(int)l.TotalMinutes:00}:{l.Seconds:00}.{l.Milliseconds / 100}"));
-
-            _sleep.Children.Clear();
-            _sleep.Children.Add(UI.Icon("", 12, UI.Dim).M(0, 0, 6, 0));
-            _sleep.Children.Add(UI.Text(T.SleepAt is DateTime s ? $"Пауза музыки в {s:HH:mm}" : "Сон музыки:", 11.5, false, UI.Dim).M(0, 0, 6, 0));
-            foreach (var m in new[] { 0, 15, 30, 60 })
-            {
-                int mm = m;
-                var b = UI.Pill(m == 0 ? "выкл" : m + "м", () => T.SetSleep(mm));
-                b.Padding = new Thickness(7, 2, 7, 2);
-                b.FontSize = 10.5;
-                b.Margin = new Thickness(0, 0, 3, 0);
-                _sleep.Children.Add(b);
-            }
-            if (!T.Running && !T.SwRunning && T.SleepAt == null) _ui.Stop(); else if (Visible) _ui.Start();
         }
     }
 
@@ -385,6 +143,7 @@ namespace NIsland.Pages
         readonly StackPanel _langs = new() { Orientation = Orientation.Horizontal };
         readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(650) };
         int _req;
+        string _from;
 
         public TranslatePage()
         {
@@ -394,10 +153,11 @@ namespace NIsland.Pages
             _in.TextChanged += (_, __) => { _debounce.Stop(); _debounce.Start(); };
             _debounce.Tick += (_, __) => { _debounce.Stop(); Run(); };
 
-            var head = UI.Grid("*,a,a").Add(_langs,
-                UI.Pill(UI.IconLabel("", "Из буфера", 11), FromClipboard).At(0, 1),
-                UI.IconBtn("", () => { if (_out.Text != "") { ClipboardService.I.CopyBack(_out.Text); App.Island.Toast("", "Перевод скопирован", null); } }, 12, 28, "Копировать перевод").At(0, 2).M(4, 0, 0, 0));
-            ((Button)head.Children[1]).Padding = new Thickness(10, 3, 10, 3);
+            var head = UI.Grid("*,a").Add(_langs, UI.Row(
+                UI.IconBtn("\uE8AB", Swap, 12, 28, "Поменять местами: перевод станет исходным текстом"),
+                UI.IconBtn("\uE767", () => { if (_out.Text != "") _ = PcControl.Speak(_out.Text, S.TranslateTo); }, 12, 28, "Прочитать перевод вслух"),
+                UI.IconBtn("\uE77F", FromClipboard, 12, 28, "Вставить из буфера"),
+                UI.IconBtn("\uE8C8", () => { if (_out.Text != "") { ClipboardService.I.CopyBack(_out.Text); App.Island.Toast("\uE8C8", "Перевод скопирован", _out.Text); } }, 12, 28, "Скопировать перевод")).At(0, 1));
 
             var outBox = new Border
             {
@@ -417,17 +177,20 @@ namespace NIsland.Pages
         void RenderLangs()
         {
             _langs.Children.Clear();
-            foreach (var (code, name) in TranslateService.Langs.Take(6))
-            {
-                var c = code;
-                bool on = string.Equals(S.TranslateTo, code, StringComparison.OrdinalIgnoreCase);
-                var b = UI.Pill(code.ToUpperInvariant()[..2], () => { S.TranslateTo = c; RenderLangs(); Run(); }, on, "Перевести на: " + name);
-                b.Padding = new Thickness(9, 3, 9, 3);
-                b.FontSize = 11;
-                b.Margin = new Thickness(0, 0, 4, 0);
-                if (!on) b.Background = UI.Hex("#1EFFFFFF");
-                _langs.Children.Add(b);
-            }
+            var items = TranslateService.Langs.Take(6).Select(l => (l.Code, l.Code.ToUpperInvariant()[..2])).ToList();
+            if (items.All(i => !Same(i.Code, S.TranslateTo))) items[^1] = (S.TranslateTo, S.TranslateTo.ToUpperInvariant()[..2]);
+            _langs.Children.Add(UI.Tabs(items, items.First(i => Same(i.Code, S.TranslateTo)).Code, c => { S.TranslateTo = c; Run(); }));
+        }
+
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Перевод становится исходным текстом, а переводим теперь на язык, с которого переводили.</summary>
+        void Swap()
+        {
+            if (_out.Text == "") return;
+            if (!string.IsNullOrEmpty(_from)) S.TranslateTo = TranslateService.Langs.FirstOrDefault(l => Same(l.Code, _from) || Same(l.Code[..2], _from[..2])).Code ?? S.TranslateTo;
+            RenderLangs();
+            _in.Text = _out.Text;
         }
 
         void FromClipboard()
@@ -446,6 +209,7 @@ namespace NIsland.Pages
                 var (res, from, to) = await TranslateService.Translate(text, S.TranslateTo);
                 if (id != _req) return;
                 _out.Text = res;
+                _from = from;
                 _dir.Text = $"{TranslateService.Name(from)} → {TranslateService.Name(to)}";
             }
             catch
@@ -462,7 +226,7 @@ namespace NIsland.Pages
     {
         readonly TextBox _q = UI.Box("Поиск в интернете, адрес сайта или пример: 12*(3+4)");
         readonly TextBlock _hint = UI.Text("", 12);
-        public override double ExtraHeight => 26;   // два ряда значков
+        public override double ExtraHeight => 34;   // два ряда значков
 
         readonly WrapPanel _tiles = new();
 
@@ -500,7 +264,7 @@ namespace NIsland.Pages
             var calc = Calc.TryEval(t);
             var cur = calc == null ? Currency.Parse(t) : null;
             _money = null;
-            _hint.Text = t == "" ? "Пример, сумма в валюте (100 usd, 50 евро в рубли), сайт или поиск · правый клик по значку — убрать"
+            _hint.Text = t == "" ? "Пример, валюта («100 usd»), сайт или поиск. Правый клик по значку — убрать"
                 : calc != null ? $"= {calc}   (Enter — скопировать)"
                 : cur != null ? "Считаю по курсу…"
                 : LooksLikeUrl(t) ? "Enter — открыть сайт"

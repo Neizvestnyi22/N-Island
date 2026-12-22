@@ -555,7 +555,7 @@ namespace NIsland.Services
                     await Ui(() =>
                     {
                         var it = list[idx - 1];
-                        if (cmd == "done") it.Done = !it.Done; else list.Remove(it);
+                        if (cmd == "done") Daily.Complete(it, !it.Done); else list.Remove(it);
                         Store.SaveData();
                         if (cmd == "done" && it.Done) Pet.Did("todo");
                     });

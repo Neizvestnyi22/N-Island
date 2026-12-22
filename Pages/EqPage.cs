@@ -64,7 +64,7 @@ namespace NIsland.Pages
                 head,
                 _status.At(1, 0).M(0, 4, 0, 2),
                 UI.Col(_install, _device).At(2, 0).M(0, 2, 0, 4),
-                new ScrollViewer { Content = _presets, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.At(3, 0));
+                new ScrollViewer { Content = _presets, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 6) }.At(3, 0));
             left.Width = 200;
 
             // во время перетаскивания применяем не чаще 6 раз в секунду — APO перечитывает файл при каждом изменении

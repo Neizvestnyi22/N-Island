@@ -18,330 +18,6 @@ using NIsland.Services;
 namespace NIsland.Pages
 {
     // =====================================================================
-    //  Календарь
-    // =====================================================================
-    public class CalendarPage : PageBase
-    {
-        DateTime _month = new(DateTime.Today.Year, DateTime.Today.Month, 1);
-        DateTime _sel = DateTime.Today;
-        readonly TextBlock _monthLabel = UI.Text("", 13, true);
-        readonly UniformGrid _days = new() { Columns = 7, Rows = 6 };
-        readonly UniformGrid _week = new() { Columns = 7 };
-        readonly TextBlock _selLabel = UI.Text("", 13, true);
-        readonly StackPanel _list = new();
-        readonly TextBox _time = UI.Box("чч:мм", 58);
-        readonly TextBox _title = UI.Box("Новое событие");
-
-        public CalendarPage()
-        {
-            var head = UI.Grid("*,a,a").Add(
-                _monthLabel,
-                UI.IconBtn("", () => { _month = _month.AddMonths(-1); Render(); }, 10, 22).At(0, 1),
-                UI.IconBtn("", () => { _month = _month.AddMonths(1); Render(); }, 10, 22).At(0, 2));
-
-            var left = UI.Grid(null, "22,16,*").M(4, 0, 0, 0);
-            left.Width = 230;
-            left.Add(head, _week.At(1, 0), _days.At(2, 0));
-
-            _list.Margin = new Thickness(0, 4, 0, 4);
-            var scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            _time.FontSize = _title.FontSize = 12;
-            var add = UI.Grid("a,*,a").Add(
-                _time,
-                _title.At(0, 1).M(6, 0, 6, 0),
-                UI.IconBtn("", AddEvent, 12, 28, "Добавить").At(0, 2));
-            _title.KeyDown += (_, e) => { if (e.Key == Key.Enter) AddEvent(); };
-            _time.KeyDown += (_, e) => { if (e.Key == Key.Enter) _title.Focus(); };
-
-            var right = UI.Grid(null, "22,*,a").M(18, 0, 6, 4).Add(_selLabel, scroll.At(1, 0), add.At(2, 0));
-
-            Content = UI.Grid("a,*").Add(left, right.At(0, 1));
-            Store.Data.Events.CollectionChanged += (_, __) => { if (Visible) Render(); };
-        }
-
-        public override void OnShown() => Render();
-
-        void Render()
-        {
-            var ru = Fmt.Ru;
-            _monthLabel.Text = Fmt.Cap(ru.DateTimeFormat.MonthNames[_month.Month - 1]) + " " + _month.Year;
-            _week.Children.Clear();
-            var names = S.CalMondayFirst ? new[] { "Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс" } : new[] { "Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб" };
-            foreach (var n in names)
-                _week.Children.Add(UI.Text(n, 10, false, UI.Faint).HA(HorizontalAlignment.Center));
-
-            _days.Children.Clear();
-            int first = (int)_month.DayOfWeek;
-            if (S.CalMondayFirst) first = (first + 6) % 7;
-            var start = _month.AddDays(-first);
-            var withEvents = Store.Data.Events.Select(e => e.Date.Date).ToHashSet();
-            for (int i = 0; i < 42; i++)
-            {
-                var d = start.AddDays(i);
-                bool cur = d.Month == _month.Month, today = d == DateTime.Today, sel = d == _sel;
-                var tb = UI.Text(d.Day.ToString(), 11, today || sel, cur ? Brushes.White : UI.Faint).HA(HorizontalAlignment.Center);
-                if (today) tb.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
-                var cell = new Grid { Background = Brushes.Transparent, Cursor = Cursors.Hand };
-                var bg = new Border
-                {
-                    Width = 20, Height = 17, CornerRadius = new CornerRadius(8.5),
-                    Background = today ? UI.Res("AccentBrush") : sel ? UI.Hex("#33FFFFFF") : Brushes.Transparent,
-                };
-                cell.Add(bg, tb);
-                if (withEvents.Contains(d) && !today)
-                    cell.Add(new Ellipse { Width = 3, Height = 3, Fill = UI.Res("AccentBrush"), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center });
-                var day = d;
-                cell.MouseLeftButtonUp += (_, e) =>
-                {
-                    _sel = day;
-                    if (day.Month != _month.Month) _month = new DateTime(day.Year, day.Month, 1);
-                    Render();
-                    e.Handled = true;
-                };
-                _days.Children.Add(cell);
-            }
-
-            _selLabel.Text = _sel == DateTime.Today ? "Сегодня" : Fmt.Cap(_sel.ToString("dddd, d MMMM", ru));
-            _list.Children.Clear();
-            var evs = Store.Data.Events.Where(e => e.Date.Date == _sel).OrderBy(e => e.Time ?? "").ToList();
-            if (evs.Count == 0)
-                _list.Children.Add(UI.Text("Нет событий", 12, false, UI.Dim).M(0, 6, 0, 0));
-            foreach (var ev in evs)
-            {
-                var item = ev;
-                var del = UI.IconBtn("", () => { Store.Data.Events.Remove(item); Store.SaveData(); }, 9, 22, "Удалить");
-                del.Opacity = 0.5;
-                var row = UI.Grid("a,*,a").M(0, 2, 0, 2).Add(
-                    new Border { Width = 3, Height = 26, CornerRadius = new CornerRadius(1.5), Background = UI.Res("AccentBrush") },
-                    UI.Col(UI.Text(ev.Title, 12.5, true), UI.Text(ev.TimeLabel, 11, false, UI.Dim)).At(0, 1).M(8, 0, 4, 0),
-                    del.At(0, 2));
-                _list.Children.Add(row);
-            }
-        }
-
-        void AddEvent()
-        {
-            var title = _title.Text.Trim();
-            if (title == "") return;
-            string time = null;
-            var t = _time.Text.Trim().Replace('.', ':').Replace(' ', ':');
-            if (t.Length > 0)
-            {
-                if (t.Length <= 2 && int.TryParse(t, out var hh)) t = hh + ":00";
-                if (TimeSpan.TryParse(t, out var ts) && ts < TimeSpan.FromDays(1)) time = ts.ToString(@"hh\:mm");
-            }
-            var ev = new CalEvent { Date = _sel, Time = time, Title = title };
-            if (ev.At is DateTime at && at < DateTime.Now) ev.Notified = true;
-            Store.Data.Events.Add(ev);
-            Store.SaveData();
-            _title.Text = "";
-            _time.Text = "";
-        }
-    }
-
-    // =====================================================================
-    //  Задачи
-    // =====================================================================
-    public class TodoPage : PageBase
-    {
-        readonly TextBox _input = UI.Box("Новая задача… (Enter)");
-        readonly StackPanel _list = new();
-        readonly TextBlock _footer = UI.Text("", 11.5, false);
-
-        public TodoPage()
-        {
-            _footer.Foreground = UI.Dim;
-            _input.KeyDown += (_, e) => { if (e.Key == Key.Enter) Add(); };
-            var top = UI.Grid("*,a").Add(_input, UI.IconBtn("", Add, 13, 30, "Добавить").At(0, 1).M(6, 0, 0, 0));
-            var scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 0) };
-            var foot = UI.Grid("*,a").Add(_footer,
-                UI.Pill("Убрать выполненные", ClearDone).At(0, 1));
-            ((Button)foot.Children[1]).Padding = new Thickness(10, 3, 10, 3);
-            ((Button)foot.Children[1]).FontSize = 11;
-            Content = UI.Grid(null, "a,*,a").M(8, 0, 8, 2).Add(top, scroll.At(1, 0), foot.At(2, 0));
-        }
-
-        public override void OnShown() => Render();
-
-        void Add()
-        {
-            var t = _input.Text.Trim();
-            if (t == "") return;
-            Store.Data.Todos.Insert(0, new TodoItem { Text = t });
-            Store.SaveData();
-            _input.Text = "";
-            Render();
-        }
-
-        void ClearDone()
-        {
-            foreach (var d in Store.Data.Todos.Where(x => x.Done).ToList()) Store.Data.Todos.Remove(d);
-            Store.SaveData();
-            Render();
-        }
-
-        void Render()
-        {
-            _list.Children.Clear();
-            var items = Store.Data.Todos.Where(t => !S.TodoHideDone || !t.Done).OrderBy(t => t.Done).ToList();
-            if (items.Count == 0)
-                _list.Children.Add(UI.Text("Задач нет — можно отдыхать ✨", 12.5, false, UI.Dim).M(4, 8, 0, 0));
-            foreach (var t in items)
-            {
-                var item = t;
-                var chk = new CheckBox { Style = UI.St("RoundCheck"), IsChecked = t.Done, VerticalAlignment = VerticalAlignment.Center };
-                chk.Click += (_, __) => { item.Done = chk.IsChecked == true; Store.SaveData(); if (item.Done) Pet.Did("todo"); Render(); };
-                var text = UI.Text(t.Text, 13, false, t.Done ? UI.Faint : Brushes.White);
-                if (t.Done) text.TextDecorations = TextDecorations.Strikethrough;
-                var del = UI.IconBtn("", () => { Store.Data.Todos.Remove(item); Store.SaveData(); Render(); }, 11, 24, "Удалить");
-                del.Visibility = Visibility.Hidden;
-                var row = UI.Grid("a,*,a").Add(chk, text.At(0, 1).M(10, 0, 4, 0), del.At(0, 2));
-                var box = new Border { Child = row, Padding = new Thickness(6, 3, 4, 3), CornerRadius = new CornerRadius(8), Background = Brushes.Transparent };
-                box.MouseEnter += (_, __) => { del.Visibility = Visibility.Visible; box.Background = UI.Res("CardBrush"); };
-                box.MouseLeave += (_, __) => { del.Visibility = Visibility.Hidden; box.Background = Brushes.Transparent; };
-                _list.Children.Add(box);
-            }
-            int done = Store.Data.Todos.Count(x => x.Done);
-            _footer.Text = $"{Store.Data.Todos.Count - done} осталось · {done} выполнено";
-        }
-    }
-
-    // =====================================================================
-    //  Помодоро
-    // =====================================================================
-    public class PomodoroPage : PageBase
-    {
-        static PomodoroService P => PomodoroService.I;
-        readonly StatusRing _ring = new() { Width = 112, Height = 112, Thickness = 7 };
-        readonly TextBlock _time = UI.Text("25:00", 26, true);
-        readonly TextBlock _phase = UI.Text("Фокус", 12);
-        readonly Button _start;
-        readonly RadioButton[] _phases = new RadioButton[3];
-        readonly TextBlock _stats = UI.Text("", 12);
-
-        public PomodoroPage()
-        {
-            _time.HorizontalAlignment = _phase.HorizontalAlignment = HorizontalAlignment.Center;
-            _phase.Foreground = UI.Dim;
-            var ringBox = new Grid { Width = 112, Height = 112 }.Add(_ring, UI.Col(_time, _phase));
-
-            var seg = new StackPanel { Orientation = Orientation.Horizontal };
-            string[] names = { "Фокус", "Перерыв", "Длинный" };
-            for (int i = 0; i < 3; i++)
-            {
-                int k = i;
-                _phases[i] = new RadioButton { Style = UI.St("Segment"), Content = names[i], GroupName = "pomo" };
-                _phases[i].Click += (_, __) => P.SetPhase((PomoPhase)k);
-                seg.Children.Add(_phases[i]);
-            }
-            var segBox = UI.Rail(seg);
-
-            _start = UI.Pill("Старт", P.Toggle, true);
-            _start.Padding = new Thickness(22, 7, 22, 7);
-            _start.FontSize = 13;
-            var buttons = UI.Row(_start,
-                UI.IconBtn("", P.Reset, 14, 34, "Сбросить").M(8, 0, 0, 0),
-                UI.IconBtn("", P.Skip, 14, 34, "Пропустить фазу"));
-            _stats.Foreground = UI.Dim;
-
-            var right = UI.Col(segBox, buttons.M(0, 14, 0, 0), _stats.M(2, 12, 0, 0)).M(28, 0, 0, 0);
-            Content = UI.Row(ringBox, right).M(18, 0, 0, 0);
-            P.Changed += () => { if (Visible) Render(); };
-        }
-
-        public override void OnShown() => Render();
-
-        void Render()
-        {
-            _time.Text = Fmt.Time(P.Remaining);
-            _phase.Text = P.PhaseName;
-            _ring.Progress = P.Progress;
-            _ring.RingBrush = new SolidColorBrush(P.Phase == PomoPhase.Focus ? Color.FromRgb(0xFF, 0x45, 0x3A) : Color.FromRgb(0x30, 0xD1, 0x58));
-            _start.Content = P.Running ? "Пауза" : P.Remaining < P.Total ? "Продолжить" : "Старт";
-            _phases[(int)P.Phase].IsChecked = true;
-            int r = Math.Max(1, S.PomoRounds);
-            _stats.Text = $"🍅 Сегодня: {PomodoroService.TodayCount}   ·   раунд {P.Round % r + 1} из {r}";
-        }
-    }
-
-    // =====================================================================
-    //  Вода
-    // =====================================================================
-    public class WaterPage : PageBase
-    {
-        readonly TextBlock _big = UI.Text("0.0", 34, true);
-        readonly TextBlock _goal = UI.Text("/ 2.0 л", 14);
-        readonly TextBlock _info = UI.Text("", 12);
-        readonly Border _barFill = new() { CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-        readonly Grid _chart = new() { Height = 92 };
-        readonly Button _drink;
-
-        public WaterPage()
-        {
-            _goal.Foreground = _info.Foreground = UI.Dim;
-            _goal.VerticalAlignment = VerticalAlignment.Bottom;
-            _goal.Margin = new Thickness(6, 0, 0, 7);
-            _barFill.Background = UI.Hex("#0A84FF");
-            var bar = new Grid { Height = 6, Width = 230, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) }
-                .Add(new Border { CornerRadius = new CornerRadius(3), Background = UI.Hex("#26FFFFFF") }, _barFill);
-
-            _drink = UI.Pill(UI.IconLabel("", "Выпить"), () => Water.Drink(S.WaterCup), true);
-            var buttons = UI.Row(_drink,
-                UI.IconBtn("", Water.Undo, 13, 30, "Отменить последний стакан").M(6, 0, 0, 0),
-                UI.IconBtn("", () => App.ShowSettings("water"), 13, 30, "Настройки воды"));
-
-            var left = UI.Col(
-                UI.Row(_big, _goal),
-                _info,
-                bar,
-                buttons.M(0, 12, 0, 0)).M(14, 0, 0, 0);
-            left.Width = 300;
-
-            Content = UI.Grid("a,*").Add(left, _chart.At(0, 1).M(16, 0, 10, 0).VA(VerticalAlignment.Center));
-            Water.Changed += () => { if (Visible) Render(); };
-        }
-
-        public override void OnShown() => Render();
-
-        void Render()
-        {
-            int ml = Water.TodayMl;
-            _big.Text = Fmt.Liters(ml);
-            _goal.Text = $"/ {Fmt.Liters(S.WaterGoal)} л";
-            var next = Water.NextReminder;
-            _info.Text = $"Сегодня · {Math.Round(Water.Progress * 100)}%" + (next != null && Water.Progress < 1 ? $" · Напомню в {next:HH:mm}" : Water.Progress >= 1 ? " · Цель выполнена 🎉" : "");
-            _barFill.Width = 230 * Water.Progress;
-            _drink.Content = UI.IconLabel("", $"Выпить {S.WaterCup} мл");
-
-            // график по часам
-            _chart.Children.Clear();
-            _chart.ColumnDefinitions.Clear();
-            _chart.RowDefinitions.Clear();
-            _chart.RowDefinitions.Add(new RowDefinition());
-            _chart.RowDefinitions.Add(new RowDefinition { Height = new GridLength(14) });
-            var hours = Water.Hourly();
-            int from = Math.Clamp(S.WaterFrom, 0, 23), to = Math.Clamp(S.WaterTo, from + 1, 24);
-            int max = Math.Max(S.WaterCup * 2, hours.Max());
-            for (int h = from; h < to; h++)
-            {
-                _chart.ColumnDefinitions.Add(new ColumnDefinition());
-                int col = h - from;
-                double frac = hours[h] / (double)max;
-                var b = new Border
-                {
-                    Width = 9, CornerRadius = new CornerRadius(4.5), VerticalAlignment = VerticalAlignment.Bottom,
-                    Height = Math.Max(4, frac * 74),
-                    Background = hours[h] > 0 ? (h == DateTime.Now.Hour ? UI.Hex("#64D2FF") : UI.Hex("#0A84FF")) : UI.Hex("#22FFFFFF"),
-                    ToolTip = $"{h}:00 — {hours[h]} мл",
-                };
-                _chart.Children.Add(b.At(0, col));
-                if ((h - from) % 3 == 0)
-                    _chart.Children.Add(UI.Text(h.ToString("00"), 9.5, false, UI.Faint).HA(HorizontalAlignment.Center).At(1, col));
-            }
-        }
-    }
-
-    // =====================================================================
     //  Намаз
     // =====================================================================
     public class PrayerPage : PageBase
@@ -373,6 +49,17 @@ namespace NIsland.Pages
             Render();
         }
 
+        /// <summary>Небо в минуту намаза: предрассветное, рассвет, полдень, вечер, закат, ночь.</summary>
+        static Brush SkyAt(int i, List<(string Name, TimeSpan At)> list)
+        {
+            var (height, part) = i switch { 0 => (-0.12, 0.9), 1 => (0.06, 0.12), 2 => (1.0, 0.5), 3 => (0.45, 0.76), 4 => (0.02, 0.86), _ => (-0.8, 0.5) };
+            var img = Scenery.Get(FormattableString.Invariant($"sky|1,20,2,270,{height},{part}"), 90, 110);
+            if (img == null) return UI.Res("CardBrush");
+            var b = new ImageBrush(img) { Stretch = Stretch.UniformToFill };
+            b.Freeze();
+            return b;
+        }
+
         void Render()
         {
             var list = PrayerService.Cached;
@@ -384,15 +71,13 @@ namespace NIsland.Pages
             {
                 var (name, at) = list[i];
                 bool next = i == nextIdx, past = at <= now;
+                var inside = UI.Col(UI.Text(name, 12, false, UI.Hex("#E4FFFFFF")).HA(HorizontalAlignment.Center), UI.Text(at.ToString(@"hh\:mm"), 17, true, Brushes.White).HA(HorizontalAlignment.Center));
                 var card = new Border
                 {
-                    CornerRadius = new CornerRadius(12), Margin = new Thickness(3, 0, 3, 0), Padding = new Thickness(4, 10, 4, 10),
-                    Background = next ? UI.Res("AccentBrush") : UI.Res("CardBrush"),
-                    Child = UI.Col(
-                        UI.Text(name, 12, false, next ? Brushes.White : UI.Dim).HA(HorizontalAlignment.Center),
-                        UI.Text(at.ToString(@"hh\:mm"), 17, true, past && !next ? UI.Faint : Brushes.White).HA(HorizontalAlignment.Center)),
+                    CornerRadius = new CornerRadius(14), Margin = new Thickness(3, next ? 0 : 5, 3, next ? 0 : 5), Padding = new Thickness(4, 10, 4, 10),
+                    Background = SkyAt(i, list), Opacity = next ? 1 : past ? 0.42 : 0.72, Child = inside.VA(VerticalAlignment.Bottom),
+                    BorderBrush = next ? Brushes.White : UI.Res("RimBrush"), BorderThickness = new Thickness(next ? 1.5 : 1),
                 };
-                if (next) foreach (var x in ((StackPanel)card.Child).Children.OfType<TextBlock>()) x.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
                 _cards.Children.Add(card);
             }
             if (nextIdx >= 0)
@@ -560,6 +245,8 @@ namespace NIsland.Pages
         readonly DispatcherTimer _t = new() { Interval = TimeSpan.FromSeconds(2) };
         readonly DispatcherTimer _briApply = new() { Interval = TimeSpan.FromMilliseconds(90) };
         Border _awakeTile, _micTile;
+        readonly LiquidGauge _cpu = new(48), _ram = new(48), _battery = new(48, less: true);
+        FrameworkElement _batteryBox;
         bool _setting;
 
         public QuickPage()
@@ -570,7 +257,11 @@ namespace NIsland.Pages
             _volIcon = UI.IconBtn("", () => AudioService.I.ToggleMute(), 14, 28, "Без звука");
             var volRow = UI.Grid("a,*,a").Add(_volIcon, _vol.At(0, 1).M(6, 0, 6, 0), _volText.At(0, 2));
             _briRow = UI.Grid("a,*,a").Add(UI.IconBtn("", null, 14, 28), _bri.At(0, 1).M(6, 0, 6, 0), _briText.At(0, 2));
-            var sliders = UI.Col(volRow, _briRow.M(0, 2, 0, 0));
+            FrameworkElement Named(LiquidGauge g, string name) => UI.Col(g.HA(HorizontalAlignment.Center), UI.Text(name, 10, false, UI.Dim).HA(HorizontalAlignment.Center).M(0, 2, 0, 0)).M(0, 0, 22, 0);
+            _batteryBox = Named(_battery, "Заряд");
+            var gauges = UI.Row(Named(_cpu, "Процессор"), Named(_ram, "Память"), _batteryBox);
+            gauges.HorizontalAlignment = HorizontalAlignment.Center;
+            var sliders = UI.Col(volRow, _briRow.M(0, 1, 0, 0), gauges.M(22, 7, 0, 0));
             sliders.Width = 250;
 
             _vol.ValueChanged += (_, __) => { if (!_setting) AudioService.I.SetVolume(_vol.Value); _volText.Text = Math.Round(_vol.Value * 100) + "%"; };
@@ -647,10 +338,14 @@ namespace NIsland.Pages
             long mb;
             using (var p = Process.GetCurrentProcess()) mb = p.WorkingSet64 / (1024 * 1024);
             NetSpeed.Sample();
-            _stats.Text = $"ЦП {s.CpuPercent()}%  ·  ОЗУ {s.RamPercent()}%" +
-                          (s.HasBattery ? $"  ·  Батарея {s.BatteryPercent}%{(s.Charging ? " ⚡" : s.BatteryLeft is TimeSpan left ? $" (~{(int)left.TotalHours} ч {left.Minutes} мин)" : "")}" : "") +
-                          $"  ·  ↓{NetSpeed.Fmt(NetSpeed.Down)} ↑{NetSpeed.Fmt(NetSpeed.Up)}" +
-                          $"  ·  N-Island {mb} МБ";
+            int cpu = s.CpuPercent(), ram = s.RamPercent();
+            _cpu.Set(cpu / 100.0, cpu + "%");
+            _ram.Set(ram / 100.0, ram + "%");
+            _batteryBox.Show(s.HasBattery);
+            if (s.HasBattery) _battery.Set(s.BatteryPercent / 100.0, s.BatteryPercent + "%");
+            string left = !s.HasBattery ? "" : s.Charging ? "⚡ " + I18n.T("Заряжается") + "  ·  " : s.BatteryLeft is TimeSpan t ? $"{I18n.T("Хватит на")} {(int)t.TotalHours} {I18n.T("ч")} {t.Minutes} {I18n.T("мин")}  ·  " : "";
+            _stats.Tag = "no-translate";
+            _stats.Text = $"{left}↓ {NetSpeed.Fmt(NetSpeed.Down)}  ↑ {NetSpeed.Fmt(NetSpeed.Up)}  ·  N-Island {mb} {I18n.T("МБ")}";
         }
     }
 }

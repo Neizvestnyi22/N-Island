@@ -63,7 +63,10 @@ namespace NIsland.Controls
             _rig.LookX += (lx - _rig.LookX) * q;
             _rig.LookY += (ly - _rig.LookY) * q;
             _rig.Skin = _skin; _rig.Hat = Hat; _rig.Tint = Tint; _rig.Bpm = Bpm; _rig.Level = Level; _rig.Jump = _jump; _rig.Spin = _spin;
+            _rig.SinceBeat = SinceBeat; _rig.Acts = Store.Settings?.MascotActs != false && Store.Settings?.LiteMode != true;
+            bool was = _rig.Acting;
             _rig.Step(dt, Current);
+            if (was != _rig.Acting) Retime();
 
             // большой персонаж на мелком экране: точек в полтора раза больше, чем видно глазу, — считаем меньше, рисуем так же крупно
             if (s > 80) k = Math.Min(k, 1.2);
@@ -95,7 +98,7 @@ namespace NIsland.Controls
         }
 
         /// <summary>Новые облики и настроения → ближайшие из плоского набора (запасной рисунок и виджет в Telegram).</summary>
-        public static string OldSkin(string skin) => skin switch { "panda" or "fox" => "cat", "dino" or "penguin" => "blob", "alien" => "robot", "bear" or "owl" => "cat", "frog" or "axolotl" => "blob", "unicorn" => "bunny", _ => skin };
+        public static string OldSkin(string skin) => skin switch { "panda" or "fox" => "cat", "dino" or "penguin" => "blob", "alien" => "robot", "bear" or "owl" => "cat", "frog" or "axolotl" => "blob", "unicorn" or "sheep" => "bunny", "dog" or "koala" or "hamster" or "raccoon" or "capybara" => "cat", "dragon" or "octopus" or "bee" or "chick" => "blob", _ => skin };
 
         public static string OldHat(string hat) => hat switch { "wizard" or "propeller" => "party", "chef" or "grad" => "cap", "halo" => "crown", "nightcap" => "santa", "shades" => "glasses", "viking" or "cowboy" or "tophat" or "beanie" => "cap", "sprout" => "flower", _ => hat };
 

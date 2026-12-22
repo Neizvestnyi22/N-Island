@@ -28,16 +28,19 @@ namespace NIsland.Services
             sys.CpuPercent();
             Thread.Sleep(300);
             var sb = new StringBuilder("💻 <b>" + H(Environment.MachineName) + "</b> · " + DateTime.Now.ToString("HH:mm") + "\n");
-            if (sys.HasBattery) sb.Append($"🔋 {sys.BatteryPercent}%{(sys.Charging ? " ⚡ заряжается" : sys.BatteryLeft is TimeSpan left ? $" · ещё {(int)left.TotalHours} ч {left.Minutes} мин" : "")}\n");
-            sb.Append($"⚙️ Процессор {sys.CpuPercent()}% · память {sys.RamPercent()}%\n");
+            void Line(string icon, string name, string value) => sb.Append($"\n{icon} {T(name)}: {value}");
+            if (sys.HasBattery) Line(sys.Charging ? "⚡" : "🔋", "Батарея", BatteryShort());
+            Line("🧠", "Процессор", $"{Bar(sys.CpuPercent() / 100.0)} {sys.CpuPercent()}%");
+            Line("🧮", "Память", $"{Bar(sys.RamPercent() / 100.0)} {sys.RamPercent()}%");
+            Line("🔊", "Громкость", $"{Math.Round(AudioService.I.Volume * 100)}%" + (AudioService.I.Muted ? ", " + T("без звука") : ""));
+            if (AudioService.I.OutputName is { Length: > 0 } dev) Line("🎧", "Устройство", H(dev));
             var up = Maint.Uptime;
-            sb.Append($"⏱ Работает {(up.TotalDays >= 1 ? (int)up.TotalDays + " дн " : "")}{up.Hours} ч {up.Minutes} мин\n");
-            sb.Append($"🔊 Громкость {Math.Round(AudioService.I.Volume * 100)}%{(AudioService.I.Muted ? " (без звука)" : "")} · {H(AudioService.I.OutputName)}\n");
-            sb.Append($"🪟 Активное окно: {H(Cut(PcControl.ActiveTitle(), 60))}\n");
-            if (Vpn.Active) sb.Append("🔒 VPN включён\n");
-            if (sys.KeepAwake) sb.Append("☕ Не засыпает\n");
-            sb.Append($"🌙 Режим: {H(T(Modes.Current.Name))}");
-            if (m.HasSession) sb.Append($"\n🎵 {(m.IsPlaying ? "Играет" : "Пауза")}: {H(m.TrackLine)}");
+            Line("⏱", "Работает", (up.TotalDays >= 1 ? (int)up.TotalDays + " " + T("дн") + " " : "") + $"{up.Hours} {T("ч")} {up.Minutes} {T("мин")}");
+            if (PcControl.ActiveTitle() is { Length: > 0 } win) Line("🪟", "Окно", H(Cut(win, 60)));
+            if (Vpn.Active) Line("🔒", "VPN", T("включён"));
+            if (sys.KeepAwake) Line("☕", "Сон", T("не засыпает"));
+            Line("🌙", "Режим", H(T(Modes.Current.Name)));
+            if (m.HasSession) Line("🎵", m.IsPlaying ? "Играет" : "На паузе", H(m.TrackLine));
             return sb.ToString();
         }
 
@@ -54,22 +57,35 @@ namespace NIsland.Services
         }
 
         static string DisksText() =>
-            "💾 <b>Диски</b>\n" + string.Join("\n", DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable)
-                .Select(d => $"{d.Name.TrimEnd('\\')} {H(d.VolumeLabel)} — свободно {Maint.Size(d.AvailableFreeSpace)} из {Maint.Size(d.TotalSize)} ({100 - d.AvailableFreeSpace * 100 / Math.Max(1, d.TotalSize)}% занято)"));
+            "💾 <b>Диски</b>\n\n" + string.Join("\n", DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable)
+                .Select(d => (d, used: 100 - d.AvailableFreeSpace * 100 / Math.Max(1, d.TotalSize)))
+                .Select(x => $"{x.d.Name.TrimEnd('\\', ':')} {H(x.d.VolumeLabel)}".Trim() + $": {Bar(x.used / 100.0)} {x.used}%, {T("свободно")} {Maint.Size(x.d.AvailableFreeSpace)} {T("из")} {Maint.Size(x.d.TotalSize)}"));
+
+        static string BatteryShort()
+        {
+            var sys = SystemService.I;
+            return $"{sys.BatteryPercent}%" + (sys.Charging ? ", " + T("заряжается") : sys.BatteryLeft is TimeSpan l ? $", {T("ещё")} {(int)l.TotalHours} {T("ч")} {l.Minutes} {T("мин")}" : "");
+        }
 
         static async Task<string> BatteryText()
         {
             var sys = SystemService.I;
             if (!sys.HasBattery) return "🔌 У этого ПК нет батареи";
             var hb = await Maint.Battery();
-            return $"🔋 {sys.BatteryPercent}%{(sys.Charging ? " ⚡ заряжается" : sys.BatteryLeft is TimeSpan l ? $" · ещё {(int)l.TotalHours} ч {l.Minutes} мин" : "")}" +
-                   (hb != null && hb.Design > 0 ? $"\nИзнос: ёмкость {hb.Full * 100 / hb.Design}% от новой" + (hb.Cycles > 0 ? $" · циклов {hb.Cycles}" : "") : "");
+            var sb = new StringBuilder($"🔋 <b>{T("Батарея")}</b>\n\n⚡ {T("Заряд")}: {Bar(sys.BatteryPercent / 100.0)} {BatteryShort()}");
+            if (hb != null && hb.Design > 0)
+            {
+                sb.Append($"\n🩺 {T("Ёмкость от новой")}: {hb.Full * 100 / hb.Design}%");
+                if (hb.Cycles > 0) sb.Append($"\n🔁 {T("Циклов")}: {hb.Cycles}");
+            }
+            return sb.ToString();
         }
 
         static async Task<string> WifiText()
         {
             var l = await WifiTools.Current();
-            return l == null ? "📶 Wi-Fi не подключён" : $"📶 <b>{H(l.Ssid)}</b> · сигнал {l.Signal}% ({l.Rssi} dBm)\nканал {l.Channel} · {H(l.Band)} · {H(l.Standard)} · {Math.Max(l.RxMbps, l.TxMbps):0} Мбит/с";
+            if (l == null) return "📶 Wi-Fi не подключён";
+            return $"📶 <b>{H(l.Ssid)}</b>\n\n📡 {T("Сигнал")}: {Bar(l.Signal / 100.0)} {l.Signal}% ({l.Rssi} dBm)\n🚀 {T("Скорость")}: {Math.Max(l.RxMbps, l.TxMbps)} {T("Мбит/с")}\n📻 {T("Канал")}: {l.Channel}, {H(l.Band)}\n🏷 {T("Стандарт")}: {H(l.Standard)}";
         }
 
         static async Task<string> PingText(string arg)
@@ -281,7 +297,8 @@ namespace NIsland.Services
             if (bytes == null) { await Message("Файл больше 20 МБ — Telegram не отдаёт такие ботам"); return; }
             var dir = Path.Combine(PcControl.Places[1].Path(), "N-Island");
             Directory.CreateDirectory(dir);
-            name = string.Concat((string.IsNullOrEmpty(name) ? Path.GetFileName(fp) : name).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            // имя прислал собеседник: ни путей, ни зарезервированных слов вроде CON, ни точек в конце
+            name = SafeName(string.IsNullOrEmpty(name) ? Path.GetFileName(fp) : name);
             var target = Path.Combine(dir, name);
             for (int i = 2; File.Exists(target); i++) target = Path.Combine(dir, Path.GetFileNameWithoutExtension(name) + $" ({i})" + Path.GetExtension(name));
             await File.WriteAllBytesAsync(target, bytes);
@@ -334,6 +351,7 @@ namespace NIsland.Services
             if (_thread.Value <= 0) _thread.Value = await Topic("screen");
             await Action("upload_photo");
             var bytes = await Task.Run(() => PcControl.Screenshot(which, png));
+            if (TestSink == null) Sound.Play(SoundEvent.Shot);   // за ПК слышно, что экран сняли
             var caption = "🖥 " + DateTime.Now.ToString("HH:mm:ss") + (which == -1 ? " · " + H(Cut(PcControl.ActiveTitle(), 60)) : "");
             var keys = K(Row(B("🔄 Ещё раз", "sh:" + which), B("🖼 Без сжатия", "sh:png"), B("🪟 Окно", "sh:-1")));
             if (png) await Upload("sendDocument", "document", Bytes(bytes, "image/png"), $"screen-{DateTime.Now:HHmmss}.png", caption);
@@ -382,9 +400,10 @@ namespace NIsland.Services
             var w = await WeatherService.Get();
             if (w == null) return "🌦 Погода недоступна: " + H(WeatherService.LastError ?? "нет связи");
             var (icon, desc) = WeatherService.Describe(w.Code);
-            var sb = new StringBuilder($"{icon} <b>{H(w.City)}: {Wx.T(w.Temp)}</b>, {H(T(desc))}\nощущается {Wx.T(w.Feels)} · ветер {Wx.Wind(w.Wind)} · влажность {Math.Round(w.Humidity)}%");
+            var sb = new StringBuilder($"{icon} <b>{H(w.City)}: {Wx.T(w.Temp)}</b>, {H(T(desc))}\n\n🌡 {T("Ощущается")}: {Wx.T(w.Feels)}\n💨 {T("Ветер")}: {Wx.Wind(w.Wind)}\n💧 {T("Влажность")}: {Math.Round(w.Humidity)}%");
             if (WeatherService.Nowcast(w) is { } nc) sb.Append("\n☔ " + H(nc));
-            foreach (var d in w.Days.Take(4)) sb.Append($"\n{Fmt.Cap(d.Day.ToString("ddd d", Fmt.Ru))}: {WeatherService.Describe(d.Code).Icon} {Wx.T(d.Max)} / {Wx.T(d.Min)}");
+            sb.Append('\n');
+            foreach (var d in w.Days.Take(7)) sb.Append($"\n{Fmt.Cap(d.Day.ToString("ddd d", Fmt.Ru))}: {WeatherService.Describe(d.Code).Icon} {Wx.T(d.Max)} / {Wx.T(d.Min)}");
             return sb.ToString();
         }
 
@@ -421,6 +440,12 @@ namespace NIsland.Services
                 int n = int.Parse(rel.Groups[1].Value);
                 when = DateTime.Now.AddMinutes(rel.Groups[2].Value.ToLowerInvariant() is "ч" or "h" or "год" ? n * 60 : n);
                 what = rel.Groups[3].Value.Trim();
+            }
+            else if (When.Parse(arg, DateTime.Now) is { At: not null, HasTime: true } said)
+            {
+                // «каждый понедельник в 9 отчёт», «в пятницу 18:30 кино» — разбирает общий разборщик фраз
+                await Ui(() => Daily.AddEvent(arg, DateTime.Today));
+                return "⏰ Напомню " + H(said.Label) + ": " + H(said.Text);
             }
             else return "Напиши так: /remind 30 вынуть пиццу (минуты) · /remind 2ч созвон · /remind 18:30 позвонить · /remind завтра 9:00 встреча";
             await Ui(() => { Store.Data.Events.Add(new CalEvent { Date = when.Date, Time = when.ToString("HH:mm"), Title = what }); Store.SaveData(); });

@@ -137,6 +137,30 @@ namespace NIsland.Core
         public bool Hidden { get => _hidden; set => Set(ref _hidden, value); } bool _hidden;
         public bool SideBubble { get => _bubble; set => Set(ref _bubble, value); } bool _bubble = true;
         public bool LiveGlass { get => _liveGlass; set => Set(ref _liveGlass, value); } bool _liveGlass = true;
+        /// <summary>Напоминать о задачах с точным временем.</summary>
+        public bool TodoRemind { get => _todoRemind; set => Set(ref _todoRemind, value); } bool _todoRemind = true;
+        public bool PgHabits { get => _pgHabits; set => Set(ref _pgHabits, value); } bool _pgHabits = true;
+        public int AmbienceVolume { get => _ambVol; set => Set(ref _ambVol, value); } int _ambVol = 45;
+        /// <summary>Звуки, которые включаются вместе с фокусом помодоро («rain,fire»), пусто — ничего.</summary>
+        public string FocusSounds { get => _focusSounds; set => Set(ref _focusSounds, value); } string _focusSounds = "";
+        /// <summary>Преломление под движущейся каплей (на видеокарте, только во время движения).</summary>
+        public bool LensMotion { get => _lensMotion; set => Set(ref _lensMotion, value); } bool _lensMotion = true;
+        /// <summary>Живой фон тем: open — плывёт в раскрытом острове, always — всегда, off — стоит.</summary>
+        public string SceneMotion { get => _sceneMotion; set => Set(ref _sceneMotion, value); } string _sceneMotion = "open";
+        /// <summary>Живой фон откликается на музыку.</summary>
+        public bool ThemeBeat { get => _themeBeat; set => Set(ref _themeBeat, value); } bool _themeBeat = true;
+        /// <summary>Живой фон виден и в свёрнутом острове.</summary>
+        public bool SceneCollapsed { get => _sceneCollapsed; set => Set(ref _sceneCollapsed, value); } bool _sceneCollapsed = true;
+        /// <summary>Мягкое затемнение под текстом раскрытого острова, %.</summary>
+        public int TextShade { get => _textShade; set => Set(ref _textShade, value); } int _textShade = 82;
+        /// <summary>Яркость живого фона в раскрытом острове, %.</summary>
+        public int SceneLight { get => _sceneLight; set => Set(ref _sceneLight, value); } int _sceneLight = 60;
+        /// <summary>Рисунок живого фона «Своего стиля» (см. Scenery.Shapes); пусто — ровный цвет.</summary>
+        public string CustomScene { get => _customScene; set => Set(ref _customScene, value); } string _customScene = "";
+        /// <summary>Анимации: full — с пружинами и появлением по очереди, calm — без отскоков, off — нет.</summary>
+        public string Motion { get => _motion; set => Set(ref _motion, value); } string _motion = "full";
+        /// <summary>Какому выпуску уже показан новый вид (один раз переносит старые настройки вида на новые).</summary>
+        public int LookVersion { get => _lookVersion; set => Set(ref _lookVersion, value); } int _lookVersion;
         public bool PresetMigrated { get => _presetMig; set => Set(ref _presetMig, value); } bool _presetMig;
 
         // Новые страницы
@@ -227,6 +251,10 @@ namespace NIsland.Core
         /// <summary>Аксессуар: auto, none, cap, crown, bow, party, headphones, glasses, santa, flower.</summary>
         public string MascotHat { get => _mascotHat; set => Set(ref _mascotHat, value); } string _mascotHat = "auto";
         // 2.8: остальной наряд — узор шёрстки и его цвет (auto, accent или #RRGGBB), очки, украшение на шее; характер
+        /// <summary>Из чего сделан персонаж: soft, plush, gloss, glass.</summary>
+        public string MascotCoat { get => _mascotCoat; set => Set(ref _mascotCoat, value); } string _mascotCoat = "soft";
+        /// <summary>Живые привычки в покое: умывается, потягивается, машет хвостом.</summary>
+        public bool MascotActs { get => _mascotActs; set => Set(ref _mascotActs, value); } bool _mascotActs = true;
         public string MascotPattern { get => _mascotPattern; set => Set(ref _mascotPattern, value); } string _mascotPattern = "none";
         public string MascotPatternColor { get => _mascotPatternColor; set => Set(ref _mascotPatternColor, value); } string _mascotPatternColor = "auto";
         public string MascotGlasses { get => _mascotGlasses; set => Set(ref _mascotGlasses, value); } string _mascotGlasses = "none";
@@ -319,7 +347,7 @@ namespace NIsland.Core
         /// <summary>Свет на кромке стекла, %.</summary>
         public int LensLight { get => _lensLight; set => Set(ref _lensLight, value); } int _lensLight = 35;
         /// <summary>Значки разделов: accent — цвет акцента, mono — белые, color — свой цвет у каждого, tile — цветные плитки (как до 2.6).</summary>
-        public string NavIcons { get => _navIcons; set => Set(ref _navIcons, value); } string _navIcons = "accent";
+        public string NavIcons { get => _navIcons; set => Set(ref _navIcons, value); } string _navIcons = "mono";
         /// <summary>Форма кнопок: capsule, round, sharp.</summary>
         public string ButtonShape { get => _btnShape; set => Set(ref _btnShape, value); } string _btnShape = "capsule";
         /// <summary>Плотность строк в настройках: compact, normal, roomy.</summary>
@@ -327,7 +355,7 @@ namespace NIsland.Core
         /// <summary>Шрифт интерфейса: system, tech, mono, serif.</summary>
         public string UiFont { get => _uiFont; set => Set(ref _uiFont, value); } string _uiFont = "system";
         /// <summary>Указатель страниц внизу острова: dots, line, none.</summary>
-        public string PageMarks { get => _pageMarks; set => Set(ref _pageMarks, value); } string _pageMarks = "dots";
+        public string PageMarks { get => _pageMarks; set => Set(ref _pageMarks, value); } string _pageMarks = "tabs";
         /// <summary>Название страницы в шапке острова цветом акцента.</summary>
         public bool TitleAccent { get => _titleAcc; set => Set(ref _titleAcc, value); } bool _titleAcc;
         public string TempUnit { get => _tempUnit; set => Set(ref _tempUnit, value); } string _tempUnit = "c";
@@ -398,6 +426,20 @@ namespace NIsland.Core
         public string PageOrder { get => _pageOrder; set => Set(ref _pageOrder, value); } string _pageOrder = "";
 
         // Плеер — кастомизация
+        /// <summary>Полоса перемотки: wave (форма трека) | line.</summary>
+        public string PlayerSeekStyle { get => _seekStyle; set => Set(ref _seekStyle, value); } string _seekStyle = "wave";
+        /// <summary>Показывать все кнопки плеера, а не только главные.</summary>
+        public bool PlayerMore { get => _pMore; set => Set(ref _pMore, value); } bool _pMore;
+        /// <summary>Обложка: round | circle | vinyl.</summary>
+        public string PlayerArtStyle { get => _artStyle; set => Set(ref _artStyle, value); } string _artStyle = "round";
+        /// <summary>Узнавать темп трека (один раз слушает до 25 секунд).</summary>
+        public bool PlayerBpm { get => _pBpm; set => Set(ref _pBpm, value); } bool _pBpm = true;
+        /// <summary>Считать, что и сколько слушали (хранится только на этом ПК).</summary>
+        public bool MusicStats { get => _mStats; set => Set(ref _mStats, value); } bool _mStats = true;
+        /// <summary>Предлагать продолжить длинную запись с места, где остановились.</summary>
+        public bool ResumeLong { get => _resLong; set => Set(ref _resLong, value); } bool _resLong = true;
+        /// <summary>Живой фон острова берёт цвета обложки, пока играет музыка.</summary>
+        public bool SceneFromArt { get => _sceneArt; set => Set(ref _sceneArt, value); } bool _sceneArt;
         public int PlayerArtSize { get => _artSize; set => Set(ref _artSize, value); } int _artSize = 64;
         public bool PlayerGlow { get => _pGlow; set => Set(ref _pGlow, value); } bool _pGlow = true;
         public bool PlayerSeekButtons { get => _pSeek; set => Set(ref _pSeek, value); } bool _pSeek = true;
@@ -419,6 +461,10 @@ namespace NIsland.Core
         public string LyricsTranslateTo { get => _lyrTrTo; set => Set(ref _lyrTrTo, value); } string _lyrTrTo = "ru";
         public bool LyricsCache { get => _lyrCache; set => Set(ref _lyrCache, value); } bool _lyrCache = true;
         public bool LyricsFocus { get => _lyrFocus; set => Set(ref _lyrFocus, value); } bool _lyrFocus;
+        /// <summary>Названия с сайтов без мусора: «Исполнитель - Песня (Official Video)» → «Песня».</summary>
+        public bool CleanTitles { get => _cleanT; set => Set(ref _cleanT, value); } bool _cleanT = true;
+        /// <summary>Выключенные источники текстов через запятую.</summary>
+        public string LyricsOff { get => _lyrSrcOff; set => Set(ref _lyrSrcOff, value); } string _lyrSrcOff = "";
         public bool LyricsFallback { get => _lyrFb; set => Set(ref _lyrFb, value); } bool _lyrFb = true;
         // 1.8: стили текста, транслитерация, текст на рабочем столе
         /// <summary>apple | classic | neon | minimal | bounce</summary>
@@ -459,6 +505,16 @@ namespace NIsland.Core
         public string SoundReminder { get => _sndRem; set => Set(ref _sndRem, value); } string _sndRem = "glass";
         public string SoundNotify { get => _sndNot; set => Set(ref _sndNot, value); } string _sndNot = "soft";
         public string SoundAlert { get => _sndAlert; set => Set(ref _sndAlert, value); } string _sndAlert = "marimba";
+        public string SoundDone { get => _sndDone; set => Set(ref _sndDone, value); } string _sndDone = "kalimba";
+        public string SoundPower { get => _sndPow; set => Set(ref _sndPow, value); } string _sndPow = "rise";
+        public string SoundDevice { get => _sndDev; set => Set(ref _sndDev, value); } string _sndDev = "none";
+        public string SoundShot { get => _sndShot; set => Set(ref _sndShot, value); } string _sndShot = "shutter";
+        public string SoundOpen { get => _sndOpen; set => Set(ref _sndOpen, value); } string _sndOpen = "none";
+        public string SoundPet { get => _sndPet; set => Set(ref _sndPet, value); } string _sndPet = "none";
+        /// <summary>С 22 до 7 звуки тише.</summary>
+        public bool SoundNight { get => _sndNight; set => Set(ref _sndNight, value); } bool _sndNight = true;
+        /// <summary>Строки «приложение=звук».</summary>
+        public string AppSounds { get => _appSnd; set => Set(ref _appSnd, value); } string _appSnd = "";
         public int SoundVolume { get => _sndVol; set => Set(ref _sndVol, value); } int _sndVol = 70;
 
         /// <summary>Язык интерфейса: auto — как в Windows, иначе код (ru, en, uk…). null — ещё не выбран (см. миграцию в Load).</summary>
@@ -473,7 +529,7 @@ namespace NIsland.Core
         public string SkippedVersion { get => _skipVer; set => Set(ref _skipVer, value); } string _skipVer = "";
 
         /// <summary>Тема окон настроек и центра: dark — графит, amoled — чистый чёрный.</summary>
-        public string WindowTheme { get => _winTheme; set => Set(ref _winTheme, value); } string _winTheme = "dark";
+        public string WindowTheme { get => _winTheme; set => Set(ref _winTheme, value); } string _winTheme = "glass";
 
         // Центр управления ноутбуком
         public bool CenterBeginner { get => _cBeg; set => Set(ref _cBeg, value); } bool _cBeg = true;
@@ -501,6 +557,18 @@ namespace NIsland.Core
         public bool NotifyHideText { get => _nHide; set => Set(ref _nHide, value); } bool _nHide;
         public bool NotifyCodes { get => _nCodes; set => Set(ref _nCodes, value); } bool _nCodes = true;
         public bool NotifyBadge { get => _nBadge; set => Set(ref _nBadge, value); } bool _nBadge = true;
+        /// <summary>Сколько строк текста видно в уведомлении (1–3).</summary>
+        public int NotifyLines { get => _nLines; set => Set(ref _nLines, value); } int _nLines = 2;
+        public bool NotifyTimeLine { get => _nTime; set => Set(ref _nTime, value); } bool _nTime = true;
+        public bool NotifyQuiet { get => _nQuiet; set => Set(ref _nQuiet, value); } bool _nQuiet;
+        public int NotifyQuietFrom { get => _nQFrom; set => Set(ref _nQFrom, value); } int _nQFrom = 23;
+        public int NotifyQuietTo { get => _nQTo; set => Set(ref _nQTo, value); } int _nQTo = 7;
+        /// <summary>Строки «приложение=до какого времени молчит (ticks)».</summary>
+        public string NotifyMuted { get => _nMuted; set => Set(ref _nMuted, value); } string _nMuted = "";
+        public bool NotifySpeak { get => _nSpeak; set => Set(ref _nSpeak, value); } bool _nSpeak;
+        /// <summary>Включённые подсказки (Services/Nudges.cs) через запятую и уже показанные.</summary>
+        public string Nudges { get => _nudges; set => Set(ref _nudges, value); } string _nudges = "habit,weather,music";
+        public string NudgesTold { get => _nudgesTold; set => Set(ref _nudgesTold, value); } string _nudgesTold = "";
         public bool NotifySound { get => _nSound; set => Set(ref _nSound, value); } bool _nSound;
 
         // Прозрачность
@@ -593,6 +661,10 @@ namespace NIsland.Core
         public string LastSettingsSection { get => _lastSet; set => Set(ref _lastSet, value); } string _lastSet = "";
         public string LastCenterSection { get => _lastCen; set => Set(ref _lastCen, value); } string _lastCen = "";
         public string WifiTab { get => _wifiTab; set => Set(ref _wifiTab, value); } string _wifiTab = "";
+        /// <summary>Живое небо за погодой и живые элементы страниц (вода, циферблаты, шар) — рисует ядро на Rust.</summary>
+        public bool LivePages { get => _livePages; set => Set(ref _livePages, value); } bool _livePages = true;
+        /// <summary>Фон острова — небо за окном по прогнозу.</summary>
+        public bool SceneWeather { get => _sceneWx; set => Set(ref _sceneWx, value); } bool _sceneWx;
         public string WeatherView { get => _wView; set => Set(ref _wView, value); } string _wView = "hours";
 
         // 1.7: погода
@@ -625,6 +697,13 @@ namespace NIsland.Core
         public string Text { get => _text; set => Set(ref _text, value); } string _text;
         public bool Done { get => _done; set => Set(ref _done, value); } bool _done;
         public DateTime Created { get; set; } = DateTime.Now;
+        /// <summary>Срок: день или день и время (DueTime). Repeat — day, workdays, week, month, year.</summary>
+        public DateTime? Due { get; set; }
+        public bool DueTime { get; set; }
+        public string Repeat { get; set; }
+        public bool Flag { get; set; }
+        public bool Notified { get; set; }
+        [JsonIgnore] public bool Overdue => !Done && Due is DateTime d && (DueTime ? d < DateTime.Now : d.Date < DateTime.Today);
     }
 
     public class WaterEntry
@@ -640,6 +719,8 @@ namespace NIsland.Core
         public string Time { get; set; }
         public string Title { get; set; }
         public bool Notified { get; set; }
+        /// <summary>Повтор: day, workdays, week, month, year. Date — ближайший раз.</summary>
+        public string Repeat { get; set; }
 
         [JsonIgnore] public string TimeLabel => string.IsNullOrEmpty(Time) ? "весь день" : Time;
         [JsonIgnore]
@@ -699,6 +780,9 @@ namespace NIsland.Core
     public class AppData
     {
         public string Notes { get; set; } = "";
+        /// <summary>Остальные листы заметок (первый — Notes: его читает и бот).</summary>
+        public List<string> NotesMore { get; set; } = new();
+        public List<NIsland.Services.Habit> Habits { get; set; } = new();
         public List<PlayedItem> Played { get; set; } = new();
         public List<PlayedItem> Favorites { get; set; } = new();
         public ObservableCollection<ClipItem> Clips { get; set; } = new();
@@ -781,6 +865,8 @@ namespace NIsland.Core
             Data.ActivityLog ??= new();
             Data.Clips ??= new();
             Data.Notes ??= "";
+            Data.NotesMore ??= new();
+            Data.Habits ??= new();
             Data.Launch ??= DefaultLaunch();
             Data.Played ??= new();
             Data.Favorites ??= new();
@@ -794,10 +880,18 @@ namespace NIsland.Core
                 Settings.PresetMigrated = true;
                 Presets.Apply(Presets.Get("liquid"));
             }
+            // 3.0: стеклянный вид. Меняем только то, что человек сам не настраивал: прежние значения по умолчанию
+            if (Settings.LookVersion < 30)
+            {
+                Settings.LookVersion = 30;
+                if (Settings.PageMarks == "dots") Settings.PageMarks = "tabs";
+                if (Settings.WindowTheme == "dark") Settings.WindowTheme = "glass";
+                if (Settings.NavIcons == "accent") Settings.NavIcons = "mono";   // боковая панель не спорит цветом с содержимым
+            }
 
             var cutoff = DateTime.Today.AddDays(-14);
             Data.Water.RemoveAll(w => w.Time < cutoff);
-            foreach (var old in Data.Events.Where(e => e.Date < DateTime.Today.AddDays(-60)).ToList())
+            foreach (var old in Data.Events.Where(e => e.Repeat == null && e.Date < DateTime.Today.AddDays(-60)).ToList())
                 Data.Events.Remove(old);
 
             Settings.PropertyChanged += (_, __) => SaveSettings();

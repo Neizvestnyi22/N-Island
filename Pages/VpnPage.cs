@@ -3,6 +3,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using NIsland.Controls;
 using NIsland.Core;
 using NIsland.Services;
 
@@ -11,8 +12,9 @@ namespace NIsland.Pages
     /// <summary>VPN прямо в острове: состояние, внешний IP и страна, переключатели установленных VPN.</summary>
     public class VpnPage : PageBase
     {
-        readonly Border _shield = new() { Width = 46, Height = 46, CornerRadius = new CornerRadius(14) };
-        readonly TextBlock _shieldGlyph = UI.Icon("", 20, Brushes.White);
+        readonly LiveArt _globe = new LiveArt(LiveKind.Globe, 74, 74) { Energy = 0.1 };
+        readonly Border _shield = new() { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
+        readonly TextBlock _shieldGlyph = UI.Icon("", 11, Brushes.White);
         readonly TextBlock _state = UI.Text("", 15, true);
         readonly TextBlock _via = UI.Text("", 11.5);
         readonly TextBlock _ip = UI.Text("", 11.5);
@@ -26,12 +28,12 @@ namespace NIsland.Pages
             _via.Foreground = _isp.Foreground = UI.Dim;
             _via.TextWrapping = _ip.TextWrapping = TextWrapping.Wrap;
             var left = UI.Col(
-                UI.Row(_shield, UI.Col(_state, _via).M(10, 0, 0, 0)),
-                _ip.M(0, 10, 0, 0),
+                UI.Grid("a,*").Add(new Grid { Width = 74, Height = 74, Margin = new Thickness(0, -6, 0, 0) }.Add(_globe, _shield), UI.Col(_state, _via).M(11, 0, 0, 0).VA(VerticalAlignment.Center).At(0, 1)),
+                _ip.M(0, 5, 0, 0),
                 _isp.M(0, 1, 0, 0),
                 UI.Row(
                     UI.Pill(UI.IconLabel("", "Обновить", 11), () => _ = Reload(true)),
-                    UI.Pill(UI.IconLabel("", "Параметры VPN", 11), () => SystemService.Run("ms-settings:network-vpn"), false, "Параметры → Сеть → VPN").M(6, 0, 0, 0)).M(0, 10, 0, 0));
+                    UI.Pill(UI.IconLabel("", "Параметры", 11), () => SystemService.Run("ms-settings:network-vpn"), false, "Параметры → Сеть → VPN").M(6, 0, 0, 0)).M(0, 10, 0, 0));
             left.VerticalAlignment = VerticalAlignment.Top;
             left.Width = 230;
 
@@ -75,7 +77,9 @@ namespace NIsland.Pages
         {
             bool on = Vpn.Active;
             var green = Color.FromRgb(0x30, 0xD1, 0x58);
-            _shield.Background = on ? new LinearGradientBrush(Color.FromRgb(0x5B, 0xE5, 0x7E), green, 90) : UI.Hex("#2CFFFFFF");
+            _shield.Background = on ? new SolidColorBrush(green) : UI.Hex("#5A6472");
+            _globe.Energy = on ? 1 : 0.1;
+            if (on) _globe.Tint(Color.FromRgb(0x74, 0xF2, 0xB4), Color.FromRgb(0x1E, 0x86, 0x66)); else _globe.Tint(Color.FromRgb(0xC4, 0xD0, 0xE0), Color.FromRgb(0x4A, 0x58, 0x6E));
             _shieldGlyph.Text = on ? "" : "";
             _state.Text = on ? "VPN включён" : "VPN выключен";
             _via.Text = on ? Vpn.ActiveName : Vpn.Items.Count == 0 && Vpn.DetectedAt != default ? "VPN-программы не найдены" : "Соединение идёт напрямую";

@@ -67,7 +67,18 @@ namespace NIsland.Services
             _endsAt = DateTime.Now + Remaining;
             Running = true;
             _t.Start();
+            Sounds();
             Changed?.Invoke();
+        }
+
+        static bool _ours;   // звуки включил помодоро — только их он и выключит
+
+        /// <summary>Звуки для сосредоточенности: играют в «Фокусе», смолкают на перерыве и паузе.</summary>
+        void Sounds()
+        {
+            bool want = Running && Phase == PomoPhase.Focus && !string.IsNullOrEmpty(S.FocusSounds);
+            if (want && !Ambience.Playing) { Ambience.Set(S.FocusSounds.Split(',')); _ours = true; }
+            else if (!want && _ours) { Ambience.Stop(); _ours = false; }
         }
 
         public void Pause()
@@ -76,6 +87,7 @@ namespace NIsland.Services
             Remaining = _endsAt - DateTime.Now;
             Running = false;
             _t.Stop();
+            Sounds();
             Changed?.Invoke();
         }
 
@@ -84,6 +96,7 @@ namespace NIsland.Services
         public void Reset()
         {
             Running = false; _t.Stop();
+            Sounds();
             Remaining = Total;
             Changed?.Invoke();
         }
@@ -92,6 +105,7 @@ namespace NIsland.Services
         {
             Running = false; _t.Stop();
             Phase = p; Remaining = Total;
+            Sounds();
             Changed?.Invoke();
         }
 
@@ -131,6 +145,7 @@ namespace NIsland.Services
             Remaining = Total;
             Running = completed && S.PomoAuto;
             if (Running) _endsAt = DateTime.Now + Remaining; else _t.Stop();
+            Sounds();
             Changed?.Invoke();
             if (completed) Finished?.Invoke(prev, Phase);
         }
@@ -149,7 +164,9 @@ namespace NIsland.Services
 
         public static void Drink(int ml)
         {
+            bool was = Progress >= 1;
             Store.Data.Water.Add(new WaterEntry { Time = DateTime.Now, Ml = ml });
+            if (!was && Progress >= 1) Sound.Play(SoundEvent.Done);
             LastReminder = DateTime.Now;
             Store.SaveData();
             Pet.Did("water");

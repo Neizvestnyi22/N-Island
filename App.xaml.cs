@@ -90,6 +90,7 @@ namespace NIsland
             Updater.Cleanup();   // после обновления: старый exe и временные файлы больше не нужны
             I18n.Init();
             Perf.Watch(Dispatcher);
+            Motion.Limit();
             if (Store.Settings.LiteMode && (System.Windows.Media.RenderCapability.Tier >> 16) == 0)
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;   // без видеоускорения — не мучаем драйвер
             ApplyAccent(null);
@@ -102,6 +103,7 @@ namespace NIsland
             Safe("media", MediaService.I.Start);
             Safe("brightness", SystemService.I.WatchBrightness);
             Safe("mediarules", MediaRules.Start);
+            Safe("trackbook", TrackBook.I.Start);
             Safe("calls", CallService.I.Start);
             Safe("laptop", LaptopService.I.Start);
             Safe("vpn", Vpn.Watch);
@@ -402,6 +404,7 @@ namespace NIsland
         public static void Quit()
         {
             Store.Flush();
+            TrackBook.I.Save();
             // без острова Windows снова показывает свои баннеры и окна — ничего не пропадёт
             try { Dedupe.Suspend(); } catch (Exception e) { Log.Info("dedupe suspend: " + e.Message); }
             SystemService.I.Stop();
@@ -417,6 +420,7 @@ namespace NIsland
         protected override void OnExit(ExitEventArgs e)
         {
             Store.Flush();
+            TrackBook.I.Save();
             base.OnExit(e);
         }
     }

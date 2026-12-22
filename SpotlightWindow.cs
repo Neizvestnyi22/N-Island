@@ -24,7 +24,7 @@ namespace NIsland
     /// Быстрый поиск (Ctrl+Alt+Space) — как Spotlight и Raycast: программы, параметры Windows, калькулятор, валюты и единицы,
     /// перевод, команды острова, недавние файлы, буфер обмена, ответ ИИ прямо в окне и поиск в интернете. Всё с клавиатуры.
     /// </summary>
-    public class SpotlightWindow : Window
+    public partial class SpotlightWindow : Window
     {
         class Hit
         {
@@ -232,6 +232,7 @@ namespace NIsland
 
             // команды острова
             hits.AddRange(Commands(q, ql));
+            hits.AddRange(Quick(q, ql));
 
             // программы
             foreach (var a in AppIndex.Apps)
@@ -298,6 +299,7 @@ namespace NIsland
                     }));
                 });
             }
+            SongSearch(q, gen);
             var tr = Regex.Match(q, @"^(пер|перевод|переведи|tr|translate)\s+(.+)$", RegexOptions.IgnoreCase);
             if (tr.Success)
             {
@@ -453,8 +455,7 @@ namespace NIsland
                 var text = m.Groups[2].Value;
                 yield return new Hit { Title = "Новая задача: " + text, Sub = "В «Задачи» острова", Glyph = "", Score = 180, Run = () =>
                 {
-                    Store.Data.Todos.Insert(0, new TodoItem { Text = text });
-                    Store.SaveData();
+                    Daily.AddTodo(text);   // понимает «завтра в 9 позвонить»
                     App.Island?.Toast("", "Задача добавлена", text);
                 } };
             }

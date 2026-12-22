@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0}body{font:13px/1.35 system-ui,sans-serif;color:var(--tg-theme-text-color,#eee);padding:10px 12px}
+.h{display:flex;justify-content:space-between;font-weight:600;font-size:15px}.d{color:var(--tg-theme-hint-color,#999);font-size:12px}
+.t{margin:8px 0 2px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.p{height:4px;border-radius:2px;background:#8884;overflow:hidden}
+.p i{display:block;height:100%;background:var(--tg-theme-button-color,#3390ec);width:0}.m{display:flex;justify-content:space-between;font-size:11px;color:var(--tg-theme-hint-color,#999)}
+.r{display:flex;gap:6px;margin:8px 0}.r button{flex:1;border:0;border-radius:10px;padding:8px 0;font-size:17px;background:#8882;color:inherit}
+.r button:active{background:#8885}.g{display:grid;grid-template-columns:34px 1fr 38px;gap:3px 6px;align-items:center;font-size:11px}
+.b{height:6px;border-radius:3px;background:#8883;overflow:hidden}.b i{display:block;height:100%;border-radius:3px}#s{min-height:15px;font-size:11px;color:var(--tg-theme-hint-color,#999)}
+</style><style>body{padding-bottom:max(12px,env(safe-area-inset-bottom))}button.w{opacity:1;color:var(--tg-theme-hint-color,#888)}.h,.s,.t,.k{overflow-wrap:anywhere}button:disabled{cursor:default}.o{opacity:1;color:var(--tg-theme-hint-color,#888)}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}</style></head><body>
+<div class="h"><span id="pc">ПК</span><span class="d" id="w"></span></div>
+<div class="t" id="tr">—</div><div class="p"><i id="pr"></i></div><div class="m"><span id="a"></span><span id="z"></span></div>
+<div class="r"><button data-q="prev">⏮</button><button data-q="play" id="pl">⏯</button><button data-q="next">⏭</button><button data-q="like">♥</button></div>
+<div class="r"><button data-q="vd">🔉</button><button data-q="mute" id="mu">🔇</button><button data-q="vu">🔊</button><button data-q="dnd" id="dn">🌙</button><button data-q="ref">⟳</button></div>
+<div class="g" id="g"></div><div id="s"></div>
+<script>
+var T=window.TelegramWidget,D={},t0=Date.now();
+function $(i){return document.getElementById(i)}
+function f(s){s=Math.max(0,s|0);return (s/60|0)+':'+('0'+s%60).slice(-2)}
+function bar(n,v,c,x){return '<span>'+n+'</span><div class="b"><i style="width:'+Math.min(100,v)+'%;background:'+c+'"></i></div><span>'+(x||v+'%')+'</span>'}
+function col(v){return v>85?'#ff453a':v>60?'#ffd60a':'#30d158'}
+function show(){var d=D;$('pc').textContent=d.pc||'ПК';$('w').textContent=(d.w||'')+' '+(d.tm||'');$('tr').textContent=d.t||'Ничего не играет';
+$('pl').textContent=d.p?'⏸':'▶';$('mu').textContent=d.mu?'🔈':'🔇';$('dn').style.opacity=d.dnd?1:.45;
+var g=bar('CPU',d.cpu|0,col(d.cpu))+bar('RAM',d.ram|0,col(d.ram));if(d.bat>=0)g+=bar('BAT',d.bat,d.bat<20?'#ff453a':'#30d158',d.bat+'%'+(d.chg?'⚡':''));
+g+=bar('VOL',d.mu?0:d.vol|0,'var(--tg-theme-button-color,#3390ec)',d.mu?'off':(d.vol|0)+'%');$('g').innerHTML=g;tick()}
+function tick(){var d=D;if(!d.dur){$('pr').style.width=0;$('a').textContent=$('z').textContent='';return}
+var p=d.pos+(d.p?(Date.now()-t0)/1e3*(d.rate||1):0);p=Math.min(p,d.dur);$('pr').style.width=(p/d.dur*100)+'%';$('a').textContent=f(p);$('z').textContent=f(d.dur)}
+function load(s){try{D=JSON.parse(s||'{}');t0=Date.now();show();$('s').textContent=D.e||''}catch(e){}}
+if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load(T.chatData)})}
+function go(b,n){if(!T||b.B)return;b.B=1;b.style.opacity=.5;$('s').textContent='…';
+RQ('w:'+b.dataset.q).then(function(a){b.B=0;b.style.opacity='';$('s').textContent='';if(a.result)load(a.result)},function(e){e=e||{};b.B=0;b.style.opacity='';
+$('s').textContent=e.code==='NOT_ALLOWED'?'🔐':e.code==='RATE_LIMITED'?'⏳ Нажми ещё раз позже':'⚠ '+e.code})}
+document.querySelectorAll('button').forEach(function(b){b.onclick=function(){go(b)}});
+setInterval(tick,1000);
+function RQ(q){return new Promise(function(y,n){var z=0,t=setTimeout(function(){if(!z){z=1;n({code:'TIMEOUT'})}},8000);function f(c,v){if(z)return;z=1;clearTimeout(t);c(v)}try{T.request(q).then(function(a){f(y,a||{})},function(e){f(n,e)})}catch(e){f(n,e)}})}</script></body></html>

@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+html,body{margin:0}body{font:14px system-ui,sans-serif;color:var(--tg-theme-text-color,#eee);padding:10px;text-align:center}
+#g{display:grid;grid-template-columns:repeat(3,72px);gap:6px;justify-content:center;margin:8px 0}#g button{height:72px;border:0;border-radius:14px;background:#8882;color:inherit;font-size:38px;font-weight:700}
+#s{min-height:18px;color:var(--tg-theme-hint-color,#999)}.r{display:flex;gap:6px;justify-content:center}.r button{border:0;border-radius:10px;padding:7px 12px;background:#8882;color:inherit}
+.w{background:var(--tg-theme-button-color,#3390ec)!important;color:#fff}
+</style><style>body{padding-bottom:max(12px,env(safe-area-inset-bottom))}button.w{opacity:1;color:var(--tg-theme-hint-color,#888)}.h,.s,.t,.k{overflow-wrap:anywhere}button:disabled{cursor:default}.o{opacity:1;color:var(--tg-theme-hint-color,#888)}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}</style></head><body><div id="s"></div><div id="g"></div><div class="r"><button id="n">↺</button><button id="m"></button></div><script>
+var B,o,two=0,sc=[0,0],L=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]],ru=/^(ru|uk|be)/.test(navigator.language||'');
+function $(i){return document.getElementById(i)}
+function win(b){for(var i=0;i<8;i++){var l=L[i];if(b[l[0]]&&b[l[0]]==b[l[1]]&&b[l[1]]==b[l[2]])return l}return null}
+function bot(){var e=B.map(function(v,i){return v?-1:i}).filter(function(i){return i>=0}),t;
+for(var p of['O','X'])for(var i of e){B[i]=p;t=win(B);B[i]='';if(t)return i}if(!B[4])return 4;
+var c=e.filter(function(i){return i%2==0&&i!=4});return(c.length?c:e)[Math.random()*(c.length?c.length:e.length)|0]}
+function end(){var w=win(B);if(w){sc[B[w[0]]=='X'?0:1]++;w.forEach(function(i){$('g').children[i].className='w'});o=0;$('s').textContent=(B[w[0]]=='X'?'❌':'⭕')+(ru?" переміг":' wins')+' · '+sc[0]+':'+sc[1];return 1}
+if(B.every(function(v){return v})){o=0;$('s').textContent=(ru?"Нічия":'Draw')+' · '+sc[0]+':'+sc[1];return 1}return 0}
+function put(i,p){B[i]=p;$('g').children[i].textContent=p=='X'?'✕':'○'}
+function turn(){$('s').textContent=(o=='X'?'❌':'⭕')+(ru?" ходить":' to move')}
+function nw(){B=['','','','','','','','',''];o='X';$('g').innerHTML='';for(var i=0;i<9;i++){var b=document.createElement('button');b.onclick=(function(k){return function(){
+if(!o||B[k])return;put(k,o);if(end())return;if(two){o=o=='X'?'O':'X';turn();return}o='O';var j=bot();put(j,'O');if(!end()){o='X';turn()}}})(i);$('g').appendChild(b)}turn()}
+$('n').onclick=nw;$('m').onclick=function(){two=!two;sc=[0,0];$('m').textContent=two?'👥':'🤖';nw()};$('m').textContent='🤖';nw();
+</script><button onclick="nw()" style="position:fixed;top:6px;right:6px;border:0;border-radius:8px;background:#8882;color:inherit;padding:2px 8px;font-size:13px;flex:none">⟳</button></body></html>

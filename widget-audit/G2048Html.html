@@ -1,0 +1,21 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+html,body{margin:0}body{font:14px system-ui,sans-serif;color:var(--tg-theme-text-color,#eee);padding:8px;text-align:center;touch-action:none}
+#h{display:flex;justify-content:space-between;font-weight:600;margin:0 4px 6px}#g{display:grid;grid-template-columns:repeat(4,58px);gap:5px;justify-content:center}
+#g div{height:58px;border-radius:9px;background:#8882;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px}
+.r{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:7px 4px 0}.r button{border:0;border-radius:10px;padding:8px 0;background:#8882;color:inherit;font-size:16px}
+</style><style>body{padding-bottom:max(12px,env(safe-area-inset-bottom))}button.w{opacity:1;color:var(--tg-theme-hint-color,#888)}.h,.s,.t,.k{overflow-wrap:anywhere}button:disabled{cursor:default}.o{opacity:1;color:var(--tg-theme-hint-color,#888)}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}</style></head><body><div id="h"><span id="s">0</span><span id="b"></span><span id="n" style="cursor:pointer">↺</span></div><div id="g"></div>
+<div class="r"><button data-d="0">←</button><button data-d="1">↑</button><button data-d="2">↓</button><button data-d="3">→</button></div><script>
+var G,S,best=0,C=['','#eee4da','#ede0c8','#f2b179','#f59563','#f67c5f','#f65e3b','#edcf72','#edcc61','#edc850','#edc53f','#edc22e'];
+function $(i){return document.getElementById(i)}
+function add(){var e=[];G.forEach(function(v,i){if(!v)e.push(i)});if(e.length)G[e[Math.random()*e.length|0]]=Math.random()<.9?2:4}
+function draw(){$('g').innerHTML=G.map(function(v){var k=v?Math.min(11,Math.log2(v)):0;return'<div style="background:'+(k?C[k]:'')+';color:'+(k>2?'#fff':'#776e65')+';font-size:'+(v>999?15:20)+'px">'+(v||'')+'</div>'}).join('');
+$('s').textContent='★ '+S;best=Math.max(best,S);$('b').textContent='🏆 '+best}
+function line(a){var r=a.filter(function(v){return v});for(var i=0;i<r.length-1;i++)if(r[i]==r[i+1]){r[i]*=2;S+=r[i];r.splice(i+1,1)}while(r.length<4)r.push(0);return r}
+function mv(d){var ch=0;for(var k=0;k<4;k++){var idx=[0,1,2,3].map(function(j){return d==0?k*4+j:d==3?k*4+3-j:d==1?j*4+k:(3-j)*4+k}),a=idx.map(function(i){return G[i]}),r=line(a);
+idx.forEach(function(i,j){if(G[i]!=r[j])ch=1;G[i]=r[j]})}if(ch){add();draw()}if(!G.some(function(v,i){return!v||(i%4<3&&v==G[i+1])||(i<12&&v==G[i+4])}))$('s').textContent='★ '+S+' · 🏁'}
+function nw(){G=Array(16).fill(0);S=0;add();add();draw()}
+document.querySelectorAll('button').forEach(function(b){b.onclick=function(){mv(+b.dataset.d)}});$('n').onclick=nw;
+var sx,sy;document.addEventListener('touchstart',function(e){sx=e.touches[0].clientX;sy=e.touches[0].clientY});
+document.addEventListener('touchend',function(e){var dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;if(Math.max(Math.abs(dx),Math.abs(dy))<25)return;
+mv(Math.abs(dx)>Math.abs(dy)?(dx<0?0:3):(dy<0?1:2))});nw();
+</script></body></html>

@@ -15,7 +15,7 @@ using NIsland.Services;
 namespace NIsland.Pages
 {
     /// <summary>Плеер для любого приложения + синхронный текст песни (караоке, сдвиг, выбор, перевод).</summary>
-    public class MediaPage : PageBase
+    public partial class MediaPage : PageBase
     {
         const double LyricsW = 300;
         static MediaService M => MediaService.I;
@@ -70,7 +70,6 @@ namespace NIsland.Pages
         // история и избранное
         readonly Grid _history = new() { Visibility = Visibility.Collapsed };
         readonly StackPanel _histList = new();
-        bool _histFav;
 
         readonly StackPanel _empty;
         readonly Border _glow = new() { IsHitTestVisible = false, Height = 110, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0 };
@@ -80,6 +79,7 @@ namespace NIsland.Pages
         bool VisualOn => S.MediaVisual && M.HasSession;
         bool LyricsOn => S.LyricsOn && M.HasSession && !S.MediaVisual;
         bool FocusMode => LyricsOn && S.LyricsFocus;
+        public override double ExtraHeight => 8 + Math.Max(0, Math.Clamp(S.PlayerArtSize, 40, 80) - 64);
         public override double ExtraWidth => VisualOn || (LyricsOn && !FocusMode) ? LyricsW : 0;
 
         static Button Small(string glyph, Action click, string tip, double size = 11, double box = 24) => UI.IconBtn(glyph, click, size, box, tip);
@@ -102,7 +102,8 @@ namespace NIsland.Pages
         public MediaPage()
         {
             _art.Background = UI.Hex("#22FFFFFF");
-            _art.Child = new Grid().Add(_artPh, new Border { CornerRadius = new CornerRadius(12), Background = _artBrush });
+            _art.Child = new Grid().Add(_artPh, _cover);
+            _cover.Background = _artBrush;
             _artist.Foreground = UI.Dim;
             _pos.Foreground = _rem.Foreground = UI.Dim;
             _pos.MinWidth = 38;
@@ -141,27 +142,27 @@ namespace NIsland.Pages
 
             _vizBtn = UI.IconBtn("\uE9D9", ToggleVisual, 13, 30, "Визуализатор под музыку");
             _sleep = Label("", CycleSleep, "Таймер сна: остановить музыку через 15, 30, 60 минут или после этого трека");
-            var extras = UI.Row(
-                _rate.M(0, 0, 2, 0),
+            _more = UI.Row(
                 _sleep,
                 _ab,
-                _fav,
                 Small("", () =>
                 {
                     ClipboardService.I.CopyBack(M.TrackLine);
                     App.Island.Toast("", "Название скопировано", M.TrackLine);
                 }, "Скопировать «Исполнитель — Название»", 12, 26),
                 Small("", () => SystemService.Run("https://www.google.com/search?q=" + Uri.EscapeDataString(M.TrackLine)), "Найти трек в интернете", 12, 26),
-                Small("", () => ShowHistory(false), "История и избранное", 12, 26),
                 Small("", () => { if (S.PgEq) App.Island.Expand("eq"); else App.ShowSettings("eq"); }, "Эквалайзер", 12, 26),
                 Small("", () => App.Island.Expand("sound"), "Микшер и устройство вывода", 12, 26));
+            _moreBtn = Small("\uE712", () => { S.PlayerMore = !S.PlayerMore; ShowMore(true); }, "Ещё: таймер сна, повтор куска, эквалайзер, микшер", 13, 26);
+            var extras = UI.Row(_rate.M(0, 0, 2, 0), _more, _fav, Small("", () => ShowHistory("played"), "История и избранное", 12, 26), _moreBtn);
             extras.VerticalAlignment = VerticalAlignment.Top;
 
-            var top = UI.Grid("a,*,a").Add(_art, UI.Col(_title, _artist).At(0, 1).M(14, 0, 4, 0), extras.At(0, 2));
-            var prog = UI.Grid("a,*,a").M(0, 8, 0, 0).Add(_pos, _seek.At(0, 1).M(8, 0, 8, 0), _rem.At(0, 2));
+            _artHost.Children.Add(_art);
+            var top = UI.Grid("a,*,a").Add(_artHost, UI.Col(_title, _artist).At(0, 1).M(14, 0, 4, 0), extras.At(0, 2));
+            var prog = UI.Grid("a,*,a").M(0, 8, 0, 0).Add(_pos, _seek.At(0, 1).M(8, 0, 8, 0), _wave.At(0, 1).M(8, 0, 8, 0), _rem.At(0, 2));
             var ctrl = UI.Grid("*,a,*").M(0, 2, 0, 0).Add(
-                UI.Row(_lyricsBtn, _vizBtn, _source.M(4, 0, 0, 0)),
-                UI.Row(_shuffle, _back10, _prev, _play.M(4, 0, 4, 0), _next, _fwd10, _repeat).At(0, 1),
+                UI.Row(_lyricsBtn, _vizBtn, _source.M(4, 0, 0, 0), _bpm.M(9, 0, 0, 0)),
+                UI.Row(_shuffle, _back10, _prev, PlayGlass().M(6, 0, 6, 0), _next, _fwd10, _repeat).At(0, 1),
                 UI.Row(_volBtn, _vol.M(2, 0, 0, 0)).At(0, 2).HA(HorizontalAlignment.Right));
             _main = UI.Grid(null, "a,a,a").M(6, 0, 4, 0).VA(VerticalAlignment.Center);
             _main.Add(top, prog.At(1, 0), ctrl.At(2, 0));
@@ -194,6 +195,7 @@ namespace NIsland.Pages
                 UI.Row(_focusPlay, _focusTitle.M(4, 0, 0, 0)),
                 _lyrInfo.At(0, 1).M(4, 0, 4, 0),
                 tools.At(0, 2));
+            _lyrTools = tools;
             _linesHost.Children.Add(_lines);
             _linesHost.SizeChanged += (_, e) => FitFade(e.NewSize.Height);
 
@@ -256,6 +258,7 @@ namespace NIsland.Pages
 
             // ----- история -----
             BuildHistory();
+            SetupMore();
 
             _empty = UI.Col(
                 UI.Icon("", 26, UI.Faint),
@@ -265,7 +268,7 @@ namespace NIsland.Pages
                     Text = "Включи музыку или видео в любом приложении или на сайте — Spotify, YouTube, Яндекс Музыка, VK, Telegram…",
                     Foreground = UI.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 420,
                 },
-                UI.Pill(UI.IconLabel("", "История прослушиваний", 11), () => ShowHistory(false)).HA(HorizontalAlignment.Center).M(0, 8, 0, 0));
+                UI.Pill(UI.IconLabel("", "История прослушиваний", 11), () => ShowHistory("played")).HA(HorizontalAlignment.Center).M(0, 8, 0, 0));
             _empty.HorizontalAlignment = HorizontalAlignment.Center;
 
             _glow.Background = new LinearGradientBrush(new GradientStopCollection { new(Colors.Transparent, 0), _glowStop }, 90);
@@ -284,7 +287,7 @@ namespace NIsland.Pages
             _vol.MouseWheel += (_, e) => { AudioService.I.SetVolume(AudioService.I.Volume + (e.Delta > 0 ? 0.05 : -0.05)); e.Handled = true; };
 
             M.Changed += () => { _linesDirty = true; if (Visible) Refresh(); };
-            M.PlaybackChanged += () => { if (Visible) { UpdatePlay(); Karaoke(true); } };
+            M.PlaybackChanged += () => { if (Visible) { UpdatePlay(); Spin(); Breathe(true); Karaoke(true); } };
             M.Tick += () => { if (Visible) UpdatePos(); };
             M.LyricsChanged += () => { _linesDirty = true; if (Visible) RefreshLyrics(); };
             // поменяли вид текста в настройках — перестраиваем строки
@@ -316,6 +319,7 @@ namespace NIsland.Pages
         public override void OnHidden()
         {
             _vizPane.Show(false);   // визуализатор перестаёт слушать звук, пока чёлка свёрнута
+            _spin?.Controller.Pause();
             _artBrush.ImageSource = null; // обложку держит сервис, страница — нет
             _wordTimer.Stop();
             _k1?.BeginAnimation(GradientStop.OffsetProperty, null);
@@ -410,17 +414,22 @@ namespace NIsland.Pages
         void Refresh()
         {
             bool has = M.HasSession;
-            _player.Show(has);
-            _empty.Show(!has);
+            bool over = _history.Visibility == Visibility.Visible;
+            _player.Show(has && !over);
+            _empty.Show(!has && !over);
             if (!has) { _glow.Opacity = 0; return; }
             _title.Text = string.IsNullOrEmpty(M.Title) ? "Без названия" : M.Title;
-            _artist.Text = string.Join(" — ", new[] { M.Artist, S.PlayerShowAlbum ? M.Album : null }.Where(s => !string.IsNullOrWhiteSpace(s)))
-                + (S.PlayerPlayCount && M.PlayCount is int pc && pc > 1 ? $"  · ×{pc}" : "");
+            Artist();
             _artBrush.ImageSource = M.Art;
             _artPh.Show(M.Art == null);
             double art = Math.Clamp(S.PlayerArtSize, 40, 80);
             _art.Width = _art.Height = art;
-            _source.Content = M.AppName;
+            ShapeArt(art);
+            bool wave = S.PlayerSeekStyle != "line";
+            _wave.Show(wave);
+            _seek.Show(!wave);
+            _wave.Tint = S.ProgressArtColor ? M.ArtColor : ((SolidColorBrush)UI.Res("AccentBrush")).Color;
+            _source.Content = M.SourceName;
             _source.Show(!string.IsNullOrEmpty(M.AppName));
             _prev.IsEnabled = M.CanPrev;
             _next.IsEnabled = M.CanNext;
@@ -466,7 +475,15 @@ namespace NIsland.Pages
             if (!_seeking) _seek.Value = has ? Math.Min(p.TotalSeconds, _seek.Maximum) : 0;
             _seek.Opacity = seek ? 1 : has ? 0.75 : 0.35;
             // прошедшее время знаем всегда (считаем сами), длительность — от приложения или из каталога (≈)
-            _pos.Text = Fmt.Time(p);
+            if (_peekWas == null) _pos.Text = Fmt.Time(p);
+            if (_wave.Visibility == Visibility.Visible)
+            {
+                _wave.Wave = TrackBook.I.Now?.Wave;
+                _wave.CanSeek = seek;
+                _wave.Repeat = M.LoopA is TimeSpan la && M.LoopB is TimeSpan lb ? (la.TotalSeconds, lb.TotalSeconds) : null;
+                _wave.Opacity = has ? 1 : 0.4;
+                _wave.Set(has ? p.TotalSeconds : 0, M.Duration.TotalSeconds);
+            }
             string approx = M.TimeEstimated && has ? "≈" : "";
             _rem.Text = !has ? "--:--" : S.ShowRemaining ? "-" + approx + Fmt.Time(M.Duration - p) : approx + Fmt.Time(M.Duration);
             string tip = M.TimeEstimated
@@ -594,8 +611,15 @@ namespace NIsland.Pages
                         {
                             var t = l.Time - TimeSpan.FromSeconds(M.LyricsOffset);
                             row.Cursor = Cursors.Hand;
-                            row.ToolTip = I18n.T("Перемотать сюда");
+                            row.ToolTip = I18n.T("Клик — перемотать сюда, правый — эту строку поют сейчас");
                             row.MouseLeftButtonUp += (_, e) => { M.Seek(t < TimeSpan.Zero ? TimeSpan.Zero : t); e.Handled = true; };
+                        }
+                        if (synced || M.LyricsLoose)
+                        {
+                            int line = i;
+                            void Here(object _, MouseButtonEventArgs e) { M.SyncHere(line); RenderLyricsTools(); e.Handled = true; }
+                            row.MouseRightButtonUp += Here;
+                            if (!synced) { row.Cursor = Cursors.Hand; row.MouseLeftButtonUp += Here; }
                         }
                         _lines.Children.Add(row);
                         _lineBlocks.Add(tb);
@@ -611,6 +635,7 @@ namespace NIsland.Pages
             _lyricsStatus.Text = M.LyricsLoading ? "Ищу текст песни…"
                 : M.LyricsInstrumental ? "Инструментальная композиция — без слов ♪"
                 : M.Lyrics == null ? "Текст для этого трека не найден.\nНажми 🔍 сверху, чтобы поискать вручную." : "";
+            if (M.LyricsLoose && !M.LyricsSynced) _lyricsStatus.Text = "Эта запись длиннее или короче песни. Нажми строку в тот миг, когда её поют, — дальше текст пойдёт сам.";
             _lyricsStatus.Show(_lyricsStatus.Text != "");
             if (_wordRuns.Any(r => r != null)) _wordTimer.Start(); else _wordTimer.Stop();
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Highlight(false)));
@@ -925,55 +950,5 @@ namespace NIsland.Pages
         }
 
         // ---------- история и избранное ----------
-        void BuildHistory()
-        {
-            var tabs = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var (fav, name) in new[] { (false, "История"), (true, "Избранное ♥") })
-            {
-                var f = fav;
-                var rb = new RadioButton { Style = UI.St("Segment"), Content = name, GroupName = "mhist", IsChecked = !fav, FontSize = 11 };
-                rb.Checked += (_, __) => { _histFav = f; RenderHistory(); };
-                tabs.Children.Add(rb);
-            }
-            var head = UI.Grid("a,*,a").Add(
-                Small("", () => _history.Visibility = Visibility.Collapsed, "Назад", 11, 26),
-                UI.Rail(tabs, 26).At(0, 1).M(6, 0, 0, 0),
-                Small("", () =>
-                {
-                    if (_histFav) Store.Data.Favorites.Clear(); else Store.Data.Played.Clear();
-                    Store.SaveData();
-                    RenderHistory();
-                }, "Очистить список", 11, 26).At(0, 2));
-            _history.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            _history.RowDefinitions.Add(new RowDefinition());
-            _history.Background = UI.Hex("#01000000");
-            _history.Add(head, new ScrollViewer { Content = _histList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 4, 0, 0) }.At(1, 0));
-            _history.Margin = new Thickness(4, 0, 4, 0);
-        }
-
-        void ShowHistory(bool fav)
-        {
-            _histFav = fav;
-            _history.Visibility = Visibility.Visible;
-            RenderHistory();
-        }
-
-        void RenderHistory()
-        {
-            _histList.Children.Clear();
-            var list = _histFav ? Store.Data.Favorites : Store.Data.Played;
-            if (list.Count == 0)
-                _histList.Children.Add(UI.Text(_histFav ? "Нажми ♥ в плеере, чтобы добавить трек в избранное" : "Здесь появятся треки и видео, которые ты слушаешь", 12, false, UI.Dim).M(4, 6, 0, 0));
-            foreach (var it in list.Take(60))
-            {
-                var item = it;
-                var row = UI.Grid("*,a,a,a").M(0, 1, 4, 1).Add(
-                    UI.Col(UI.Text(it.Title, 12, true), UI.Text($"{it.Artist}{(string.IsNullOrEmpty(it.Artist) ? "" : " · ")}{it.App} · {Ago.Of(it.Time)}", 10.5, false, UI.Dim)),
-                    Small("", () => SystemService.Run("https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(item.Line)), "Найти на YouTube", 11, 24).At(0, 1),
-                    Small("", () => { ClipboardService.I.CopyBack(item.Line); App.Island.Toast("", "Скопировано", item.Line); }, "Скопировать", 11, 24).At(0, 2),
-                    Small("", () => { list.Remove(item); Store.SaveData(); RenderHistory(); }, "Убрать", 9, 24).At(0, 3));
-                _histList.Children.Add(new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 3, 4, 3), Margin = new Thickness(0, 0, 0, 3), Background = UI.Res("CardBrush"), Child = row });
-            }
-        }
     }
 }

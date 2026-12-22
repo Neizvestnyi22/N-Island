@@ -7,9 +7,9 @@ namespace NIsland.Controls
     /// <summary>Наряд персонажа, кроме шапки: узор шёрстки и его цвет, очки, украшение на шее.</summary>
     public sealed class Outfit
     {
-        public string Pattern = "none", PatternColor = "auto", Glasses = "none", Neck = "none";
+        public string Pattern = "none", PatternColor = "auto", Glasses = "none", Neck = "none", Coat = "soft";
 
-        public static Outfit Of(Settings s) => new() { Pattern = s.MascotPattern, PatternColor = s.MascotPatternColor, Glasses = s.MascotGlasses, Neck = s.MascotNeck };
+        public static Outfit Of(Settings s) => new() { Pattern = s.MascotPattern, PatternColor = s.MascotPatternColor, Glasses = s.MascotGlasses, Neck = s.MascotNeck, Coat = s.MascotCoat };
 
         /// <summary>Второй цвет для узора: выбранный или подходящий к самому узору.</summary>
         public Color Second(Color tint, Color accent)

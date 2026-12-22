@@ -34,6 +34,7 @@ namespace NIsland.Core
             var s = new Sub { Fn = fn, Last = DateTime.Now };
             SetFps(s, fps);
             Subs.Add(s);
+            Pace();
             if (!Timer.IsEnabled) Timer.Start();
             return s;
         }
@@ -43,17 +44,30 @@ namespace NIsland.Core
         {
             if (handle is not Sub s) return;
             s.Every = fps >= 30 ? 1 : fps >= 15 ? 2 : fps >= 10 ? 3 : fps >= 6 ? 5 : 10;
+            Pace();
         }
+
+        /// <summary>Таймер тикает не чаще, чем нужно самому быстрому подписчику: в покое процессор просыпается втрое реже.</summary>
+        static void Pace()
+        {
+            if (Subs.Count == 0) return;
+            int step = Subs.Min(s => s.Every);
+            if (Subs.Any(s => s.Every % step != 0)) step = 1;
+            if (step == _step) return;
+            _step = step;
+            Timer.Interval = TimeSpan.FromMilliseconds(1000.0 / BaseFps * step);
+        }
+        static int _step = 1;
 
         static void Remove(Sub s)
         {
             Subs.Remove(s);
-            if (Subs.Count == 0) Timer.Stop();
+            if (Subs.Count == 0) Timer.Stop(); else Pace();
         }
 
         static void Tick()
         {
-            _tick++;
+            _tick = (_tick / _step + 1) * _step;
             var now = DateTime.Now;
             foreach (var s in Subs.ToArray())
             {

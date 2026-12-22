@@ -31,9 +31,9 @@ namespace NIsland.Pages
                 new ScrollViewer { Content = _outputs, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.At(2, 0));
             left.Width = 250;
 
-            var right = UI.Grid(null, "a,*").Add(
+            var right = UI.Grid(null, "a,*,a").Add(
                 UI.Text("Громкость приложений", 11, true, UI.Dim),
-                new ScrollViewer { Content = _apps, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.At(1, 0).M(0, 4, 0, 0));
+                new ScrollViewer { Content = _apps, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.At(1, 0).M(0, 4, 0, 0), Noise().At(2, 0));
             Content = UI.Grid("a,*").M(8, 0, 8, 2).Add(left, right.At(0, 1).M(16, 0, 0, 0));
             _t.Tick += (_, __) => { if (!_dragging) RenderApps(); };
             AudioService.I.Changed += (_, __, ___) => { if (Visible) SyncMaster(); };
@@ -48,6 +48,22 @@ namespace NIsland.Pages
         }
 
         public override void OnHidden() { _t.Stop(); _apps.Children.Clear(); _outputs.Children.Clear(); }
+
+        /// <summary>Фоновые звуки — рядом с громкостью, чтобы не искать их в помодоро.</summary>
+        static UIElement Noise()
+        {
+            var row = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            foreach (var (key, name, glyph) in Ambience.All)
+            {
+                var k = key;
+                Button b = null;
+                b = UI.IconBtn(glyph, () => { Ambience.Toggle(k); b.Chosen(Ambience.On.Contains(k)); }, 13, 29, name);
+                if (PomodoroPage.Sketch(key) is { } art) b.Content = new Viewbox { Child = art, Width = 15, Height = 15 };
+                b.Chosen(Ambience.On.Contains(k));
+                row.Children.Add(b.M(0, 0, 3, 0));
+            }
+            return UI.Col(UI.Text("Фоновые звуки", 11, true, UI.Dim), row);
+        }
 
         void SyncMaster()
         {
@@ -68,13 +84,12 @@ namespace NIsland.Pages
                 var b = new Border
                 {
                     CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 0, 3), Cursor = System.Windows.Input.Cursors.Hand,
-                    Background = d.IsDefault ? UI.Res("AccentBrush") : UI.Res("CardBrush"), BorderBrush = Txt.Rim, BorderThickness = new Thickness(1),
+                    Background = d.IsDefault ? UI.Hex("#38FFFFFF") : UI.Res("CardBrush"), BorderBrush = Txt.Rim, BorderThickness = new Thickness(1),
                     Child = UI.Row(UI.Icon(d.Name.Contains("Head", StringComparison.OrdinalIgnoreCase) || d.Name.Contains("Науш", StringComparison.OrdinalIgnoreCase) ? "" : "", 12),
                         UI.Text(d.Name, 11.5, d.IsDefault).M(6, 0, 0, 0)),
                     ToolTip = d.IsDefault ? "Сейчас играет здесь" : "Переключить звук сюда",
                 };
                 ((TextBlock)((StackPanel)b.Child).Children[1]).MaxWidth = 200;
-                b.OnAccent(d.IsDefault);
                 b.MouseLeftButtonUp += (_, __) =>
                 {
                     if (AudioService.I.SetDefaultOutput(dev.Id)) App.Island.Toast("", "Звук переключён", dev.Name);
@@ -82,6 +97,17 @@ namespace NIsland.Pages
                 };
                 _outputs.Children.Add(b);
             }
+            double mic = AudioService.I.MicLevel;
+            if (mic < 0) return;
+            var level = UI.Slider();
+            level.Value = mic;
+            var text = UI.Text(Math.Round(mic * 100) + "%", 11.5, false, UI.Dim);
+            text.Width = 36; text.TextAlignment = TextAlignment.Right;
+            level.ValueChanged += (_, _) => { AudioService.I.MicLevel = level.Value; text.Text = Math.Round(level.Value * 100) + "%"; };
+            _outputs.Children.Add(UI.Text("Микрофон", 11, true, UI.Dim).M(0, 6, 0, 0));
+            _outputs.Children.Add(UI.Grid("a,*,a").Add(
+                UI.IconBtn(AudioService.I.MicMuted ? "\uF781" : "\uE720", () => { AudioService.I.ToggleMicMute(); RenderOutputs(); }, 13, 28, "Выключить или включить микрофон"),
+                level.At(0, 1).M(4, 0, 4, 0), text.At(0, 2)));
         }
 
         void RenderApps()

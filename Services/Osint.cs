@@ -348,14 +348,19 @@ namespace NIsland.Services
             }
             try
             {
-                using var doc = await Json($"http://ip-api.com/json/{input}?fields=status,proxy,hosting,mobile,reverse");
-                var r = doc.RootElement;
-                var kinds = new List<string>();
-                if (r.TryGetProperty("hosting", out var h) && h.ValueKind == JsonValueKind.True) kinds.Add("сервер / хостинг");
-                if (r.TryGetProperty("proxy", out var p) && p.ValueKind == JsonValueKind.True) kinds.Add("VPN, прокси или Tor");
-                if (r.TryGetProperty("mobile", out var m) && m.ValueKind == JsonValueKind.True) kinds.Add("мобильная сеть");
-                res.Add(("Тип", kinds.Count == 0 ? "обычный домашний или офисный" : string.Join(", ", kinds)));
-                if (S(r, "reverse") != "") res.Add(("Обратное имя", S(r, "reverse")));
+                // по https: какой адрес проверяют, по дороге никто не видит
+                using var doc = await Json($"https://proxycheck.io/v2/{Uri.EscapeDataString(input)}?vpn=1");
+                if (doc.RootElement.TryGetProperty(input, out var r))
+                    res.Add(("Тип", S(r, "proxy") == "yes" ? "VPN, прокси или Tor" : S(r, "type") switch
+                    {
+                        "Residential" => "обычный домашний", "Wireless" => "мобильная сеть", "Hosting" => "сервер / хостинг", "Business" => "организация", "" => "обычный домашний или офисный", var t => t,
+                    }));
+            }
+            catch { }
+            try
+            {
+                var name = (await System.Net.Dns.GetHostEntryAsync(input).WaitAsync(TimeSpan.FromSeconds(4))).HostName;
+                if (name != input) res.Add(("Обратное имя", name));
             }
             catch { }
             return res;

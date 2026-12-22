@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,6 +20,8 @@ namespace NIsland.Pages
 
         public static TextBlock Text(string s = "", double size = 13, bool bold = false, Brush fg = null)
         {
+            // мелкие подписи не мельче, чем читается с расстояния руки
+            if (size < 12) size = Math.Min(12, size + 0.8);
             var t = new TextBlock
             {
                 Text = s,
@@ -60,6 +63,23 @@ namespace NIsland.Pages
             return b;
         }
 
+        /// <summary>Кнопка для того, что не вернуть: первое нажатие переспрашивает, второе (за 3 секунды) делает.</summary>
+        public static Button PillSure(string text, Action click, string tip = null)
+        {
+            Button b = null;
+            bool armed = false;
+            b = Pill(text, async () =>
+            {
+                if (armed) { armed = false; b.Content = NIsland.Core.I18n.T(text); b.ClearValue(Control.ForegroundProperty); click(); return; }
+                armed = true;
+                b.Content = NIsland.Core.I18n.T("Точно?");
+                b.Foreground = Hex("#FF6961");
+                await System.Threading.Tasks.Task.Delay(3000);
+                if (armed) { armed = false; b.Content = NIsland.Core.I18n.T(text); b.ClearValue(Control.ForegroundProperty); }
+            }, false, tip);
+            return b;
+        }
+
         public static Button Pill(object content, Action click, bool accent = false, string tip = null)
         {
             var b = new Button { Style = St(accent ? "AccentPill" : "PillButton"), Content = content, ToolTip = tip, VerticalAlignment = VerticalAlignment.Center };
@@ -67,43 +87,114 @@ namespace NIsland.Pages
             return b;
         }
 
+        static (string Key, Controls.Glider From, long Tick) _railMoved;
+
         /// <summary>
-        /// Полоса вариантов: капсула, внутри которой к выбранному переезжает бегунок. Варианты — RadioButton в row;
+        /// Полоса вариантов: стеклянная капсула, внутри которой к выбранному переезжает «капля». Варианты — RadioButton в row;
         /// форма скруглений — как у кнопок («Форма кнопок» в настройках).
         /// </summary>
-        public static Border Rail(Panel row, double height = 30)
+        public static Border Rail(Panel row, double height = 30, Action<RadioButton> pick = null)
         {
-            var move = new TranslateTransform();
-            var thumb = new Border
-            {
-                Background = Hex("#40EBEBF5"), CornerRadius = new CornerRadius(Core.Looks.ButtonRadius(height - 4)), HorizontalAlignment = HorizontalAlignment.Left, Width = 0,
-                RenderTransform = move, Opacity = 0,
-            };
-            void Place(bool slide)
-            {
-                var on = row.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true);
-                if (on == null || on.ActualWidth < 1) { thumb.Opacity = 0; return; }
-                double x = on.TranslatePoint(new Point(), row).X, w = on.ActualWidth;
-                slide &= thumb.Opacity > 0;
-                thumb.Opacity = 1;
-                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
-                var time = TimeSpan.FromMilliseconds(slide ? 240 : 0);
-                move.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(x, time) { EasingFunction = ease });
-                thumb.BeginAnimation(FrameworkElement.WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(w, time) { EasingFunction = ease });
-            }
+            var back = new Border { Background = Hex("#18FFFFFF"), CornerRadius = new CornerRadius(Core.Looks.ButtonRadius(height)), BorderBrush = Res("SoftRimBrush"), BorderThickness = new Thickness(1) };
+            row.Margin = new Thickness(2);
+            var glide = new Controls.Glider(row, back, Core.Looks.ButtonRadius(height - 4));
+            string same = height + "|" + string.Join("|", row.Children.OfType<RadioButton>().Select(r => r.Content as string));
+            void Place(bool slide) => glide.MoveTo(row.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true), slide);
             foreach (var rb in row.Children.OfType<RadioButton>())
             {
                 rb.Style = St("SegmentIn");
-                rb.VerticalAlignment = VerticalAlignment.Center;
-                rb.Checked += (_, __) => Place(true);
+                rb.Checked += (_, __) =>
+                {
+                    _railMoved = (same, glide, Environment.TickCount64);
+                    Place(true);
+                    if (pick != null) glide.Then(() => pick(rb));
+                };
             }
             row.SizeChanged += (_, __) => Place(false);
-            row.Loaded += (_, __) => Place(false);
-            return new Border
+            row.Loaded += (_, __) =>
             {
-                Background = Hex("#1CFFFFFF"), CornerRadius = new CornerRadius(Core.Looks.ButtonRadius(height)), Padding = new Thickness(2), Height = height,
-                HorizontalAlignment = HorizontalAlignment.Left, Child = new Grid { Children = { thumb, row } },
+                // выбор часто перестраивает страницу вместе с этой полосой — новая продолжает движение старой
+                var (key, from, tick) = _railMoved;
+                var on = row.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true);
+                if (on != null && from != null && from != glide && key == same && Environment.TickCount64 - tick < 900) { _railMoved = default; glide.Continue(from, on); }
+                else Place(false);
             };
+            return new Border { Height = height, HorizontalAlignment = HorizontalAlignment.Left, Child = glide };
+        }
+
+        /// <summary>Готовый переключатель из пар «ключ — подпись».</summary>
+        public static Border Tabs(IEnumerable<(string Key, string Title)> items, string current, Action<string> pick, double height = 28, double font = 11)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var (key, title) in items)
+            {
+                row.Children.Add(new RadioButton { Content = title, IsChecked = key == current, FontSize = font, Tag = key });
+            }
+            return Rail(row, height, rb => pick((string)rb.Tag));
+        }
+
+        /// <summary>Строка списка: под курсором подсвечивается и показывает кнопки tools. pinned видна всегда.</summary>
+        public static Border HoverRow(FrameworkElement body, Button pinned, params Button[] tools)
+        {
+            var hidden = Row(tools);
+            hidden.Opacity = 0;
+            var row = new Border { CornerRadius = new CornerRadius(11), Padding = new Thickness(8, 4, 4, 4), Background = Brushes.Transparent, MinHeight = 32 };
+            row.Child = Grid("*,a,a").Add(body.VA(VerticalAlignment.Center), hidden.At(0, 1), pinned?.At(0, 2));
+            Brush rest = Brushes.Transparent;
+            row.MouseEnter += (_, __) => { rest = row.Background; row.Background = Hex("#1AFFFFFF"); Core.Motion.To(hidden, UIElement.OpacityProperty, 1, 140, Core.Motion.Out); };
+            row.MouseLeave += (_, __) => { row.Background = rest; Core.Motion.To(hidden, UIElement.OpacityProperty, 0, 200, Core.Motion.Out); };
+            return row;
+        }
+
+        /// <summary>Плитка-переключатель: значок и подпись; включённая — цветом акцента.</summary>
+        public static Border Tile(object glyph, string name, bool on, Action click, string tip = null)
+        {
+            var t = new Border
+            {
+                CornerRadius = new CornerRadius(13), Margin = new Thickness(3), Padding = new Thickness(2, 6, 2, 6), Cursor = System.Windows.Input.Cursors.Hand, ToolTip = tip, MinHeight = 48,
+                Background = on ? Res("AccentBrush") : Hex("#12FFFFFF"), BorderBrush = Res("SoftRimBrush"), BorderThickness = new Thickness(1),
+                Child = Col(glyph as FrameworkElement ?? Icon((string)glyph, 15), Fit(Text(name, 10.5), HorizontalAlignment.Center).M(2, 4, 2, 0)).VA(VerticalAlignment.Center),
+            };
+            t.OnAccent(on);
+            if (!on) { t.MouseEnter += (_, __) => t.Background = Hex("#24FFFFFF"); t.MouseLeave += (_, __) => t.Background = Hex("#12FFFFFF"); }
+            t.MouseLeftButtonUp += (_, e) => { click(); e.Handled = true; };
+            return t;
+        }
+
+        /// <summary>Компактная кнопка: чипы и кнопки в подписи страницы.</summary>
+        /// <summary>Выбранная кнопка — светлее остальных, без цвета.</summary>
+        public static Button Chosen(this Button b, bool on)
+        {
+            if (on) { b.Background = Hex("#46FFFFFF"); b.FontWeight = FontWeights.SemiBold; }
+            else { b.ClearValue(Control.BackgroundProperty); b.ClearValue(Control.FontWeightProperty); }
+            return b;
+        }
+        public static Button Small(this Button b) { b.Padding = new Thickness(9, 3, 9, 4); b.FontSize = 11; return b; }
+        public static TextBlock Wrap(this TextBlock t) { t.TextWrapping = TextWrapping.Wrap; t.TextTrimming = TextTrimming.None; return t; }
+
+        /// <summary>Сделать чуть позже — дать доиграть анимации нажатия.</summary>
+        public static void After(int ms, Action act)
+        {
+            if (ms <= 0 || !Core.Motion.On) { act(); return; }
+            var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+            t.Tick += (_, __) => { t.Stop(); act(); };
+            t.Start();
+        }
+
+        /// <summary>Пустой экран страницы: значок, что здесь будет и что сделать. Одинаковый везде.</summary>
+        public static StackPanel Empty(string glyph, string title, string text, UIElement action = null)
+        {
+            var disc = new Border
+            {
+                Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Background = Hex("#16FFFFFF"), BorderBrush = Res("RimBrush"), BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center, Child = Icon(glyph, 17, Hex("#D0FFFFFF")),
+            };
+            var halo = new NIsland.Controls.LiveArt(NIsland.Controls.LiveKind.Waves, 104, 104) { Value = 1, Energy = 0.05, Opacity = 0.55, Margin = new Thickness(0, -33, 0, -33) }.Tint(Colors.White, Color.FromRgb(0xA8, 0xBC, 0xD8));
+            var p = Col(new Grid().Add(halo, disc), Text(title, 14.5, true).HA(HorizontalAlignment.Center).M(0, 6, 0, 0),
+                text == null ? null : new TextBlock { Text = text, FontSize = 12, Foreground = Dim, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 430, Margin = new Thickness(0, 2, 0, 0) },
+                (action as FrameworkElement)?.HA(HorizontalAlignment.Center).M(0, 7, 0, 0));
+            p.HorizontalAlignment = HorizontalAlignment.Center;
+            return p;
         }
 
         /// <summary>Иконка + подпись внутри кнопки.</summary>
@@ -120,10 +211,8 @@ namespace NIsland.Pages
             return new TextBox { Style = St("DarkBox"), Tag = hint, Width = width };
         }
 
-        public static Slider Slider(double max = 1)
-        {
-            return new Slider { Style = St("ThinSlider"), Minimum = 0, Maximum = max, VerticalAlignment = VerticalAlignment.Center };
-        }
+        public static Slider Slider(double max = 1, bool glass = false) =>
+            new() { Style = St(glass ? "GlassSlider" : "ThinSlider"), Minimum = 0, Maximum = max, VerticalAlignment = VerticalAlignment.Center };
 
         public static Grid Grid(string cols = null, string rows = null)
         {
@@ -181,11 +270,11 @@ namespace NIsland.Pages
             return g;
         }
 
-        public static Border Card(UIElement child, double radius = 12, double pad = 8)
-        {
-            return new Border { Background = Res("CardBrush"), CornerRadius = new CornerRadius(radius), Padding = new Thickness(pad), Child = child };
-        }
+        /// <summary>Карточка: ровная подложка и тихая кромка света.</summary>
+        public static Border Card(UIElement child, double radius = 14, double pad = 10) =>
+            new() { Background = Hex("#10FFFFFF"), BorderBrush = Res("SoftRimBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(radius), Padding = new Thickness(pad), Child = child };
 
+        public static TextBlock Tint(this TextBlock t, Brush b) { t.Foreground = b; return t; }
         public static void Show(this UIElement e, bool v) => e.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
 
         /// <summary>

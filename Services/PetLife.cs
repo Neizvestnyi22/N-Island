@@ -244,7 +244,7 @@ namespace NIsland.Services
         /// <summary>Любимое блюдо: у каждого облика своё.</summary>
         public static string Favorite => S.Mascot switch
         {
-            "cat" or "penguin" or "unicorn" => "cake", "bunny" or "dino" => "apple", "panda" or "frog" or "axolotl" => "melon", "bear" or "ghost" or "owl" => "cookie", _ => "pizza",
+            "cat" or "penguin" or "unicorn" => "cake", "bunny" or "dino" => "apple", "panda" or "frog" or "axolotl" => "melon", "bear" or "ghost" or "owl" or "dog" or "raccoon" => "cookie", "sheep" or "koala" or "chick" => "apple", "hamster" or "capybara" => "melon", "bee" => "cake", _ => "pizza",
         };
 
         // ------------------------------------------------------------------

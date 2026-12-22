@@ -32,6 +32,21 @@
         <Border x:Name="Island" HorizontalAlignment="Center" VerticalAlignment="Top"
                 Width="190" Height="32" CornerRadius="0,0,16,16" Cursor="Arrow">
             <Grid x:Name="Stage">
+                <!-- живой фон темы: картинка шире острова и плывёт под ним; Canvas не обрезает её, форму задаёт Clip у Stage -->
+                <Canvas x:Name="SceneHost" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Image x:Name="SceneImg" Stretch="Fill" RenderOptions.BitmapScalingMode="Linear"/>
+                </Canvas>
+                <!-- мягкая тень под текстом: в середине темнее, к краям сходит на нет -->
+                <Border x:Name="Shade" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Border.Background>
+                        <RadialGradientBrush Center="0.5,0.46" GradientOrigin="0.5,0.46" RadiusX="0.60" RadiusY="0.86">
+                            <GradientStop Color="#FF000000" Offset="0"/>
+                            <GradientStop Color="#F0000000" Offset="0.55"/>
+                            <GradientStop Color="#A0000000" Offset="0.8"/>
+                            <GradientStop Color="#38000000" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Border.Background>
+                </Border>
                 <!-- блик и ободок «жидкого стекла» -->
                 <Border x:Name="Sheen" IsHitTestVisible="False" VerticalAlignment="Top"/>
                 <Border x:Name="Rim" IsHitTestVisible="False" BorderThickness="1.2"/>
@@ -82,6 +97,7 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Border x:Name="ActIconBox" Width="30" Height="30" CornerRadius="8" VerticalAlignment="Center">
                         <Grid>
@@ -95,7 +111,12 @@
                         </Grid>
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,8,0">
-                        <TextBlock x:Name="ActTitle" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <DockPanel>
+                            <Border x:Name="ActCountBox" DockPanel.Dock="Right" CornerRadius="8" Background="#2EFFFFFF" Padding="6,0,6,1" Margin="6,1,0,1" VerticalAlignment="Center" Visibility="Collapsed">
+                                <TextBlock x:Name="ActCount" FontSize="10.5" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock x:Name="ActTitle" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
                         <TextBlock x:Name="ActSub" FontSize="11.5" Foreground="{StaticResource DimBrush}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                     <Grid Grid.Column="2" VerticalAlignment="Center">
@@ -105,6 +126,9 @@
                         </Grid>
                         <Button x:Name="ActButton" Style="{StaticResource AccentPill}" Visibility="Collapsed" Padding="12,4"/>
                     </Grid>
+                    <Border x:Name="ActTime" Grid.ColumnSpan="4" Height="2" CornerRadius="1" VerticalAlignment="Bottom" Margin="26,0,26,2" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False" Visibility="Collapsed">
+                        <Border.RenderTransform><ScaleTransform/></Border.RenderTransform>
+                    </Border>
                 </Grid>
 
                 <!-- ===== Раскрыто ===== -->
@@ -112,7 +136,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="34"/>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="22"/>
+                        <RowDefinition x:Name="MarksRow" Height="22"/>
                     </Grid.RowDefinitions>
 
                     <Grid Margin="22,6,22,0">
@@ -124,6 +148,7 @@
                             <TextBlock x:Name="TimeText" FontSize="12.5" FontWeight="Bold" VerticalAlignment="Center" Margin="8,0,0,0"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <ContentControl x:Name="HeadWx" Focusable="False" Margin="0,0,5,0"/>
                             <TextBlock x:Name="HeadExtra" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource DimBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <TextBlock x:Name="HeadBattery" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource DimBrush}" VerticalAlignment="Center"/>
                             <Button x:Name="GearBtn" Style="{StaticResource IconButton}" Width="24" Height="24" FontSize="12"
@@ -142,12 +167,14 @@
                                 VerticalAlignment="Center" HorizontalAlignment="Right">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
-                                    <Border x:Name="bd" Background="#26FFFFFF" CornerRadius="12">
+                                    <!-- в покое почти не видна: листать можно полосой внизу и колесом -->
+                                    <Border x:Name="bd" Background="#1CFFFFFF" BorderBrush="{StaticResource RimBrush}" BorderThickness="1" CornerRadius="12" Opacity="0.45">
                                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="bd" Property="Background" Value="#48FFFFFF"/>
+                                            <Setter TargetName="bd" Property="Background" Value="#40FFFFFF"/>
+                                            <Setter TargetName="bd" Property="Opacity" Value="1"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -161,8 +188,7 @@
                                 VerticalAlignment="Center" HorizontalAlignment="Left" Template="{Binding Template, ElementName=PrevPage}"/>
                     </Grid>
 
-                    <StackPanel x:Name="Dots" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Top"
-                                Background="Transparent" Margin="0,2,0,0"/>
+                    <c:PageBar x:Name="Marks" Grid.Row="2"/>
                 </Grid>
             </Grid>
         </Border>

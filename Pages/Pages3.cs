@@ -10,6 +10,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using NIsland.Controls;
 using NIsland.Core;
 using NIsland.Services;
 
@@ -74,6 +75,7 @@ namespace NIsland.Pages
         readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal };
         CancellationTokenSource _cts;
         TextBox _live;
+        readonly LiveArt _orb = new LiveArt(LiveKind.Orb, 34, 34).Tint(Color.FromRgb(0x6E, 0xA8, 0xFF), Color.FromRgb(0xF0, 0x7A, 0xC8));
         readonly StringBuilder _pending = new();
         readonly DispatcherTimer _flush = new() { Interval = TimeSpan.FromMilliseconds(60) };
 
@@ -100,7 +102,7 @@ namespace NIsland.Pages
             var bar = UI.Grid("a,a,*,a,a").Add(_prov, _persona.At(0, 1), actionsScroll.At(0, 2).M(2, 0, 4, 0),
                 UI.IconBtn("", () => App.ShowSettings("ai"), 12, 26, "Настройки ИИ").At(0, 3),
                 UI.IconBtn("", NewChat, 12, 26, "Новый чат").At(0, 4));
-            var input = UI.Grid("*,a").Add(_input, _send.At(0, 1).M(4, 0, 0, 0));
+            var input = UI.Grid("a,*,a").Add(_orb.M(-3, -2, 3, -2), _input.At(0, 1), _send.At(0, 2).M(4, 0, 0, 0));
 
             Content = UI.Grid(null, "*,a,a").M(8, 0, 8, 0).Add(_scroll, bar.At(1, 0).M(0, 3, 0, 3), input.At(2, 0));
             _flush.Tick += (_, __) => Flush();
@@ -168,10 +170,15 @@ namespace NIsland.Pages
             if (History.Count == 0)
             {
                 var p = Ai.Current;
-                _chat.Children.Add(UI.Text(Ai.Ready(p, out var why)
+                var hint = UI.Text(Ai.Ready(p, out var why)
                     ? $"{p.Name} · {Ai.Model(p)}. Спроси что-нибудь или нажми быстрое действие — оно возьмёт текст из буфера обмена."
-                    : why, 12, false, UI.Dim).M(2, 4, 0, 0));
-                ((TextBlock)_chat.Children[0]).TextWrapping = TextWrapping.Wrap;
+                    : why, 12, false, UI.Dim);
+                hint.TextWrapping = TextWrapping.Wrap;
+                hint.MaxWidth = 380;
+                var big = new LiveArt(LiveKind.Orb, 84, 84) { Energy = 0.3 }.Tint(Color.FromRgb(0x6E, 0xA8, 0xFF), Color.FromRgb(0xF0, 0x7A, 0xC8));
+                var hello = UI.Row(big, UI.Col(UI.Text("Чем помочь?", 15, true), hint.M(0, 3, 0, 0)).VA(VerticalAlignment.Center).M(12, 0, 0, 0));
+                hello.HorizontalAlignment = HorizontalAlignment.Center;
+                _chat.Children.Add(hello);
                 return;
             }
             List<AiMessage> copy;
@@ -248,6 +255,7 @@ namespace NIsland.Pages
             _scroll.ScrollToEnd();
             _send.Content = ""; // стоп
             _cts = new CancellationTokenSource();
+            _orb.Energy = 1;
             _pending.Clear();
             _flush.Start();
             string answer;
@@ -276,6 +284,7 @@ namespace NIsland.Pages
                 App.Island.Toast("", "Ответил запасной ИИ", Ai.LastAnswered);
             }
             _cts = null;
+            _orb.Energy = 0;
             _send.Content = "";
             _scroll.ScrollToEnd();
         }
@@ -354,15 +363,9 @@ namespace NIsland.Pages
         Border Stat(string title, string value, string sub, double? frac, Action click = null, string tip = null)
         {
             var col = UI.Col(UI.Fit(UI.Text(title, 10.5, false, UI.Dim)), UI.Fit(UI.Text(value, 14, true)), UI.Fit(UI.Text(sub, 10.5, false, UI.Dim)));
-            if (frac is double f)
-            {
-                var fill = new Border { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left,
-                    Background = f > 0.9 ? UI.Hex("#FF453A") : f > 0.75 ? UI.Hex("#FF9F0A") : UI.Res("AccentBrush"), Width = 0 };
-                var track = new Grid { Height = 4, Margin = new Thickness(0, 4, 0, 0) }.Add(new Border { CornerRadius = new CornerRadius(2), Background = UI.Hex("#22FFFFFF") }, fill);
-                track.SizeChanged += (_, e) => fill.Width = e.NewSize.Width * Math.Clamp(f, 0, 1);
-                col.Children.Add(track);
-            }
-            var b = new Border { CornerRadius = new CornerRadius(12), Background = UI.Res("CardBrush"), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(2), Child = col, ToolTip = tip,
+            FrameworkElement body = col;
+            if (frac is double f) body = UI.Grid("*,a").Add(col.VA(VerticalAlignment.Center), new LiquidGauge(36, font: 0).Set(f).At(0, 1).M(4, 0, 0, 0));
+            var b = new Border { CornerRadius = new CornerRadius(12), Background = UI.Res("CardBrush"), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(2), Child = body, ToolTip = tip,
                 BorderBrush = Txt.Rim, BorderThickness = new Thickness(1) };
             if (click != null) { b.Cursor = Cursors.Hand; b.MouseLeftButtonUp += (_, e) => { click(); e.Handled = true; }; }
             return b;

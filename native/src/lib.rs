@@ -14,16 +14,21 @@
 
 mod audio;
 mod disk;
+mod drop;
 mod glass;
+mod live;
 mod mascot;
 mod post;
 mod scale;
+mod flute;
+mod scene;
+mod sky;
 mod viz;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Меняется вместе с сигнатурами: C# сверяет и не пользуется ядром от другой версии.
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 9;
 
 fn guard(f: impl FnOnce() -> bool) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(false) as i32
@@ -114,6 +119,56 @@ pub unsafe extern "C" fn ni_bend(src: *const u32, sw: i32, sh: i32, dst: *mut u3
         let (Some((sw, sh, sn)), Some((w, h, n))) = (area(sw, sh), area(w, h)) else { return false };
         let (Some(src), Some(dst), Some(p)) = (unsafe { view(src, sn) }, unsafe { view_mut(dst, n) }, unsafe { load(p) }) else { return false };
         glass::bend(src, sw, sh, dst, w, h, &p)
+    })
+}
+
+/// Капля под вкладкой: шаг времени и новый кадр. 1 — ещё движется, 2 — доехала, 0 — ошибка.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_drop(state: *mut drop::Drop, dt: f32, film: *const u32, fw: i32, fh: i32, px: *mut u32, w: i32, h: i32) -> i32 {
+    let mut moving = false;
+    let ok = guard(|| {
+        let (Some((fw, fh, fnum)), Some((w, h, n))) = (area(fw, fh), area(w, h)) else { return false };
+        let (Some(state), Some(film), Some(px)) = (unsafe { view_mut(state, 1) }, unsafe { view(film, fnum) }, unsafe { view_mut(px, n) }) else { return false };
+        let d = &mut state[0];
+        if !d.sane() { return false; }
+        moving = d.step(dt);
+        fast!(drop::frame, d: &mut drop::Drop, film: &[u32], fw: usize, fh: usize, px: &mut [u32], w: usize, h: usize)
+    });
+    if ok == 0 { 0 } else if moving { 1 } else { 2 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_scene(px: *mut u32, w: i32, h: i32, sheets: *const scene::Sheet, count: i32, colors: *const u32, ncolors: i32, fade: i32) -> i32 {
+    guard(|| {
+        let Some((w, h, n)) = area(w, h) else { return false };
+        if !(0..=64).contains(&count) || !(1..=32).contains(&ncolors) {
+            return false;
+        }
+        let (Some(px), Some(sheets), Some(colors)) = (unsafe { view_mut(px, n) }, unsafe { view(sheets, count as usize) }, unsafe { view(colors, ncolors as usize) }) else { return false };
+        scene::draw(px, w, h, sheets, colors, fade != 0);
+        true
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_sky(px: *mut u32, w: i32, h: i32, look: *const sky::Sky) -> i32 {
+    guard(|| {
+        let Some((w, h, n)) = area(w, h) else { return false };
+        let (Some(px), Some(look)) = (unsafe { view_mut(px, n) }, unsafe { view(look, 1) }) else { return false };
+        if !sky::ok(&look[0]) { return false; }
+        sky::draw(px, w, h, &look[0]);
+        true
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ni_live(px: *mut u32, w: i32, h: i32, look: *const live::Live) -> i32 {
+    guard(|| {
+        let Some((w, h, n)) = area(w, h) else { return false };
+        let (Some(px), Some(look)) = (unsafe { view_mut(px, n) }, unsafe { view(look, 1) }) else { return false };
+        if !live::ok(&look[0]) { return false; }
+        live::draw(px, w, h, &look[0]);
+        true
     })
 }
 

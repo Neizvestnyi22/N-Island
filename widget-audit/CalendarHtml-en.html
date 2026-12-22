@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+html,body{margin:0}body{font:13px system-ui,sans-serif;color:var(--tg-theme-text-color,#eee);padding:10px 12px}
+.h{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:15px;text-transform:capitalize}
+.h button{border:0;border-radius:8px;background:#8882;color:inherit;padding:4px 12px;font-size:15px}
+.g{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:8px;text-align:center}
+.g span{padding:5px 0;border-radius:8px;font-variant-numeric:tabular-nums}.w{color:var(--tg-theme-hint-color,#999);font-size:11px}
+.o{opacity:.3}.we{color:#ff6b6b}.t{background:var(--tg-theme-button-color,#3390ec);color:#fff;font-weight:700}
+#f{color:var(--tg-theme-hint-color,#999);font-size:12px;margin-top:6px}
+</style><style>body{padding-bottom:max(12px,env(safe-area-inset-bottom))}button.w{opacity:1;color:var(--tg-theme-hint-color,#888)}.h,.s,.t,.k{overflow-wrap:anywhere}button:disabled{cursor:default}.o{opacity:1;color:var(--tg-theme-hint-color,#888)}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}</style></head><body><div class="h"><button id="p">‹</button><span id="m"></span><button id="n">›</button></div><div class="g" id="g"></div><div id="f"></div><script>
+var o=0;function $(i){return document.getElementById(i)}
+function draw(){var n=new Date(),d=new Date(n.getFullYear(),n.getMonth()+o,1),y=d.getFullYear(),M=d.getMonth(),h='';
+$('m').textContent=d.toLocaleDateString(undefined,{month:'long',year:'numeric'});
+for(var w=0;w<7;w++)h+='<span class="w">'+new Date(2024,0,1+w).toLocaleDateString(undefined,{weekday:'short'})+'</span>';
+var s=(d.getDay()+6)%7,days=new Date(y,M+1,0).getDate(),pv=new Date(y,M,0).getDate();
+for(var i=0;i<42;i++){var v=i-s+1,c='';if(v<1){c='o';v=pv+v}else if(v>days){c='o';v-=days}else if(y==n.getFullYear()&&M==n.getMonth()&&v==n.getDate())c='t';else if(i%7>4)c='we';h+='<span class="'+c+'">'+v+'</span>'}
+$('g').innerHTML=h;var st=new Date(n.getFullYear(),0,1),doy=Math.floor((n-st)/864e5)+1,wk=Math.ceil((doy+(st.getDay()+6)%7)/7);
+$('f').textContent='📅 '+n.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+' · #'+doy+' · W'+wk}
+$('p').onclick=function(){o--;draw()};$('n').onclick=function(){o++;draw()};$('m').onclick=function(){o=0;draw()};draw();
+</script><button onclick="draw()" style="position:fixed;top:6px;right:6px;border:0;border-radius:8px;background:#8882;color:inherit;padding:2px 8px;font-size:13px;flex:none">⟳</button></body></html>

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -22,6 +22,9 @@ namespace NIsland.Controls
             ("panda", "Панда"), ("fox", "Лисёнок"), ("dino", "Динозаврик"), ("penguin", "Пингвин"), ("alien", "Инопланетянин"),
             // 2.8
             ("frog", "Лягушонок"), ("bear", "Мишка"), ("unicorn", "Единорог"), ("axolotl", "Аксолотль"), ("owl", "Совёнок"),
+            // 3.0
+            ("dog", "Щенок"), ("koala", "Коала"), ("sheep", "Овечка"), ("dragon", "Дракончик"), ("octopus", "Осьминог"),
+            ("hamster", "Хомяк"), ("capybara", "Капибара"), ("bee", "Пчёлка"), ("chick", "Цыплёнок"), ("raccoon", "Енот"),
         };
 
         public static readonly (string Key, string Name)[] MoodNames =
@@ -62,6 +65,9 @@ namespace NIsland.Controls
         public double LookX { get; set; }
         public double Level { get; set; }
         public double Bpm { get; set; }
+        public double SinceBeat { get; set; } = 99;
+        /// <summary>Чем покрыт: мягкий на ощупь, плюш, глянец или жидкое стекло.</summary>
+        public static readonly (string Key, string Name)[] Coats = { ("soft", "Мягкий"), ("plush", "Плюш"), ("gloss", "Глянец"), ("glass", "Стекло") };
         /// <summary>Аксессуар (ключ из Hats).</summary>
         public string Hat { get; set; } = "auto";
         /// <summary>Скорость анимаций: 1 — обычная.</summary>
@@ -91,9 +97,14 @@ namespace NIsland.Controls
             Retime();
         }
 
+        /// <summary>Трюк, который умеет только этот облик.</summary>
+        public void Trick() { _flash = null; _rig.Trick(); Retime(); }
+        public void NewSong(string key) => _rig.NewSong(key);
+
         /// <summary>Персонажа «потыкали» курсором: каждый раз своя реакция, а если тыкать часто — у него кружится голова.</summary>
         public void Poke()
         {
+            NIsland.Core.Sound.Play(NIsland.Core.SoundEvent.Pet);
             // спящего тык будит: сначала зевает, а уже потом реагирует
             if (Mood == "sleep" && Current == "sleep") { Flash("yawn", 1.6, jump: false); _lastPoke = DateTime.Now; return; }
             _pokes = (DateTime.Now - _lastPoke).TotalSeconds < 1.5 ? _pokes + 1 : 1;
@@ -108,6 +119,7 @@ namespace NIsland.Controls
         public void DoublePoke()
         {
             _pokes = 0;
+            if (!Flat && NIsland.Core.Rust.On && _rnd.Next(5) < 3) { Trick(); return; }
             Flash(_rnd.Next(3) == 0 ? "headbang" : _rnd.Next(2) == 0 ? "excited" : "amazed", 2.2);
         }
 
@@ -165,7 +177,7 @@ namespace NIsland.Controls
         /// <summary>Частота кадров по тому, что сейчас происходит.</summary>
         void Retime()
         {
-            double fps = _jump > 0 || _spin > 0 ? 30 : Current switch
+            double fps = _jump > 0 || _spin > 0 ? 30 : _rig.Acting ? 24 : Current switch
             {
                 "dance" or "surprised" or "alert" or "love" or "happy" or "wave" or "party" or "dizzy" or "cry" or "angry" or "cold" or "spin"
                     or "laugh" or "scared" or "excited" or "headbang" or "sneeze" or "amazed" or "kiss" or "eat" or "sing" or "game" or "photo" or "magic" or "workout" or "flip" or "juggle" or "handstand" or "birthday" or "rock" or "scissors" or "paper" => 30,
@@ -181,7 +193,7 @@ namespace NIsland.Controls
 
         void Step(double dt)
         {
-            NIsland.Core.Perf.Hit("mascot-draw");
+            if (NIsland.Core.Perf.On) NIsland.Core.Perf.Hit("mascot:" + Current + (_rig.Clean ? "" : "+bits"));
             if(!double.IsFinite(dt)||dt<0)return;
             dt=Math.Min(dt,0.25);
             dt *= double.IsFinite(Speed)?Math.Clamp(Speed, 0.3, 3):1;

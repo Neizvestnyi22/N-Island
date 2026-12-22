@@ -333,7 +333,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                             : PcWatch.DischargeLeft() is TimeSpan dl ? T("осталось") + " " + Du((int)dl.TotalSeconds) : T("от батареи");
                         CRows(d).Add(new object[] { "b", bs.Charging ? "⚡" : "🔋", bp, bs.Charging ? "#30d158" : bp <= 15 ? "#ff453a" : bp <= 30 ? "#ffd60a" : "#30d158", bp + "% · " + bt });
                     }
-                    if (m.HasSession) CRows(d).Insert(0, new object[] { "t", Cut(m.AppName, 28) + (m.TimeEstimated ? " · ≈" : "") + (m.Rate != 1 ? " · ×" + m.Rate.ToString("0.##", CultureInfo.InvariantCulture) : "") });
+                    if (m.HasSession) CRows(d).Insert(0, new object[] { "t", Cut(m.SourceName, 28) + (m.TimeEstimated ? " · ≈" : "") + (m.Rate != 1 ? " · ×" + m.Rate.ToString("0.##", CultureInfo.InvariantCulture) : "") });
                     if (m.HasSession) Btns(d, Bt("⏮", "prev"), Bt(m.IsPlaying ? "⏸" : "▶", "play", "p"), Bt("⏭", "next"), Bt("♥", "like"));
                     if (m.CanSeek) Btns(d, Bt($"⏪ {MediaService.Step}с", "back"), Bt($"⏩ {MediaService.Step}с", "fwd"), Bt(m.LoopB != null ? "A–B ✓" : m.LoopA != null ? "A…" : "A–B", "ab", m.LoopA != null ? "p" : null));
                     var extra = new List<object[]>();
@@ -618,7 +618,7 @@ var e=document.getElementById('v');e.classList.remove('r');void e.offsetWidth;e.
                 }
                     break;
                 case ("todo", "t"):
-                    await Ui(() => { var it = Store.Data.Todos.FirstOrDefault(x => x.Id == arg); if (it != null) { it.Done = !it.Done; Store.SaveData(); if (it.Done) Pet.Did("todo"); } });
+                    await Ui(() => { var it = Store.Data.Todos.FirstOrDefault(x => x.Id == arg); if (it != null) { Daily.Complete(it, !it.Done); } });
                     break;
                 case ("todo", "clean"):
                     await Ui(() => { foreach (var it in Store.Data.Todos.Where(x => x.Done).ToList()) Store.Data.Todos.Remove(it); Store.SaveData(); });

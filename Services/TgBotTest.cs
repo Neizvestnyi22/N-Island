@@ -17,7 +17,7 @@ namespace NIsland.Services
     /// на ПК (громкость, клавиши, питание), не нажимаются — для них проверяется только, что бот их знает.
     /// Проверки: callback_data ≤ 64 байт, ≤ 8 кнопок в ряду, текст ≤ 4096, парные HTML-теги, нет исключений.
     /// </summary>
-    static class TgBotTest
+    static partial class TgBotTest
     {
         static readonly List<(string Method, string Json)> Sent = new();
         static readonly List<string> Problems = new();
@@ -27,7 +27,7 @@ namespace NIsland.Services
         {
             "nav", "status!", "ask", "do", "mu", "au", "out", "mx", "eq", "br", "sh", "w", "wa", "kill", "kb", "ms", "mc", "mstep", "d", "dp", "f",
             "fg", "fo", "fd", "fdok", "fc", "z", "pw", "mode", "pp", "vpn", "td", "tm", "ev", "fl", "ainew", "aicp", "airetry", "aip", "aim", "aimodels", "noop",
-            "game", "do2", "sc", "jb", "ch", "av2", "rd", "lv", "ap", "x4", "wg", "bw", "st", "cw", "pc2",
+            "game", "do2", "sc", "jb", "ch", "av2", "rd", "lv", "ap", "x4", "wg", "bw", "st", "cw", "pc2", "n9",
         };
         // эти кнопки безопасно нажимать: только показывают
         static readonly string[] SafePrefixes = { "nav:", "d:", "dp:", "f:", "w:", "aimodels:", "status!", "do:sysinfo", "do:disk", "do:lyrics", "do:notes", "do:recent", "ask:ai", "ask:search", "ask:type", "ask:copy", "ask:say", "ask:todo",
@@ -83,9 +83,13 @@ namespace NIsland.Services
                 };
             };
 
+            if (_part == 9) { await View(log, tg); return; }
+
             // 1. команды без аргументов и с безопасными аргументами
             var cmds = new List<(string, string)>
             {
+                ("forecast", ""), ("forecast", "неделя"), ("day", ""), ("recap", ""), ("recap", "30"), ("findsong", ""), ("palette", ""), ("noise", ""), ("themes", ""), ("themes", "999"),
+                ("skin", ""), ("skin", "zzz"), ("coat", ""), ("coat", "zzz"), ("trick", ""), ("island", ""), ("habits", ""), ("tracking", ""), ("cmds", ""), ("cmds", "звук"), ("cmds", "zzzz"), ("wether", ""),
                 ("start", ""), ("help", ""), ("menu", ""), ("status", ""), ("top", ""), ("disk", ""), ("sysinfo", ""), ("uptime", ""), ("battery", ""), ("wifi", ""),
                 ("ip", ""), ("music", ""), ("lyrics", ""), ("sound", ""), ("eq", ""), ("screen", ""), ("brightness", ""), ("windows", ""), ("apps", ""), ("keys", ""),
                 ("mouse", ""), ("files", ""), ("ls", "~"), ("search", "zzzz-nisland-none"), ("power", ""), ("lock", ""), ("sleep", ""), ("restart", ""), ("shutdown", ""),

@@ -23,13 +23,60 @@ namespace NIsland
         // ------------------------------------------------------------------
 
         readonly SolidColorBrush _bg = new(Colors.Black), _side = new(Colors.Black);
+        /// <summary>Размытые обои под окном (тема «Стекло»).</summary>
+        readonly Border _wall = new() { CornerRadius = new CornerRadius(20), IsHitTestVisible = false };
+        /// <summary>«Капля» под выбранным разделом.</summary>
+        Controls.Glider _drop;
+
+        /// <summary>Одна строка под заголовком раздела: зачем он нужен.</summary>
+        static readonly Dictionary<string, string> Leads = new()
+        {
+            ["general"] = "Запуск, горячие клавиши и страницы, которые есть в чёлке.",
+            ["appearance"] = "Стекло, форма, цвета и движение. Остров вверху экрана меняется сразу.",
+            ["modes"] = "Готовые стили и режимы: фокус, игра, ночь, презентация.",
+            ["custom"] = "Свои цвета, размеры, часы и порядок страниц.",
+            ["mascot"] = "Маленький житель острова: облик, наряд, характер и поведение.",
+            ["opacity"] = "Насколько просвечивают остров и окна.",
+            ["display"] = "На каком мониторе живёт чёлка и сколько места занимает.",
+            ["ring"] = "Кольцо слева в чёлке: заряд, вода, таймер или трек.",
+            ["hud"] = "Громкость, яркость, раскладка и устройства — в чёлке вместо окон Windows.",
+            ["sounds"] = "Какие события звучат и как громко.",
+            ["language"] = "Язык программы и бота.",
+            ["music"] = "Плеер, текст песен и то, как музыка оживляет остров.",
+            ["eq"] = "Десять полос для всего звука Windows, со своими пресетами для каждой колонки.",
+            ["visual"] = "Рисунок в такт музыке: стили, цвета и качество.",
+            ["ai"] = "Кто отвечает в чате, с каким ключом и насколько подробно.",
+            ["agents"] = "Claude Code, Codex и другие: запуск, события и ответы прямо в острове.",
+            ["mcp"] = "Дай своим ИИ-агентам управлять островом и компьютером.",
+            ["calls"] = "Звонки, сообщения и коды из любых приложений.",
+            ["hub"] = "Telegram-бот, умный дом, задачи, новости и другие сервисы.",
+            ["vpn"] = "Установленные VPN и что показывать о них в чёлке.",
+            ["weather"] = "Город, прогноз, предупреждения и мировые часы.",
+            ["timer"] = "Перерывы для глаз и спины, сон для музыки.",
+            ["pomodoro"] = "Сколько работать и сколько отдыхать.",
+            ["todo"] = "Список дел на странице «Задачи».",
+            ["calendar"] = "Первый день недели и напоминания о событиях.",
+            ["water"] = "Цель на день, объём стакана и напоминания.",
+            ["prayer"] = "Город, метод расчёта и напоминания.",
+            ["clip"] = "История скопированного и быстрый блокнот.",
+            ["shelf"] = "Временное место для файлов.",
+            ["launcher"] = "Избранные программы и поиск.",
+            ["spotlight"] = "Одна строка: программы, файлы, расчёты и команды.",
+            ["maint"] = "Что считать мусором и откуда брать данные для инструментов.",
+            ["dedupe"] = "Прячет окна Windows, которые остров уже показывает сам.",
+            ["windows"] = "Связь с Проводником, фокусом и цветом Windows.",
+        };
 
         void ApplyOpacity()
         {
             byte a = (byte)(255 * Math.Clamp(S.SettingsOpacity / 100.0, 0.5, 1));
             Color With(Color c) => Color.FromArgb(a, c.R, c.G, c.B);
+            var wall = Looks.Theme.Scene is string scene && !S.LiteMode ? Scenery.Brush(scene, 420, 300) : null;
+            _wall.Background = wall;
+            _wall.Opacity = a / 255.0 * 0.16;
+            // один и тот же приглушённый свет под всем окном; боковая панель лишь чуть светлее, а не отдельного цвета
             _bg.Color = With(Looks.Bg);
-            _side.Color = With(Looks.Side);
+            _side.Color = wall != null ? Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF) : With(Looks.Side);
         }
 
         void OnLook(string name)
@@ -42,7 +89,7 @@ namespace NIsland
                 case nameof(Settings.NavIcons):
                     FillNav();
                     if (_navItems["about"] is { Tag: Section a, Child: Grid g }) { g.Children.RemoveAt(0); g.Children.Insert(0, NavIcon(a)); }
-                    Filter(_query); MarkNav();
+                    Filter(_query); MarkNav(false);
                     break;
                 case nameof(Settings.ButtonShape):
                 case nameof(Settings.Density):
@@ -88,7 +135,7 @@ namespace NIsland
             {
                 var items = keys.Select(k => left.FirstOrDefault(s => s.Key == k)).Where(s => s != null).ToList();
                 if (items.Count == 0) continue;
-                _nav.Children.Add(UI.Text(title, 11.5, false, UI.Dim).M(8, _nav.Children.Count == 0 ? 2 : 14, 8, 4));
+                _nav.Children.Add(UI.Text(title, 11, true, UI.Dim).M(8, _nav.Children.Count == 0 ? 2 : 14, 8, 4));
                 foreach (var s in items) { _nav.Children.Add(NavItem(s)); left.Remove(s); }
             }
             foreach (var s in left) _nav.Children.Add(NavItem(s));   // раздел забыли внести в группу — он всё равно виден
@@ -124,16 +171,21 @@ namespace NIsland
                 Background = Brushes.Transparent, Cursor = Cursors.Hand, Tag = s,
                 Child = UI.Grid("a,*").Add(NavIcon(s), text.At(0, 1)),
             };
-            b.MouseEnter += (_, __) => { if (_current != s.Key) b.Background = UI.Hex("#12FFFFFF"); };
-            b.MouseLeave += (_, __) => { if (_current != s.Key) b.Background = Brushes.Transparent; };
-            b.MouseLeftButtonUp += (_, e) => { Open(s.Key); e.Handled = true; };
+            b.MouseEnter += (_, __) => { if (_current != s.Key) b.Background = UI.Hex("#0EFFFFFF"); };
+            b.MouseLeave += (_, __) => b.Background = Brushes.Transparent;
+            b.MouseLeftButtonUp += (_, e) => { Pick(s.Key); e.Handled = true; };
             _navItems[s.Key] = b;
             return b;
         }
 
-        void MarkNav()
+        void MarkNav(bool slide = true)
         {
-            foreach (var (k, b) in _navItems) b.Background = k == _current ? UI.Hex("#26FFFFFF") : Brushes.Transparent;
+            var on = _current != null ? _navItems.GetValueOrDefault(_current) : null;
+            foreach (var b in _navItems.Values) b.Background = Brushes.Transparent;
+            // «О программе» закреплена внизу, вне списка — выделяем её саму
+            bool listed = on != null && _nav.Children.Contains(on);
+            _drop?.MoveTo(listed ? on : null, slide);
+            if (on != null && !listed) on.Background = UI.Hex("#24FFFFFF");
         }
 
         // ------------------------------------------------------------------
@@ -143,6 +195,7 @@ namespace NIsland
         TextBox _search;
 
         internal string[] SectionKeys => _sections.Select(s => s.Key).Append("about").Distinct().ToArray();
+        internal FrameworkElement NavRoot => _drop;
         internal FrameworkElement PageRoot => _body.Content as FrameworkElement;
 
         UIElement SearchBox()
@@ -165,13 +218,13 @@ namespace NIsland
             clear.Visibility = Visibility.Collapsed;
             var rail = new Border
             {
-                Height = 32, CornerRadius = new CornerRadius(Looks.ButtonRadius(32)), Background = UI.Hex("#16FFFFFF"), BorderThickness = new Thickness(1), BorderBrush = UI.Hex("#10FFFFFF"),
+                Height = 32, CornerRadius = new CornerRadius(Looks.ButtonRadius(32)), Background = UI.Hex("#14FFFFFF"), BorderThickness = new Thickness(1), BorderBrush = UI.Res("SoftRimBrush"),
                 Padding = new Thickness(11, 0, 7, 0), Margin = new Thickness(0, 0, 0, 10), Cursor = Cursors.IBeam,
                 Child = UI.Grid("a,*,a").Add(UI.Icon("\uE721", 13, UI.Hex("#90FFFFFF")).M(0, 0, 8, 0), hint.At(0, 1), box.At(0, 1), key.At(0, 2), clear.At(0, 2)),
             };
             rail.MouseLeftButtonDown += (_, e) => { box.Focus(); e.Handled = true; };
             box.GotKeyboardFocus += (_, __) => rail.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            box.LostKeyboardFocus += (_, __) => rail.BorderBrush = UI.Hex("#10FFFFFF");
+            box.LostKeyboardFocus += (_, __) => rail.BorderBrush = UI.Res("SoftRimBrush");
             box.TextChanged += (_, __) =>
             {
                 bool any = box.Text.Length > 0;
@@ -183,7 +236,7 @@ namespace NIsland
                 if (e.Key == Key.Enter)
                 {
                     var first = _nav.Children.OfType<Border>().FirstOrDefault(b => b.Visibility == Visibility.Visible);
-                    if (first?.Tag is Section s) Open(s.Key);
+                    if (first?.Tag is Section s) Pick(s.Key);
                 }
                 else if (e.Key == Key.Escape && box.Text != "") { box.Text = ""; e.Handled = true; }
             };
@@ -217,7 +270,7 @@ namespace NIsland
         {
             card.BorderThickness = new Thickness(width);
             if (on) card.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            else card.BorderBrush = UI.Hex("#10FFFFFF");
+            else card.BorderBrush = UI.Res("SoftRimBrush");
             return card;
         }
 
@@ -232,7 +285,7 @@ namespace NIsland
             // длинный список в одну полосу не помещается — показываем чипами в несколько рядов под названием
             // не влезает рядом с названием, но влезает под ним — полоса на отдельной строке
             double w = opts.Sum(o => I18n.T(o.Label).Length * 7.2 + 25);
-            bool many = w > 560, below = w > 330;
+            bool many = w > 480, below = w > 330;
             Panel row = many ? new WrapPanel() : new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var (val, label) in opts)
             {
@@ -292,7 +345,7 @@ namespace NIsland
             label.Margin = new Thickness(6, 0, 6, 0);
             return new Border
             {
-                Background = UI.Hex("#1CFFFFFF"), CornerRadius = new CornerRadius(Looks.ButtonRadius(30)), Padding = new Thickness(1), Height = 30, HorizontalAlignment = HorizontalAlignment.Right,
+                Background = UI.Hex("#18FFFFFF"), CornerRadius = new CornerRadius(Looks.ButtonRadius(30)), Height = 30, BorderBrush = UI.Res("SoftRimBrush"), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Right,
                 Child = UI.Row(Half(leftGlyph, back, true), label, Half(rightGlyph, forward, false)),
             };
         }
@@ -315,6 +368,8 @@ namespace NIsland
             Upd();
             Follow(label, prop, Upd);   // поменяли из острова — значение в окне тоже обновится
             label.Background = Brushes.Transparent;
+            // шагов много — ползунок; два-семь значений удобнее перебирать кнопками
+            if ((max - min) / Math.Max(1, step) >= 8) return Range(prop, min, max, step, label, Upd, Put);
             // Колесо меняет значение, только если курсор уже полсекунды стоит на числе: иначе при прокрутке страницы
             // настройки, проезжавшие под курсором, менялись сами.
             var since = DateTime.MaxValue;
@@ -328,6 +383,26 @@ namespace NIsland
             label.Cursor = Cursors.Hand;
             label.ToolTip = I18n.T("Колесо мыши — изменить, двойной щелчок — вернуть исходное");
             return Joined("\uE949", label, "\uE710", () => Change(-step), () => Change(step));
+        }
+
+        /// <summary>Ползунок с белой ручкой и значением слева. Двойной щелчок по значению возвращает исходное.</summary>
+        static UIElement Range(string prop, int min, int max, int step, TextBlock label, Action show, Action<int> put)
+        {
+            var p = P(prop);
+            var bar = UI.Slider(max, glass: true);
+            bar.Minimum = min; bar.Width = 168; bar.TickFrequency = step; bar.IsSnapToTickEnabled = true; bar.SmallChange = bar.LargeChange = step;
+            bar.Value = (int)p.GetValue(S);
+            bool own = false;
+            bar.ValueChanged += (_, __) => { if (!own) put((int)Math.Round(bar.Value)); };
+            void Sync() { own = true; bar.Value = (int)p.GetValue(S); own = false; show(); }
+            Follow(bar, prop, Sync);
+            label.TextAlignment = TextAlignment.Right;
+            label.Foreground = UI.Dim;
+            label.MinWidth = 64;
+            label.Cursor = Cursors.Hand;
+            label.ToolTip = I18n.T("Двойной щелчок — вернуть исходное");
+            label.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) { put((int)p.GetValue(Defaults)); Sync(); } e.Handled = true; };
+            return UI.Row(label.M(0, 0, 12, 0), bar);
         }
 
         // ------------------------------------------------------------------
@@ -345,14 +420,14 @@ namespace NIsland
                 pill.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
                 var preview = new Border
                 {
-                    Height = 62, CornerRadius = new CornerRadius(8), Background = UI.Hex(th.Bg), BorderBrush = UI.Hex("#1CFFFFFF"), BorderThickness = new Thickness(1),
+                    Height = 62, CornerRadius = new CornerRadius(9), Background = th.Scene != null ? Scenery.Brush(th.Scene) : UI.Hex(th.Bg), BorderBrush = UI.Hex("#1CFFFFFF"), BorderThickness = new Thickness(1),
                     Child = UI.Grid("44,*").Add(
-                        new Border { Margin = new Thickness(5), CornerRadius = new CornerRadius(5), Background = UI.Hex(th.Side), Child = UI.Col(Line(22, 0.5), Line(16, 0.25), Line(20, 0.25)).M(5, 7, 4, 0) },
+                        new Border { Margin = new Thickness(5), CornerRadius = new CornerRadius(5), Background = th.Scene != null ? UI.Hex("#59000000") : UI.Hex(th.Side), Child = UI.Col(Line(22, 0.5), Line(16, 0.25), Line(20, 0.25)).M(5, 7, 4, 0) },
                         UI.Grid("*,a").M(5, 11, 9, 0).Add(UI.Col(Line(46, 0.6), Line(34, 0.25), Line(40, 0.25)), pill.VA(VerticalAlignment.Top).At(0, 1)).At(0, 1)),
                 };
                 var card = Mark(new Border
                 {
-                    CornerRadius = new CornerRadius(12), Padding = new Thickness(6), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, Background = UI.Hex("#0CFFFFFF"),
+                    CornerRadius = new CornerRadius(14), Padding = new Thickness(6), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, Background = UI.Hex("#10FFFFFF"),
                     Child = UI.Col(preview, UI.Text(th.Name, 12.5, true).M(3, 7, 0, 2)),
                 }, Looks.Theme == th);
                 card.MouseLeftButtonUp += (_, __) =>

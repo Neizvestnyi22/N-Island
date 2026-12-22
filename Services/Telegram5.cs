@@ -102,7 +102,7 @@ namespace NIsland.Services
         static string ButtonStyle(string data) => data switch
         {
             "pw:shutdown" or "pw:restart" or "pw:logoff" => "danger",
-            _ when data.EndsWith('!') => "danger",
+            _ when data.EndsWith('!') && data != "status!" => "danger",
             _ when data.StartsWith("kill:") || data.StartsWith("ap:u:") || data.StartsWith("ap:ok:") || data.StartsWith("x4:bin") => "danger",
             _ when data.StartsWith("ap:upg:") || data.StartsWith("ap:ins:") || data.StartsWith("ap:l:") => "success",
             "nav:main" or "status!" => "primary",

@@ -47,21 +47,20 @@ namespace NIsland.Services
             int cpu = sys.CpuPercent(), ram = sys.RamPercent();
             var sb = new StringBuilder();
             sb.Append($"🎛 <b>{H(Environment.MachineName)}</b> · {DateTime.Now:HH:mm}{(live ? ":" + DateTime.Now.ToString("ss") : "")}\n");
-            sb.Append("<code>");
-            sb.Append($"CPU {Bar(cpu / 100.0)} {cpu,3}%\n");
-            sb.Append($"RAM {Bar(ram / 100.0)} {ram,3}%\n");
-            if (sys.HasBattery) sb.Append($"BAT {Bar(sys.BatteryPercent / 100.0)} {sys.BatteryPercent,3}%{(sys.Charging ? " ⚡" : "")}\n");
+            void Line(string icon, string name, string value) => sb.Append($"\n{icon} {T(name)}: {value}");
+            Line("🧠", "Процессор", $"{Bar(cpu / 100.0)} {cpu}%");
+            Line("🧮", "Память", $"{Bar(ram / 100.0)} {ram}%");
+            if (sys.HasBattery) Line(sys.Charging ? "⚡" : "🔋", sys.Charging ? "Заряжается" : "Батарея", $"{Bar(sys.BatteryPercent / 100.0)} {sys.BatteryPercent}%");
             var a = AudioService.I;
-            sb.Append($"VOL {Bar(a.Muted ? 0 : a.Volume)} {(a.Muted ? "off" : Math.Round(a.Volume * 100) + "%"),4}");
-            sb.Append("</code>");
+            Line(a.Muted ? "🔇" : "🔊", "Громкость", a.Muted ? T("без звука") : $"{Bar(a.Volume)} {Math.Round(a.Volume * 100)}%");
             if (m.HasSession)
             {
-                sb.Append($"\n🎵 {(m.IsPlaying ? "▶" : "⏸")} {H(Cut(m.TrackLine, 60))}");
-                if (live && m.HasTime) sb.Append($"\n<code>{TrackBar(m.Position, m.Duration)}</code>");
+                Line(m.IsPlaying ? "🎵" : "⏸", m.IsPlaying ? "Играет" : "На паузе", H(Cut(m.TrackLine, 60)));
+                if (live && m.HasTime) Line("⏱", "Время", TrackBar(m.Position, m.Duration));
             }
-            if (WeatherService.Cached is { } w && (DateTime.Now - w.At).TotalHours < 3) sb.Append($"\n🌦 {Wx.T(w.Temp)} · {H(w.City)}");
-            if (Vpn.Active) sb.Append(" · 🔒 VPN");
-            if (Store.Settings.Mode != "normal") sb.Append($"\n🌙 {H(T(Modes.Current.Name))}");
+            if (WeatherService.Cached is { } w && (DateTime.Now - w.At).TotalHours < 3) Line(WeatherService.Describe(w.Code).Icon, "Погода", $"{Wx.T(w.Temp)}, {H(T(WeatherService.Describe(w.Code).Text))} · {H(w.City)}");
+            if (Vpn.Active) Line("🔒", "VPN", T("включён"));
+            if (Store.Settings.Mode != "normal") Line("🌙", "Режим", H(T(Modes.Current.Name)));
             return sb.ToString();
         }
 
@@ -271,13 +270,13 @@ namespace NIsland.Services
             switch (name)
             {
                 case "more":
-                    return ("✨ <b>Ещё возможности</b>", K(
+                    return ("✨ <b>Ещё возможности</b>\nСледить за ПК, поручать ему дела и смотреть журналы", K(
                         Row(B("📡 Живая панель", "do2:live"), B("🎥 Живой экран", "do2:watch")),
-                        Row(B("🎬 Сценарии", "nav:scenes"), B("⚡ Автоматика", "nav:auto")),
-                        Row(B("📋 История буфера", "nav:clips"), B("🎧 Что играло", "nav:history")),
-                        Row(B("🩺 Здоровье ПК", "do2:health"), B("🛡 Защитник", "nav:av")),
+                        Row(B("🎬 Сценарии", "nav:scenes"), B("🤖 Автоматика", "nav:auto"), B("⭐ Моё", "nav:my")),
+                        Row(B("📈 Отслеживание", "nav:track"), B("🩺 Здоровье ПК", "do2:health")),
+                        Row(B("📋 Буфер", "nav:clips"), B("🎧 Что играло", "nav:history"), B("🛡 Защитник", "nav:av")),
                         Row(B("🚀 Скорость сети", "do2:speed"), B("📶 Wi-Fi и Bluetooth", "nav:radio")),
-                        Row(B("🚀 Автозагрузка", "do2:startup"), B("📌 Закрепить пульт", "do2:pin")),
+                        Row(B("🏁 Автозагрузка", "do2:startup"), B("📌 Закрепить пульт", "do2:pin"), B("📖 Справка", "n9:go.help")),
                         Back()));
 
                 case "scenes":
@@ -468,7 +467,7 @@ namespace NIsland.Services
             var m = MediaService.I;
             if (!m.HasSession) { await Message("🎵 Сейчас ничего не играет", MusicKeys2()); return; }
             var caption = new StringBuilder($"🎵 <b>{H(m.Title)}</b>\n{H(m.Artist)}" + (string.IsNullOrEmpty(m.Album) ? "" : $" · <i>{H(m.Album)}</i>"));
-            caption.Append($"\n{(m.IsPlaying ? "▶ играет" : "⏸ пауза")} · {H(m.AppName)}");
+            caption.Append($"\n{(m.IsPlaying ? "▶ играет" : "⏸ пауза")} · {H(m.SourceName)}");
             if (m.HasTime) caption.Append($"\n<code>{TrackBar(m.Position, m.Duration)}</code>");
             // обложка: кодируем в PNG в потоке интерфейса (картинка из Windows живёт там)
             var png = await Ui(() =>
@@ -567,6 +566,7 @@ namespace NIsland.Services
         /// <summary>Заменить картинку в уже отправленном сообщении (editMessageMedia с файлом).</summary>
         async Task EditPhoto(long msgId, byte[] jpg, string caption, object keys)
         {
+            if (TestSink != null) return;
             using var form = new MultipartFormDataContent
             {
                 { new StringContent(V("chat")), "chat_id" },

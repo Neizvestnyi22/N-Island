@@ -12,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using NIsland.Controls;
 using NIsland.Core;
 using NIsland.Pages;
 using NIsland.Services;
@@ -37,6 +38,9 @@ namespace NIsland
         public Action OnClick;
         public string Page;
         public bool Wide;
+        /// <summary>Чьё уведомление (приложение или сайт) и сколько их подряд.</summary>
+        public string Source;
+        public int Count = 1;
     }
 
     /// <summary>Описание страницы; сам UserControl создаётся только при первом показе (меньше памяти).</summary>
@@ -54,7 +58,7 @@ namespace NIsland
     {
         enum Mode { Collapsed, Activity, Expanded }
 
-        const double WinW = 1500, WinH = 300, FloatTop = 7, ExpandedH = 212, BubW = 128, BubGap = 10;
+        const double WinW = 1500, WinH = 300, FloatTop = 7, BubW = 128, BubGap = 10;
         static Settings S => Store.Settings;
         static StylePreset P => Presets.Current;
         static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -73,7 +77,7 @@ namespace NIsland
         // кисти пресета
         readonly GradientStop _s1 = new(Colors.Black, 0), _s2 = new(Colors.Black, 1);
         readonly LinearGradientBrush _bg;
-        readonly GradientStop _r1 = new(Colors.Transparent, 0), _r2 = new(Colors.Transparent, 1);
+        readonly GradientStop _r1 = new(Colors.Transparent, 0), _r2 = new(Colors.Transparent, 0.45), _r3 = new(Colors.Transparent, 1);
         readonly GradientStop _sh1 = new(Colors.Transparent, 0), _sh2 = new(Colors.Transparent, 1);
         Color _c1 = Colors.Black, _c2 = Colors.Black;
 
@@ -111,7 +115,8 @@ namespace NIsland
             Bubble.Background = _bg;
             EarL.Fill = _bg;
             EarR.Fill = _bg;
-            var rim = new LinearGradientBrush(new GradientStopCollection { _r1, _r2 }, 90);
+            // свет на кромке: ярче сверху-слева, гаснет к середине и отзывается снизу-справа
+            var rim = new LinearGradientBrush(new GradientStopCollection { _r1, _r2, _r3 }, new Point(0, 0), new Point(1, 1));
             Rim.BorderBrush = rim;
             BubRim.BorderBrush = rim;
             Sheen.Background = new LinearGradientBrush(new GradientStopCollection { _sh1, _sh2 }, 90);
@@ -129,6 +134,7 @@ namespace NIsland
                 new() { Key = "modes", Title = "Режимы и стиль", Glyph = "", On = () => S.PgModes, Make = () => new ModesPage() },
                 new() { Key = "calendar", Title = "Календарь", Glyph = "", On = () => S.PgCalendar, Make = () => new CalendarPage() },
                 new() { Key = "todo", Title = "Задачи", Glyph = "", On = () => S.PgTodo, Make = () => new TodoPage() },
+                new() { Key = "habits", Title = "Привычки", Glyph = "\uE8FB", On = () => S.PgHabits, Make = () => new HabitsPage() },
                 new() { Key = "timer", Title = "Таймер", Glyph = "", On = () => S.PgTimer, Make = () => new TimerPage() },
                 new() { Key = "pomodoro", Title = "Помодоро", Glyph = "", On = () => S.PgPomodoro, Make = () => new PomodoroPage() },
                 new() { Key = "weather", Title = "Погода", Glyph = "", On = () => S.PgWeather, Make = () => new WeatherPage() },
@@ -187,6 +193,7 @@ namespace NIsland
                 _closeT.Stop();
                 if (_mode != Mode.Expanded && !Modes.Hidden && S.OpenMode == "hover" && _act?.Action == null && _act?.OnClick == null) _openT.Start();
                 if (_mode == Mode.Collapsed) Retarget();
+                else MoreButtons(true);
             };
             Island.MouseLeave += (_, __) =>
             {
@@ -194,6 +201,7 @@ namespace NIsland
                 _openT.Stop();
                 if (_mode == Mode.Expanded) _closeT.Start();
                 else if (_mode == Mode.Collapsed) Retarget();
+                else MoreButtons(false);
             };
             Island.MouseLeftButtonUp += (_, e) =>
             {
@@ -277,8 +285,7 @@ namespace NIsland
             PrevPage.Click += (_, __) => ShowPage(_idx - 1, -1);
             NextPage.Click += (_, __) => ShowPage(_idx + 1, 1);
             GearBtn.Click += (_, __) => App.ShowSettings();
-            Dots.MouseEnter += (_, __) => RenderDots(true);
-            Dots.MouseLeave += (_, __) => RenderDots(false);
+            Marks.Picked += i => ShowPage(i, 0);
             PageTitle.MouseLeftButtonUp += (_, e) =>
             {
                 if (CallService.I.InCall) { CallService.I.FocusCallApp(); e.Handled = true; }
@@ -314,13 +321,16 @@ namespace NIsland
             m.Changed += () =>
             {
                 App.ApplyAccent(S.ArtColors && m.Art != null ? m.ArtColor : null);
+                ArtScene();
                 UpdateCollapsed();
                 if (_mode == Mode.Collapsed) Retarget();
             };
-            m.PlaybackChanged += () => { UpdateCollapsed(); if (_mode == Mode.Collapsed) Retarget(); };
+            WatchSky();
+            m.PlaybackChanged += () => { ArtScene(); UpdateCollapsed(); if (_mode == Mode.Collapsed) Retarget(); };
             m.LyricIndexChanged += () => { UpdateCollapsed(); if (_mode == Mode.Collapsed) Retarget(); };
             m.TrackChanged += () =>
             {
+                _mascot?.NewSong(m.Title + m.Artist);
                 if (!S.TrackPopup || _mode != Mode.Collapsed || CallService.I.InCall || (DateTime.Now - App.Started).TotalSeconds < 4) return;
                 ShowActivity(new Activity
                 {
@@ -393,6 +403,7 @@ namespace NIsland
             t.SleepFired += () =>
             {
                 _ = MediaRules.FadeAndPause();
+                Ambience.Stop();
                 Toast("", "Сон: музыка на паузе", "Спокойной ночи");
             };
 
@@ -507,14 +518,15 @@ namespace NIsland
             var all = t.Title + " " + t.Body;
             bool key = Terms(S.NotifyKeywords).Any(k => all.Contains(k, StringComparison.OrdinalIgnoreCase));
             if (!key && (_mode == Mode.Expanded || (CallService.I.InCall && _mode == Mode.Activity))) return;
+            string from = t.Site ?? t.App;
+            if (!key && Hushed(from)) return;   // тихие часы или «это приложение молчит час»: остаётся в центре уведомлений
             if (key && _mode == Mode.Expanded) Collapse(true);
 
             // код подтверждения из SMS / 2FA — кнопка «Скопировать»
             string code = S.NotifyCodes ? FindCode(all) : null;
-            string from = t.Site ?? t.App;
             var a = new Activity
             {
-                Kind = key ? "notifkey" : "notif", Glyph = code != null ? "" : web ? "" : "",
+                Source = from, Kind = key ? "notifkey" : "notif", Glyph = code != null ? "" : web ? "" : "",
                 Tint = key ? Orange : (Application.Current.Resources["AccentBrush"] as SolidColorBrush)?.Color,
                 Title = S.NotifyHideText ? from : t.Title,
                 Sub = S.NotifyHideText ? "Новое уведомление" : (string.IsNullOrEmpty(t.Body) ? "" : t.Body + " · ") + from,
@@ -526,8 +538,10 @@ namespace NIsland
                 a.Action = () => { ClipboardService.I.CopyBack(code); Toast("", "Код скопирован", code); };
                 a.Seconds = Math.Max(a.Seconds, 15);
             }
-            if (S.NotifySound || key) Sound.Play(key ? SoundEvent.Alert : SoundEvent.Notification);
-            ShowActivity(a);
+            var own = Sound.ForApp(from);
+            if (S.NotifySound || key || own != null) Sound.Play(key ? SoundEvent.Alert : SoundEvent.Notification, own);
+            ReadAloud(from, t.Title);
+            Notify(a);
         }
 
         static IEnumerable<string> Terms(string list) =>
@@ -561,6 +575,7 @@ namespace NIsland
         public void Toast(string glyph, string title, string sub) =>
             ShowActivity(new Activity { Kind = "toast", Glyph = glyph, Title = title, Sub = sub, Seconds = 1.8, Wide = sub != null });
 
+        internal PageBase PageOf(string key) => _all.FirstOrDefault(p => p.Key == key)?.Instance;
         public bool IsShowing(PageBase p) => _mode == Mode.Expanded && Current?.Created == true && Current.Instance == p;
 
         public void Relayout() => Retarget();
@@ -616,6 +631,8 @@ namespace NIsland
             if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(() => Expand(page, activate))); return; }
             Grow(false);
             if (_pages.Count == 0 || _hiddenFs) return;
+            _queue.Clear();   // открыл остров — остальные уведомления в центре
+            if (_mode != Mode.Expanded) Sound.Play(SoundEvent.Open);
             if (Modes.Hidden) Unhide();
             if (page != null)
             {
@@ -635,6 +652,7 @@ namespace NIsland
             {
                 if (PageHost.Content == null) PageHost.Content = Current.Instance;
                 Current.Instance.OnShown();
+                Motion.Cascade(Current.Instance, 0, 12);
             }
             Retarget();
         }
@@ -724,6 +742,7 @@ namespace NIsland
             "pick" or "toast" or "mode" => 75,
             "timer" or "event" or "pomodoro" or "prayer" or "notifkey" => 70,
             "water" or "eye" or "stand" => 60,
+            "nudge" => 45,
             "notif" => 40,
             "track" => 30,
             _ => 20,
@@ -738,6 +757,7 @@ namespace NIsland
             if (a.Kind != "alert") Integrations.Publish(Integrations.KindOf(a.Kind), a.Title, a.Sub);
             if (!Allowed(a)) return;
             OnLiveActivity(a);
+            SoundOf(a);
             if (_hiddenFs && a.Action == null && a.Kind != "pick") return;
             if (_mode == Mode.Activity && _act != null && _act.Kind != a.Kind && Prio(a.Kind) < Prio(_act.Kind) && DateTime.Now < _actEnds)
             {
@@ -772,7 +792,9 @@ namespace NIsland
             ActBar.Visibility = a.Progress.HasValue ? Visibility.Visible : Visibility.Collapsed;
             if (a.Progress.HasValue)
             {
-                ActBarFill.Width = Math.Max(6, 110 * Math.Clamp(a.Progress.Value, 0, 1));
+                double bar = Math.Max(6, 110 * Math.Clamp(a.Progress.Value, 0, 1));
+                // та же полоса (крутят громкость) — плавно доезжает; новая — сразу на месте
+                if (same) Motion.To(ActBarFill, WidthProperty, bar, 260); else { ActBarFill.BeginAnimation(WidthProperty, null); ActBarFill.Width = bar; }
                 ActBarFill.Background = new SolidColorBrush(tint);
             }
             ActButton.Visibility = a.Action != null ? Visibility.Visible : Visibility.Collapsed;
@@ -786,7 +808,12 @@ namespace NIsland
             _actT.Interval = TimeSpan.FromSeconds(Math.Max(1, a.Seconds));
             _actT.Start();
             bool wide = a.Wide || a.Action != null;
-            if (!same || wide != wasWide) Retarget();
+            double h = Measure(a), wasH = _actH;
+            _actH = ActivityView.Height = h;
+            Badge();
+            TimeLine(a);
+            MoreButtons(_hover);
+            if (!same || wide != wasWide || h != wasH) Retarget();
         }
 
         void EndActivity()
@@ -801,8 +828,9 @@ namespace NIsland
                 var p = _pending;
                 _pending = null;
                 ShowActivity(p);
-                return;
+                if (_mode == Mode.Activity) return;
             }
+            if (NextInQueue()) return;
             Retarget();
         }
 
@@ -828,7 +856,7 @@ namespace NIsland
             if (_mode == Mode.Expanded && p0 != null && p0 != cur) p0.Instance.OnShown();
             UpdateTitle();
             PrevPage.Visibility = NextPage.Visibility = _pages.Count > 1 ? Visibility.Visible : Visibility.Hidden;
-            RenderDots(false);
+            RenderMarks();
             if (_pages.Count == 0) Collapse(true);
         }
 
@@ -865,74 +893,16 @@ namespace NIsland
             PageHost.Content = p;
             UpdateTitle();
             if (_mode == Mode.Expanded) p.OnShown();
-            RenderDots(Dots.IsMouseOver);
-
-            var tt = (TranslateTransform)PageHost.RenderTransform;
-            var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
-            tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(28 * dir, 0, TimeSpan.FromMilliseconds(460)) { EasingFunction = ease });
-            PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(380)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut } });
+            RenderMarks();
+            Motion.Enter(PageHost, 26 * dir, 0);
+            Motion.Cascade(p, 14 * dir, 0);
             Retarget();
         }
 
-        void RenderDots(bool icons)
+        void RenderMarks()
         {
-            Dots.Children.Clear();
-            if (S.PageMarks == "none" && !icons) return;
-            // «линия»: тонкая дорожка, на ней — где мы среди страниц
-            if (S.PageMarks == "line" && !(icons && S.PageIcons) && _pages.Count > 1)
-            {
-                double part = Math.Max(10, 84.0 / _pages.Count);
-                var track = new Grid { Width = 84, Height = 16, Background = Brushes.Transparent };
-                track.Children.Add(new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)) });
-                track.Children.Add(new Border { Height = 3, Width = part, CornerRadius = new CornerRadius(1.5), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness((84 - part) * _idx / (_pages.Count - 1), 0, 0, 0) });
-                Dots.Children.Add(track);
-                return;
-            }
-            // страниц бывает 20+: точками показываем окно из 9 вокруг текущей, крайние меньше (как в iOS); иконки при наведении — все
-            const int Win = 9;
-            bool window = !(icons && S.PageIcons) && _pages.Count > Win;
-            int from = window ? Math.Clamp(_idx - Win / 2, 0, _pages.Count - Win) : 0, to = window ? from + Win : _pages.Count;
-            for (int i = from; i < to; i++)
-            {
-                var p = _pages[i];
-                bool active = i == _idx;
-                int idx = i;
-                FrameworkElement el;
-                if (icons && S.PageIcons)
-                {
-                    el = new TextBlock
-                    {
-                        Text = p.Glyph,
-                        FontFamily = new FontFamily(p.GlyphFont),
-                        FontSize = 12,
-                        Foreground = active ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF)),
-                        Margin = new Thickness(5, 1, 5, 1),
-                        Cursor = Cursors.Hand,
-                        ToolTip = p.Title,
-                        Background = Brushes.Transparent,
-                    };
-                }
-                else
-                {
-                    bool edge = window && !active && ((i == from && from > 0) || (i == to - 1 && to < _pages.Count));
-                    double d = edge ? 4 : 6;
-                    el = new Border
-                    {
-                        Width = active ? 14 : d,
-                        Height = d,
-                        CornerRadius = new CornerRadius(d / 2),
-                        Background = active ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF)),
-                        Margin = new Thickness(3, 5 + (6 - d) / 2, 3, 5 + (6 - d) / 2),
-                        Cursor = Cursors.Hand,
-                        ToolTip = p.Title,
-                    };
-                    // активная точка плавно растягивается
-                    if (active && !icons)
-                        el.BeginAnimation(WidthProperty, new DoubleAnimation(6, 14, TimeSpan.FromMilliseconds(320)) { EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut } });
-                }
-                el.MouseLeftButtonUp += (_, e) => { ShowPage(idx, 0); e.Handled = true; };
-                Dots.Children.Add(el);
-            }
+            MarksRow.Height = new GridLength(PageBar.Room);
+            Marks.Show(_pages.Select(p => (p.Title, p.Glyph, p.GlyphFont)).ToList(), _idx);
         }
 
         void OnWheel(object sender, MouseWheelEventArgs e)
@@ -957,6 +927,8 @@ namespace NIsland
         // ================== геометрия и анимация ==================
 
         bool Floating => S.Style == "floating";
+        /// <summary>Высота раскрытого острова: место страницы одинаковое, добавляется только полоса страниц.</summary>
+        static double ExpandedH => 190 + PageBar.Room;
         static double BaseH => Math.Clamp(S.NotchHeight, 24, 44);
         double CollapsedH => Modes.Hidden ? 6 : BaseH + (Floating ? 2 : 0);
         static double Radius(double h) => Math.Min(h / 2, Math.Clamp(S.MaxRadius, 6, 40));
@@ -1010,7 +982,7 @@ namespace NIsland
                     break;
                 case Mode.Activity:
                     _tw = _act?.Wide == true || _act?.Action != null ? 440 : 370;
-                    _th = 46;
+                    _th = _actH;
                     break;
                 default:
                     _tw = CollapsedWidth();
@@ -1069,6 +1041,7 @@ namespace NIsland
                 "smooth" => (0.62, 0.9),
                 _ => (0.5, 0.825),
             };
+            if (Motion.Full) zeta -= 0.12;   // полный набор анимаций — остров раскрывается с лёгким отскоком
             double k = Math.Pow(2 * Math.PI / response, 2);
             double damp = 4 * Math.PI * zeta / response;
             Spring(ref _w, ref _vw, _tw, k, damp, dt);
@@ -1173,6 +1146,7 @@ namespace NIsland
             Bubble.Margin = new Thickness(0, Floating ? FloatTop : 6, 0, 0);
             ((TranslateTransform)Bubble.RenderTransform).X = w / 2 + BubGap + BubW / 2;
             Bubble.IsHitTestVisible = _opB > 0.5;
+            PlaceScene();
             UpdateRegion(w, h, r);
             ApplyLens(w, h);
         }
@@ -1193,6 +1167,7 @@ namespace NIsland
             }
             if (!GlassNow) DropGlass();
             BuildLens();
+            RunScene();
         }
 
         int Px(double v) => (int)Math.Round(v * _dpi);
@@ -1290,13 +1265,21 @@ namespace NIsland
             _c2 = ColorUtil.Parse(p.Bg2, Colors.Black);
             var rim = ColorUtil.Parse(p.RimColor, Colors.White);
             _r1.Color = ColorUtil.WithAlpha(rim, p.Rim);
-            _r2.Color = ColorUtil.WithAlpha(rim, p.Rim * 0.3);
+            _r2.Color = ColorUtil.WithAlpha(rim, p.Rim * 0.22);
+            _r3.Color = ColorUtil.WithAlpha(rim, p.Rim * 0.6);
+            if (p.Scene?.StartsWith("glass|", StringComparison.Ordinal) == true && p.Scene.Split('|')[1].Split(',') is { Length: >= 3 } tone)
+            {
+                // у стеклянных тем ободок переливается цветами огней за стеклом
+                _r2.Color = ColorUtil.WithAlpha(ColorUtil.Parse(tone[2], rim), p.Rim * 0.42);
+                _r3.Color = ColorUtil.WithAlpha(ColorUtil.Parse(tone[1], rim), p.Rim * 0.9);
+            }
             _sh1.Color = ColorUtil.WithAlpha(Colors.White, p.Sheen);
             _sh2.Color = Colors.Transparent;
             Rim.Visibility = p.Rim > 0 ? Visibility.Visible : Visibility.Collapsed;
             Sheen.Visibility = p.Sheen > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (GlassImg.Effect is System.Windows.Media.Effects.BlurEffect blur) blur.Radius = Math.Clamp(S.BlurRadius, 0, 60);
             _rgnKey = null;
+            ApplyScene();
             Apply();
         }
 
@@ -1445,7 +1428,7 @@ namespace NIsland
             }
             bool otherLeft = ColArt.Visibility == Visibility.Visible || ColNote.Visibility == Visibility.Visible || ColMic.Visibility == Visibility.Visible;
             ColRing.Visibility = st != null && !otherLeft && S.LeftSlot != "none" ? Visibility.Visible : Visibility.Collapsed;
-            HeadRing.Visibility = st != null && S.RingInHeader ? Visibility.Visible : Visibility.Collapsed;
+            HeadRing.Visibility = st is { P: > 0.01 } && S.RingInHeader ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // ================== раз в секунду ==================
@@ -1454,6 +1437,7 @@ namespace NIsland
         {
             var now = DateTime.Now;
             if (now.Second % 2 == 0) UpdateMascot();
+            if (_scene) RunScene();
             var pomo = PomodoroService.I;
             ColTime.Text = S.Mode == "focus" && pomo.Active ? "🍅 " + Fmt.Time(pomo.Remaining) : ClockText(now);
             TimeText.Text = ClockText(now);
@@ -1463,7 +1447,13 @@ namespace NIsland
             var sys = SystemService.I;
             HeadBattery.Text = sys.HasBattery && S.ShowBattery ? (sys.Charging ? "⚡" : "") + sys.BatteryPercent + "%" : "";
             if (S.NetInNotch || S.RightSlot == "net" || (Current?.Key == "quick" && _mode == Mode.Expanded)) NetSpeed.Sample();
-            HeadExtra.Text = WeatherService.Cached is { } w ? $"{WeatherService.Describe(w.Code).Icon} {Wx.T(w.Temp)}" : "";
+            if (WeatherService.Cached is { } w)
+            {
+                if (HeadWx.Content is not WxGlyph sky) HeadWx.Content = sky = new WxGlyph(15);
+                sky.Set(w.Code, w.IsDay);
+                HeadExtra.Text = Wx.T(w.Temp);
+            }
+            else { HeadWx.Content = null; HeadExtra.Text = ""; }
             UpdateRight();
             UpdateNotchProgress();
             if (CallService.I.InCall && _mode == Mode.Expanded) UpdateTitle();
@@ -1501,6 +1491,7 @@ namespace NIsland
 
             if (sys.HasBattery) WatchBattery(sys);
             Reminders(now);
+            foreach (var n in Nudges.Due(now)) ShowActivity(n);
             if (_sec % 2 == 0) WatchDrives();
             if (_sec % 30 == 1) AutoSchedule(now);
 
@@ -1617,6 +1608,12 @@ namespace NIsland
                 });
             }
 
+            foreach (var (kind, title, sub, page, done) in Daily.Due(now).ToList())
+            {
+                Sound.Play(SoundEvent.Reminder);
+                ShowActivity(new Activity { Kind = kind, Glyph = "\uE73E", Tint = Green, Title = title, Sub = sub, Seconds = 12, Page = page, Wide = true, ActionText = "Готово", Action = done });
+            }
+
             if (S.CalRemind && S.PgCalendar)
             {
                 foreach (var ev in Store.Data.Events)
@@ -1702,6 +1699,7 @@ namespace NIsland
                 case nameof(Settings.MascotMoods):
                 case nameof(Settings.MascotHat):
                 case nameof(Settings.MascotPattern):
+                case nameof(Settings.MascotCoat):
                 case nameof(Settings.MascotPatternColor):
                 case nameof(Settings.MascotGlasses):
                 case nameof(Settings.MascotNeck):
@@ -1735,7 +1733,7 @@ namespace NIsland
                 case nameof(Settings.PageMarks):
                 case nameof(Settings.TitleAccent):
                     UpdateTitle();
-                    RenderDots(false);
+                    RenderMarks();
                     break;
                 case nameof(Settings.TempUnit):
                     UpdateCollapsed();
@@ -1750,6 +1748,7 @@ namespace NIsland
                 case nameof(Settings.PgMedia):
                 case nameof(Settings.PgCalendar):
                 case nameof(Settings.PgTodo):
+                case nameof(Settings.PgHabits):
                 case nameof(Settings.PgPomodoro):
                 case nameof(Settings.PgWater):
                 case nameof(Settings.PgPet):
@@ -1827,6 +1826,13 @@ namespace NIsland
                     ApplyStyle();
                     if (Modes.Hidden) Collapse(true);
                     break;
+                case nameof(Settings.SceneMotion):
+                case nameof(Settings.SceneLight):
+                case nameof(Settings.TextShade):
+                case nameof(Settings.SceneCollapsed):
+                case nameof(Settings.SceneFromArt):
+                case nameof(Settings.SceneWeather):
+                case nameof(Settings.CustomScene):
                 case nameof(Settings.Preset):
                     ApplyPreset();
                     break;
@@ -1852,7 +1858,7 @@ namespace NIsland
                     PomodoroService.I.SettingsChanged();
                     break;
                 case nameof(Settings.PageIcons):
-                    RenderDots(false);
+                    RenderMarks();
                     break;
                 case nameof(Settings.Glass):
                 case nameof(Settings.LiteMode):

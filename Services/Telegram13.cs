@@ -64,7 +64,7 @@ namespace NIsland.Services
                     var sb = new StringBuilder($"⏱ <b>{(y ? "Вчера" : "Сегодня")} за ПК: {Du(t.ActiveSec)}</b>\n");
                     var top = t.Apps.OrderByDescending(a => a.Value).Take(10).ToList();
                     int mx = top.Count > 0 ? top[0].Value : 1;
-                    foreach (var a in top) sb.Append($"\n<code>{Bar(a.Value * 100 / mx, 8)}</code> {H(a.Key)} — {Du(a.Value)}");
+                    foreach (var a in top) sb.Append($"\n{H(Cut(a.Key, 30))}: {Bar(a.Value * 100 / mx, 8)} {Du(a.Value)}");
                     if (top.Count == 0) sb.Append("\nПока пусто — время считается, пока ты за ПК");
                     if (!Store.Settings.TrackOn) sb.Append("\n\n⚠️ Отслеживание выключено: N-Island → Центр управления → Отслеживание");
                     return (sb + "\n\nВчера: /screentime вчера · неделя: /week · лимиты: /limits", WBtn("screentime"));
@@ -77,7 +77,7 @@ namespace NIsland.Services
                     foreach (var x in days)
                     {
                         var top = x.Apps.OrderByDescending(a => a.Value).FirstOrDefault();
-                        sb.Append($"\n<code>{DateTime.Parse(x.Date):dd.MM} {Bar(x.ActiveSec * 100 / mx, 8)}</code> {Du(x.ActiveSec)}" + (top.Key != null ? $" · {H(top.Key)}" : ""));
+                        sb.Append($"\n{Fmt.Cap(DateTime.Parse(x.Date).ToString("ddd dd.MM", Fmt.Ru))}: {Bar(x.ActiveSec * 100 / mx, 8)} {Du(x.ActiveSec)}" + (top.Key != null ? $" · {H(top.Key)}" : ""));
                     }
                     return (sb.ToString(), WBtn("week"));
                 }
@@ -98,7 +98,7 @@ namespace NIsland.Services
                     if (PcWatch.DischargeLeft() is TimeSpan dl) sb.Append($" · осталось {Du((int)dl.TotalSeconds)}");
                     sb.Append('\n');
                     foreach (var b in t.Bat.Where((_, i) => i % 3 == 0 || i == t.Bat.Count - 1).TakeLast(16))
-                        sb.Append($"\n<code>{b[0] / 60:00}:{b[0] % 60:00} {Bar(b[1], 10)}</code> {b[1]}%{(b[2] == 1 ? " ⚡" : "")}");
+                        sb.Append($"\n🕘 {b[0] / 60:00}.{b[0] % 60:00}: {Bar(b[1], 10)} {b[1]}%{(b[2] == 1 ? " ⚡" : "")}");
                     if (t.Bat.Count == 0) sb.Append("\nЗаряд записывается раз в 10 минут — история появится позже");
                     return (sb.ToString(), WBtn("batlog"));
                 }
@@ -108,7 +108,7 @@ namespace NIsland.Services
                     var t = days[0];
                     var sb = new StringBuilder($"🌐 <b>Трафик сегодня: {PcWatch.Bytes(t.Down + t.Up)}</b>\n↓ {PcWatch.Bytes(t.Down)} · ↑ {PcWatch.Bytes(t.Up)}\n");
                     long mx = Math.Max(1, days.Max(x => x.Down + x.Up));
-                    foreach (var x in days) sb.Append($"\n<code>{DateTime.Parse(x.Date):dd.MM} {Bar((int)((x.Down + x.Up) * 100 / mx), 8)}</code> {PcWatch.Bytes(x.Down + x.Up)}");
+                    foreach (var x in days) sb.Append($"\n{Fmt.Cap(DateTime.Parse(x.Date).ToString("ddd dd.MM", Fmt.Ru))}: {Bar((int)((x.Down + x.Up) * 100 / mx), 8)} {PcWatch.Bytes(x.Down + x.Up)}");
                     sb.Append($"\n\nЗа неделю: {PcWatch.Bytes(days.Sum(x => x.Down + x.Up))}");
                     return (sb.ToString(), WBtn("traffic"));
                 }
@@ -117,7 +117,7 @@ namespace NIsland.Services
                     var w = PcWatch.Snap(DateTime.Today).Wifi;
                     if (w.Count == 0) return ("📶 Истории сигнала пока нет: он записывается раз в 5 минут, пока ПК подключён к Wi-Fi", WBtn("wifilog"));
                     var sb = new StringBuilder($"📶 <b>Сигнал Wi-Fi сегодня</b> · сейчас {w[^1][1]}% · среднее {w.Average(x => x[1]):0}%\n");
-                    foreach (var x in w.Where((_, i) => i % 3 == 0 || i == w.Count - 1).TakeLast(16)) sb.Append($"\n<code>{x[0] / 60:00}:{x[0] % 60:00} {Bar(x[1], 10)}</code> {x[1]}%");
+                    foreach (var x in w.Where((_, i) => i % 3 == 0 || i == w.Count - 1).TakeLast(16)) sb.Append($"\n🕘 {x[0] / 60:00}.{x[0] % 60:00}: {Bar(x[1], 10)} {x[1]}%");
                     return (sb.ToString(), WBtn("wifilog"));
                 }
                 case "usblog":
@@ -175,7 +175,7 @@ namespace NIsland.Services
                     var top = t.Notifs.OrderByDescending(x => x.Value).Take(10).ToList();
                     if (top.Count == 0) return ("🔔 Сегодня уведомлений не было", WBtn("notifstats"));
                     int mx = top[0].Value;
-                    return ($"🔔 <b>Уведомлений сегодня: {t.Notifs.Values.Sum()}</b>\n" + string.Join("", top.Select(a => $"\n<code>{Bar(a.Value * 100 / mx, 8)}</code> {H(a.Key)} — {a.Value}")), WBtn("notifstats"));
+                    return ($"🔔 <b>Уведомлений сегодня: {t.Notifs.Values.Sum()}</b>\n" + string.Join("", top.Select(a => $"\n{H(Cut(a.Key, 30))}: {Bar(a.Value * 100 / mx, 8)} {a.Value}")), WBtn("notifstats"));
                 }
                 case "speedlog":
                 {
@@ -195,7 +195,7 @@ namespace NIsland.Services
                 {
                     var top = await Task.Run(() => PcWatch.TopRam(12));
                     long mx = top.Count > 0 ? Math.Max(1, top[0].Bytes) : 1;
-                    return ($"🧠 <b>Память занята на {SystemService.I.RamPercent()}%</b>\n" + string.Join("", top.Select(x => $"\n<code>{Bar((int)(x.Bytes * 100 / mx), 8)}</code> {H(x.Name)} — {Maint.Size(x.Bytes)}")) + "\n\nОсвободить: /ram", WBtn("ramtop"));
+                    return ($"🧠 <b>Память занята на {SystemService.I.RamPercent()}%</b>\n" + string.Join("", top.Select(x => $"\n{H(Cut(x.Name, 30))}: {Bar((int)(x.Bytes * 100 / mx), 8)} {Maint.Size(x.Bytes)}")) + "\n\nОсвободить: /ram", WBtn("ramtop"));
                 }
                 case "timeline":
                 {
@@ -234,7 +234,7 @@ namespace NIsland.Services
                     }
                     double lv = a.MicLevel;
                     if (lv < 0) return ("🎙 Микрофон не найден", null);
-                    return ($"🎙 Микрофон: {(a.MicMuted ? "выключен" : "включён")} · громкость {Math.Round(lv * 100)}%\n<code>{Bar((int)(lv * 100))}</code>\n\nИзменить: /miclevel 70 · вкл/выкл: /mic", WBtn("mic"));
+                    return ($"🎙 Микрофон: {(a.MicMuted ? "выключен" : "включён")} · громкость {Math.Round(lv * 100)}%\n{Bar((int)(lv * 100))}\n\nИзменить: /miclevel 70 · вкл/выкл: /mic", WBtn("mic"));
                 }
                 case "wallnext":
                 {

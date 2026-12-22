@@ -83,6 +83,14 @@ namespace NIsland.Core
             DwmSetWindowAttribute(h, 3, ref disable, 4);
         }
 
+        /// <summary>То же для окна WPF: углы и тень рисует само окно, всё остальное прозрачно.</summary>
+        public static void GlassSheet(System.Windows.Window w)
+        {
+            if (System.Windows.PresentationSource.FromVisual(w) is not System.Windows.Interop.HwndSource src) return;
+            src.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
+            MakeGlassSheet(src.Handle);
+        }
+
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);

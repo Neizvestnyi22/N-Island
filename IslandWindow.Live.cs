@@ -188,6 +188,9 @@ namespace NIsland
         /// <summary>Реакция персонажа по запросу других частей приложения (Telegram, MCP, агенты). Можно звать из любого потока.</summary>
         public void MascotReact(string mood, double seconds = 2) => Dispatcher.BeginInvoke(new Action(() => React(mood, seconds)));
 
+        /// <summary>Трюк по просьбе из Telegram.</summary>
+        public void MascotTrick() => Dispatcher.BeginInvoke(new Action(() => { if (_mascot != null && MascotOn) _mascot.Trick(); }));
+
         /// <summary>Тык из Telegram-виджета: та же реакция, что от клика по персонажу.</summary>
         public void MascotPoke() => Dispatcher.BeginInvoke(new Action(() => { if (_mascot != null && MascotOn) _mascot.Poke(); }));
 
@@ -507,9 +510,9 @@ namespace NIsland
             double to = on && S.IslandHoverGrow && _mode == Mode.Collapsed && !Modes.Hidden && !S.LiteMode ? 1.045 : 1;
             // всегда запускаем анимацию к цели: раньше «уже почти 1» при раскрытии наведением пропускало сжатие, рост доигрывал до 104,5 %,
             // и нижний ряд раскрытого острова (кнопки плеера) выходил за область окна, по которой Windows отдаёт клики
-            var a = new DoubleAnimation(to, TimeSpan.FromMilliseconds(on ? 220 : 160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            _grow.BeginAnimation(ScaleTransform.ScaleXProperty, a);
-            _grow.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+            var ease = on ? Motion.Spring : Motion.Out;   // назад — без отскока: раскрытому острову нужен ровно масштаб 1
+            Motion.To(_grow, ScaleTransform.ScaleXProperty, to, on ? 480 : 160, ease);
+            Motion.To(_grow, ScaleTransform.ScaleYProperty, to, on ? 480 : 160, ease);
         }
 
         void ApplyShadow()
@@ -582,6 +585,7 @@ namespace NIsland
                 {
                     _mascot.Level = _rimLevel;
                     _mascot.Bpm = AudioCapture.I.Bpm;
+                    _mascot.SinceBeat = AudioCapture.I.SinceBeat;
                     // мощный удар (дроп) — иногда кружится от восторга
                     if (S.MascotDance && _mascot.Current == "dance" && lv > 0.92 && AudioCapture.I.SinceBeat < 0.06 && (DateTime.Now - _spinAt).TotalSeconds > 9)
                     {

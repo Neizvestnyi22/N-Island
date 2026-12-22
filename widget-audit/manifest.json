@@ -1,0 +1,431 @@
+{
+  "checks": 1053,
+  "tools": 16,
+  "templates": 13,
+  "worstPet": {
+    "name": "ghost/auto/amazed",
+    "zlib": 4082
+  },
+  "widgets": [
+    {
+      "key": "counter",
+      "bytes": 3281,
+      "zlib": 1572
+    },
+    {
+      "key": "score",
+      "bytes": 3371,
+      "zlib": 1637
+    },
+    {
+      "key": "habit",
+      "bytes": 3520,
+      "zlib": 1721
+    },
+    {
+      "key": "packing",
+      "bytes": 3454,
+      "zlib": 1719
+    },
+    {
+      "key": "interval",
+      "bytes": 3772,
+      "zlib": 1833
+    },
+    {
+      "key": "eyes",
+      "bytes": 3473,
+      "zlib": 1735
+    },
+    {
+      "key": "tip",
+      "bytes": 3604,
+      "zlib": 1721
+    },
+    {
+      "key": "discount",
+      "bytes": 3508,
+      "zlib": 1641
+    },
+    {
+      "key": "units",
+      "bytes": 3564,
+      "zlib": 1727
+    },
+    {
+      "key": "percent",
+      "bytes": 3485,
+      "zlib": 1638
+    },
+    {
+      "key": "random",
+      "bytes": 3390,
+      "zlib": 1677
+    },
+    {
+      "key": "reaction",
+      "bytes": 3602,
+      "zlib": 1764
+    },
+    {
+      "key": "memory",
+      "bytes": 3716,
+      "zlib": 1805
+    },
+    {
+      "key": "palette",
+      "bytes": 3503,
+      "zlib": 1722
+    },
+    {
+      "key": "budget",
+      "bytes": 3565,
+      "zlib": 1762
+    },
+    {
+      "key": "dayprogress",
+      "bytes": 3370,
+      "zlib": 1644
+    },
+    {
+      "key": "counter-en",
+      "bytes": 3246,
+      "zlib": 1502
+    },
+    {
+      "key": "score-en",
+      "bytes": 3317,
+      "zlib": 1566
+    },
+    {
+      "key": "habit-en",
+      "bytes": 3404,
+      "zlib": 1600
+    },
+    {
+      "key": "packing-en",
+      "bytes": 3344,
+      "zlib": 1581
+    },
+    {
+      "key": "interval-en",
+      "bytes": 3672,
+      "zlib": 1714
+    },
+    {
+      "key": "eyes-en",
+      "bytes": 3334,
+      "zlib": 1586
+    },
+    {
+      "key": "tip-en",
+      "bytes": 3518,
+      "zlib": 1622
+    },
+    {
+      "key": "discount-en",
+      "bytes": 3448,
+      "zlib": 1572
+    },
+    {
+      "key": "units-en",
+      "bytes": 3499,
+      "zlib": 1642
+    },
+    {
+      "key": "percent-en",
+      "bytes": 3419,
+      "zlib": 1560
+    },
+    {
+      "key": "random-en",
+      "bytes": 3335,
+      "zlib": 1592
+    },
+    {
+      "key": "reaction-en",
+      "bytes": 3497,
+      "zlib": 1640
+    },
+    {
+      "key": "memory-en",
+      "bytes": 3671,
+      "zlib": 1738
+    },
+    {
+      "key": "palette-en",
+      "bytes": 3385,
+      "zlib": 1601
+    },
+    {
+      "key": "budget-en",
+      "bytes": 3425,
+      "zlib": 1605
+    },
+    {
+      "key": "dayprogress-en",
+      "bytes": 3305,
+      "zlib": 1554
+    },
+    {
+      "key": "VizHtml-en",
+      "bytes": 2889,
+      "zlib": 1589
+    },
+    {
+      "key": "RemoteWidgetHtml-en",
+      "bytes": 4355,
+      "zlib": 1977
+    },
+    {
+      "key": "CardHtml-en",
+      "bytes": 9212,
+      "zlib": 3910
+    },
+    {
+      "key": "SysmonHtml-en",
+      "bytes": 2586,
+      "zlib": 1349
+    },
+    {
+      "key": "ClockHtml-en",
+      "bytes": 2155,
+      "zlib": 1157
+    },
+    {
+      "key": "CalcHtml-en",
+      "bytes": 2409,
+      "zlib": 1247
+    },
+    {
+      "key": "DiceHtml-en",
+      "bytes": 2205,
+      "zlib": 1162
+    },
+    {
+      "key": "CalendarHtml-en",
+      "bytes": 2653,
+      "zlib": 1287
+    },
+    {
+      "key": "BreathHtml-en",
+      "bytes": 2684,
+      "zlib": 1365
+    },
+    {
+      "key": "TttHtml-en",
+      "bytes": 3006,
+      "zlib": 1466
+    },
+    {
+      "key": "G2048Html-en",
+      "bytes": 3111,
+      "zlib": 1573
+    },
+    {
+      "key": "CountdownHtml-en",
+      "bytes": 3247,
+      "zlib": 1484
+    },
+    {
+      "key": "counter-uk",
+      "bytes": 3302,
+      "zlib": 1584
+    },
+    {
+      "key": "score-uk",
+      "bytes": 3381,
+      "zlib": 1654
+    },
+    {
+      "key": "habit-uk",
+      "bytes": 3537,
+      "zlib": 1734
+    },
+    {
+      "key": "packing-uk",
+      "bytes": 3458,
+      "zlib": 1717
+    },
+    {
+      "key": "interval-uk",
+      "bytes": 3791,
+      "zlib": 1858
+    },
+    {
+      "key": "eyes-uk",
+      "bytes": 3492,
+      "zlib": 1746
+    },
+    {
+      "key": "tip-uk",
+      "bytes": 3631,
+      "zlib": 1733
+    },
+    {
+      "key": "discount-uk",
+      "bytes": 3527,
+      "zlib": 1663
+    },
+    {
+      "key": "units-uk",
+      "bytes": 3579,
+      "zlib": 1737
+    },
+    {
+      "key": "percent-uk",
+      "bytes": 3507,
+      "zlib": 1658
+    },
+    {
+      "key": "random-uk",
+      "bytes": 3403,
+      "zlib": 1689
+    },
+    {
+      "key": "reaction-uk",
+      "bytes": 3642,
+      "zlib": 1792
+    },
+    {
+      "key": "memory-uk",
+      "bytes": 3735,
+      "zlib": 1824
+    },
+    {
+      "key": "palette-uk",
+      "bytes": 3514,
+      "zlib": 1734
+    },
+    {
+      "key": "budget-uk",
+      "bytes": 3580,
+      "zlib": 1772
+    },
+    {
+      "key": "dayprogress-uk",
+      "bytes": 3385,
+      "zlib": 1657
+    },
+    {
+      "key": "VizHtml-uk",
+      "bytes": 2889,
+      "zlib": 1589
+    },
+    {
+      "key": "RemoteWidgetHtml-uk",
+      "bytes": 4393,
+      "zlib": 2034
+    },
+    {
+      "key": "CardHtml-uk",
+      "bytes": 9229,
+      "zlib": 3917
+    },
+    {
+      "key": "SysmonHtml-uk",
+      "bytes": 2595,
+      "zlib": 1371
+    },
+    {
+      "key": "ClockHtml-uk",
+      "bytes": 2155,
+      "zlib": 1157
+    },
+    {
+      "key": "CalcHtml-uk",
+      "bytes": 2418,
+      "zlib": 1267
+    },
+    {
+      "key": "DiceHtml-uk",
+      "bytes": 2298,
+      "zlib": 1265
+    },
+    {
+      "key": "CalendarHtml-uk",
+      "bytes": 2653,
+      "zlib": 1287
+    },
+    {
+      "key": "BreathHtml-uk",
+      "bytes": 2717,
+      "zlib": 1409
+    },
+    {
+      "key": "TttHtml-uk",
+      "bytes": 3027,
+      "zlib": 1514
+    },
+    {
+      "key": "G2048Html-uk",
+      "bytes": 3111,
+      "zlib": 1573
+    },
+    {
+      "key": "CountdownHtml-uk",
+      "bytes": 3284,
+      "zlib": 1557
+    },
+    {
+      "key": "VizHtml",
+      "bytes": 2889,
+      "zlib": 1589
+    },
+    {
+      "key": "RemoteWidgetHtml",
+      "bytes": 4391,
+      "zlib": 2025
+    },
+    {
+      "key": "CardHtml",
+      "bytes": 9237,
+      "zlib": 3913
+    },
+    {
+      "key": "SysmonHtml",
+      "bytes": 2597,
+      "zlib": 1374
+    },
+    {
+      "key": "ClockHtml",
+      "bytes": 2155,
+      "zlib": 1157
+    },
+    {
+      "key": "CalcHtml",
+      "bytes": 2416,
+      "zlib": 1264
+    },
+    {
+      "key": "DiceHtml",
+      "bytes": 2287,
+      "zlib": 1250
+    },
+    {
+      "key": "CalendarHtml",
+      "bytes": 2653,
+      "zlib": 1287
+    },
+    {
+      "key": "BreathHtml",
+      "bytes": 2717,
+      "zlib": 1412
+    },
+    {
+      "key": "TttHtml",
+      "bytes": 3025,
+      "zlib": 1509
+    },
+    {
+      "key": "G2048Html",
+      "bytes": 3111,
+      "zlib": 1573
+    },
+    {
+      "key": "CountdownHtml",
+      "bytes": 3252,
+      "zlib": 1535
+    }
+  ]
+}

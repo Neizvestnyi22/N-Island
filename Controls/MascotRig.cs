@@ -11,7 +11,7 @@ namespace NIsland.Controls
     /// Сам ничего не рисует на экран: картинку считает ядро на Rust (native/src/mascot.rs).
     /// Одно настроение плавно перетекает в другое: смешиваются две позы целиком, поэтому движения не «прилипают».
     /// </summary>
-    public sealed class MascotRig
+    public sealed partial class MascotRig
     {
         public string Skin = "blob", Hat = "auto";
         public Color Tint = Color.FromRgb(0x7A, 0xB8, 0xFF), Accent = Color.FromRgb(0x30, 0xD5, 0xFF);
@@ -37,7 +37,8 @@ namespace NIsland.Controls
 
         public double Time => _t;
 
-        static readonly string[] SkinIds = { "blob", "cat", "ghost", "robot", "bunny", "panda", "fox", "dino", "penguin", "alien", "frog", "bear", "unicorn", "axolotl", "owl" };
+        static readonly string[] SkinIds = { "blob", "cat", "ghost", "robot", "bunny", "panda", "fox", "dino", "penguin", "alien", "frog", "bear", "unicorn", "axolotl", "owl", "dog", "koala", "sheep", "dragon", "octopus", "hamster", "capybara", "bee", "chick", "raccoon" };
+        static readonly string[] CoatIds = { "soft", "gloss", "plush", "glass" };
         static readonly string[] HatIds = { "none", "cap", "crown", "bow", "party", "headphones", "santa", "flower", "wizard", "chef", "grad", "halo", "nightcap", "propeller", "viking", "cowboy", "tophat", "beanie", "sprout" };
         static readonly string[] GlassIds = { "none", "glasses", "shades", "heart", "3d", "monocle" }, NeckIds = { "none", "bowtie", "medal", "bell", "cape" };
         static readonly string[] PatternIds = { "none", "spots", "stripes", "stars", "gradient", "galaxy", "rainbow", "hearts", "belly" };
@@ -53,7 +54,9 @@ namespace NIsland.Controls
         {
             "cat" => "#FFB057", "ghost" => "#C9B8FF", "robot" => "#8FA3C8", "bunny" => "#FFC4DC", "panda" => "#B8C4D8",
             "fox" => "#FF8A3C", "dino" => "#66D17A", "penguin" => "#5A82C0", "alien" => "#A8E05F",
-            "frog" => "#7ED957", "bear" => "#C98F5A", "unicorn" => "#C6A4FF", "axolotl" => "#FFB0C4", "owl" => "#B98F6A", _ => "#7AB8FF",
+            "frog" => "#7ED957", "bear" => "#C98F5A", "unicorn" => "#C6A4FF", "axolotl" => "#FFB0C4", "owl" => "#B98F6A",
+            "dog" => "#E8A45C", "koala" => "#A9B4C4", "sheep" => "#F2E9DC", "dragon" => "#6CC58A", "octopus" => "#E58AC6", "hamster" => "#F0B06A",
+            "capybara" => "#B07C4F", "bee" => "#FFC83A", "chick" => "#FFDD55", "raccoon" => "#9AA3AE", _ => "#7AB8FF",
         }, Color.FromRgb(0x7A, 0xB8, 0xFF));
 
         static uint U(Color c) => (uint)(c.R << 16 | c.G << 8 | c.B);
@@ -84,6 +87,7 @@ namespace NIsland.Controls
         public void Step(double dt, string mood)
         {
             _t += dt;
+            CountBeats(dt);
             _since += dt;
             mood ??= "idle";
             if (mood != _mood)
@@ -96,6 +100,8 @@ namespace NIsland.Controls
             _bits.Clear();
             var p = Base();
             Target(mood, ref p);
+            if (mood is "happy" or "party" or "excited" or "wave" or "laugh") p.Wing = F(Sin(_t * 13) * 0.7); else if (mood == "sleep") p.Wing = -0.6f;
+            Habit(mood, ref p);
             double k = Ease(_blend);
 
             // моргание — только открытыми глазами
@@ -186,7 +192,7 @@ namespace NIsland.Controls
             {
                 Time = F(_t % 3600), Skin = Math.Max(0, Array.IndexOf(SkinIds, Skin)), Tint = U(Tint), Accent = U(Accent), Alpha = 1,
                 Yaw = F(LookX * 0.34), Pitch = F(-LookY * 0.16), Squash = F(1 + Sin(_t * 2.2) * 0.018), OpenL = 1, OpenR = 1, Eye = 1, LookX = F(LookX), LookY = F(LookY),
-                Pattern = Math.Max(0, Array.IndexOf(PatternIds, Wear.Pattern)), Neck = Math.Max(0, Array.IndexOf(NeckIds, Wear.Neck)), Tint2 = U(Wear.Second(Tint, Accent)),
+                Pattern = Math.Max(0, Array.IndexOf(PatternIds, Wear.Pattern)), Neck = Math.Max(0, Array.IndexOf(NeckIds, Wear.Neck)), Mat = Math.Max(0, Array.IndexOf(CoatIds, Wear.Coat)), Wing = F(Sin(_t * 1.5) * 0.18), Tint2 = U(Wear.Second(Tint, Accent)),
                 MouthW = 0.125f, MouthC = 0.75f, Roll = F(sway * 0.015), Tail = F(sway * 0.5),
             };
             Hands(ref p, -0.88, -0.32 + sway * 0.015, 0.28, 0.88, -0.32 - sway * 0.015, 0.28);
@@ -248,20 +254,8 @@ namespace NIsland.Controls
             {
                 case "dance":
                 {
-                    double beat = (Bpm > 50 ? Bpm : 110) / 60.0, ph = t * beat * Math.PI * 2, half = ph / 2, lv = Math.Clamp(Level, 0, 1);
-                    p.Y = F(Math.Abs(Sin(half)) * (0.10 + lv * 0.20));
-                    p.Squash = F(1 + Math.Cos(ph) * 0.06 * (0.5 + lv));
-                    p.Roll = F(Sin(half) * 0.13);
-                    p.FootL = F(Up(Sin(half)) * 0.16); p.FootR = F(Up(-Sin(half)) * 0.16);
-                    p.Tail = F(Sin(half) * 1.2);
-                    // каждые восемь ударов — новое движение
-                    switch ((int)(t * beat / 8) % 4)
-                    {
-                        case 0: Hands(ref p, -0.95, -0.05 + Sin(half) * 0.38, 0.35, 0.95, -0.05 - Sin(half) * 0.38, 0.35); p.Yaw += F(Sin(half) * 0.30); break;
-                        case 1: Hands(ref p, -0.78 + Sin(half) * 0.16, 0.62, 0.25, 0.78 + Sin(half) * 0.16, 0.62, 0.25); break;
-                        case 2: { double s = Sin(half / 2); Hands(ref p, -0.55, -0.15 + Sin(ph) * 0.10, 0.78, 0.55, -0.15 - Sin(ph) * 0.10, 0.78); p.Yaw += F(s * 0.85); break; }
-                        default: { bool right = Sin(half / 2) > 0; Hands(ref p, right ? -0.7 : -0.98, right ? -0.4 : 0.60, 0.4, right ? 0.98 : 0.7, right ? 0.60 : -0.4, 0.4); p.Yaw += right ? 0.25f : -0.25f; break; }
-                    }
+                    double lv = Math.Clamp(Level, 0, 1);
+                    Dance(ref p);
                     Eyes(ref p, 1); Mouth(ref p, 0.15, 0.9, 0.35 + lv * 0.5, 0.7); p.Blush = 0.5f; p.Glow = F(lv * 0.7);
                     Rise(2, U(Accent), 3, 0.5, 0.15, 0, 0.95);
                     auto = "headphones";

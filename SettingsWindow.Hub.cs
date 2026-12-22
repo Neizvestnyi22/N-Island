@@ -394,7 +394,7 @@ namespace NIsland
         /// <summary>Что не трогаем при импорте и сбросе: служебное и привязанное к этому ПК.</summary>
         static readonly HashSet<string> KeepOnReset = new()
         {
-            nameof(Settings.FirstRun), nameof(Settings.PresetMigrated), nameof(Settings.LastUpdateCheck), nameof(Settings.SkippedVersion),
+            nameof(Settings.FirstRun), nameof(Settings.PresetMigrated), nameof(Settings.LookVersion), nameof(Settings.LastUpdateCheck), nameof(Settings.SkippedVersion),
             nameof(Settings.LastCleanup), nameof(Settings.CleanedTotal), nameof(Settings.AiKeys), nameof(Settings.Integrations), nameof(Settings.Language),
             nameof(Settings.StartWithWindows), nameof(Settings.LiteModeSetting),
         };

@@ -176,7 +176,7 @@ namespace NIsland.Services
                     return ("🧠 Спросил ИИ — ответ появится в виджете", null);
                 }
                 case "todo":
-                    await Ui(() => { Store.Data.Todos.Insert(0, new TodoItem { Text = Cut(text, 300) }); Store.SaveData(); });
+                    await Ui(() => Daily.AddTodo(Cut(text, 300)));
                     res = "✅ Добавлено";
                     break;
                 case "notes":

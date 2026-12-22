@@ -30,22 +30,8 @@ namespace NIsland.Pages
             _main = UI.Grid(null, "a,a,*").M(10, 0, 8, 2).Add(head, _status.At(1, 0).M(2, 4, 0, 4), _scroll.At(2, 0));
 
             // ничего не подключено — компактная подсказка с кнопкой, без пустой шапки
-            var icon = new Border
-            {
-                Width = 52, Height = 52, CornerRadius = new CornerRadius(16),
-                Background = UI.Res("CardBrush"),
-                Child = UI.Icon("", 22, Brushes.White),
-            };
-            var text = new TextBlock
-            {
-                Text = "Умный дом, задачи Todoist, календарь, новости, курсы, посылки Новой пошты, GitHub, сообщения из Telegram и ntfy, " +
-                       "мониторинг сайтов и скробблинг Last.fm — всё здесь, с кнопками.",
-                TextWrapping = TextWrapping.Wrap, Foreground = UI.Dim, FontSize = 12, Margin = new Thickness(0, 3, 0, 8),
-            };
-            _empty = UI.Grid("a,*").M(14, 6, 14, 2).Add(icon.VA(VerticalAlignment.Top),
-                UI.Col(UI.Text("Сервисы", 15, true), text, UI.Pill(UI.IconLabel("", "Подключить сервисы", 11), () => App.ShowSettings("hub"), true).HA(HorizontalAlignment.Left))
-                  .At(0, 1).M(14, 0, 0, 0));
-            _empty.VerticalAlignment = VerticalAlignment.Top;
+            _empty = new Grid().Add(UI.Empty("\uE71B", "Сервисы", "Умный дом, Todoist, календарь, новости, курсы, посылки, GitHub, Telegram, мониторинг сайтов и Last.fm — всё здесь, с кнопками.",
+                UI.Pill(UI.IconLabel("\uE710", "Подключить", 11), () => App.ShowSettings("hub"), true)).VA(VerticalAlignment.Center));
             Content = new Grid().Add(_main, _empty);
             Integrations.Changed += () => { if (Visible) Render(); };
             // «5 мин назад» и свежие данные сервиса, пока страница открыта

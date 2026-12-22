@@ -211,15 +211,12 @@ namespace NIsland
                 _k2 = new GradientStop(Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF), 0);
                 _cur.Foreground = new LinearGradientBrush(new GradientStopCollection { _k1, _k2 }, new Point(0, 0), new Point(1, 0));
             }
-            var (p, left) = M.LineProgress();
-            _k1.BeginAnimation(GradientStop.OffsetProperty, null);
-            _k2.BeginAnimation(GradientStop.OffsetProperty, null);
-            _k1.Offset = _k2.Offset = p;
-            if (M.IsPlaying && left.TotalSeconds > 0.05)
+            var sweep = M.LineSweep(out double p);
+            foreach (var k in new[] { _k1, _k2 })
             {
-                var a = new DoubleAnimation(p, 1, left);
-                _k1.BeginAnimation(GradientStop.OffsetProperty, a);
-                _k2.BeginAnimation(GradientStop.OffsetProperty, a);
+                k.BeginAnimation(GradientStop.OffsetProperty, null);
+                k.Offset = p;
+                if (M.IsPlaying && p < 1) k.BeginAnimation(GradientStop.OffsetProperty, sweep);
             }
         }
 

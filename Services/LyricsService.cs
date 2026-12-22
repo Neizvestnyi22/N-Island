@@ -31,6 +31,8 @@ namespace NIsland.Services
         /// <summary>Выбран вручную — не заменяем автоматически.</summary>
         public bool Pinned;
         public bool HasWords => Lines?.Any(l => l.Words != null) == true;
+        /// <summary>Метки времени есть, но от другой версии песни (клип с заставкой, концерт): нужна подгонка.</summary>
+        public bool Loose => !Synced && Lines is { Count: > 3 } && Lines[^1].Time > Lines[0].Time;
     }
 
     /// <summary>Вариант текста для ручного выбора («не тот текст»). Текст NetEase и Kugou скачивается только по нажатию.</summary>
@@ -48,7 +50,7 @@ namespace NIsland.Services
     /// Названия с YouTube, Spotify и VK чистятся («Official Video», «Remastered», «feat.», «Исполнитель - Название»),
     /// кандидаты сравниваются по названию, исполнителю (с транслитерацией) и длительности, поэтому чужая версия трека не подхватывается.
     /// </summary>
-    public static class LyricsService
+    public static partial class LyricsService
     {
         static readonly HttpClient Http = new(new SocketsHttpHandler
         {
@@ -69,6 +71,18 @@ namespace NIsland.Services
         // ------------------------------------------------------------------
         //  Главный вход
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// Человеческое название для показа: «KALUSH - Stefania (Official Video)» от KalushOfficial → «Stefania», KALUSH.
+        /// Обычные ролики не трогаем: пока не ясно, что это песня, возвращается исходное.
+        /// </summary>
+        public static (string Title, string Artist) Nice(string title, string artist, bool sure)
+        {
+            if (!sure && !Query.IsSong(title, artist)) return (title, artist);
+            var q = Query.From(title, artist, "", true);
+            return q.Variants.Count == 0 || q.Variants[0].Title.Length < 2 ? (title, artist)
+                 : (q.Variants[0].Title, q.Variants[0].Artist is { Length: > 0 } a ? a : artist);
+        }
 
         /// <param name="browser">Источник — браузер: название чаще «Исполнитель - Название», а «исполнитель» — это канал.</param>
         public static async Task<LyricsResult> Get(string title, string artist, string album, TimeSpan duration, bool browser = false)
@@ -108,24 +122,28 @@ namespace NIsland.Services
             // запасные источники спрашиваем сразу, параллельно с LRCLIB: если LRCLIB не знает песню или тормозит,
             // ответ NetEase/Kugou уже готов — текст появляется на 1–3 секунды раньше
             Task<Res<List<(LyricsResult, double)>>> ne = null, kg = null;
-            if (Store.Settings.LyricsFallback)
+            static Task<Res<List<(LyricsResult, double)>>> None() => Task.FromResult(new Res<List<(LyricsResult, double)>>(true, new()));
+            if (IsOn("netease") || IsOn("kugou"))
             {
-                ne = Try("netease", () => NetEase(q, dur));
-                kg = Try("kugou", () => Kugou(q, dur));
+                ne = IsOn("netease") ? Try("netease", () => NetEase(q, dur)) : None();
+                kg = IsOn("kugou") ? Try("kugou", () => Kugou(q, dur)) : None();
             }
+            // каталог lrc.red идёт наравне с LRCLIB: у него чаще есть подсветка каждого слова
+            var red = IsOn("red") ? Try("red", () => FromRed(q, dur)) : None();
+            bool lib = IsOn("lrclib");
 
             // 1) LRCLIB: точный запрос (название + исполнитель + альбом + длительность) и поиск — параллельно
             var main = q.Variants[0];
-            var exact = Try("lrclib", () => LrcLibGet(main.Title, main.Artist, q.Album, dur));
-            var search = Try("lrclib", () => LrcLibSearch(main.Title, main.Artist, q, dur));
-            var loose = Try("lrclib", () => LrcLibQuery((main.Title + " " + main.Artist).Trim(), q, dur));
+            var exact = !lib ? Task.FromResult(new Res<LyricsResult>(true, null)) : Try("lrclib", () => LrcLibGet(main.Title, main.Artist, q.Album, dur));
+            var search = !lib ? None() : Try("lrclib", () => LrcLibSearch(main.Title, main.Artist, q, dur));
+            var loose = !lib ? None() : Try("lrclib", () => LrcLibQuery((main.Title + " " + main.Artist).Trim(), q, dur));
             var lrclib = Task.WhenAll(exact, search, loose);
             // LRCLIB тормозит, а запасной источник уже нашёл точный синхронный текст — не ждём LRCLIB дольше 3,5 с
-            if (ne != null && await Task.WhenAny(lrclib, Task.Delay(3500)) != lrclib)
+            if (await Task.WhenAny(lrclib, Task.Delay(3500)) != lrclib)
             {
                 var quick = new List<(LyricsResult R, double Score)>();
-                foreach (var t in new[] { ne, kg })
-                    if (t.IsCompletedSuccessfully && t.Result.Ok) quick.AddRange(t.Result.Value.Where(x => x.Item1 != null && x.Item1.Synced && x.Item2 >= 85));
+                foreach (var t in new[] { red, ne, kg })
+                    if (t != null && t.IsCompletedSuccessfully && t.Result.Ok) quick.AddRange(t.Result.Value.Where(x => x.Item1 != null && x.Item1.Synced && x.Item2 >= 85));
                 if (quick.Count > 0)
                 {
                     var fast = quick.OrderByDescending(x => (x.R.HasWords ? 5 : 0) + x.Score).First().R;
@@ -139,9 +157,12 @@ namespace NIsland.Services
             if (exact.Result.Ok) { reached = true; if (exact.Result.Value is { } ex) found.Add((ex, 95)); }
             if (search.Result.Ok) Take(search.Result.Value, ref reached);
             if (loose.Result.Ok) Take(loose.Result.Value, ref reached);
+            // строчный текст уже есть — пословный ждём ещё чуть-чуть, а если нет никакого — сколько понадобится
+            if (Done()) await Task.WhenAny(red, Task.Delay(Store.Settings.LyricsKaraoke || Store.Settings.LyricsWords ? 2500 : 300)); else await red;
+            if (red.IsCompleted) { Note(red.Result); if (red.Result.Ok) Take(red.Result.Value, ref reached); }
 
             // 2) другие варианты названия (YouTube: «Исполнитель - Название», без скобок, только первый исполнитель)
-            for (int i = 1; i < q.Variants.Count && !Done() && i < 4; i++)
+            for (int i = 1; i < q.Variants.Count && lib && !Done() && i < 4; i++)
             {
                 var v = q.Variants[i];
                 var r = await Try("lrclib", () => LrcLibSearch(v.Title, v.Artist, q, dur));
@@ -159,13 +180,13 @@ namespace NIsland.Services
             }
 
             // 4) хоть какой-то текст без синхронизации
-            if (!found.Any(f => f.R.Synced))
+            if (!found.Any(f => f.R.Synced) && IsOn("ovh"))
             {
                 var ovh = await Try("ovh", () => LyricsOvh(main.Title, main.Artist));
                 if (ovh.Ok) { reached = true; if (ovh.Value != null) found.Add((ovh.Value, 20)); }
             }
 
-            var best = found.OrderByDescending(f => (f.R.Synced ? 1000 : 0) + (f.R.HasWords ? 5 : 0) + f.Score).Select(f => f.R).FirstOrDefault();
+            var best = found.OrderByDescending(f => (f.R.Synced ? 1000 : 0) + (f.R.HasWords ? 12 : 0) + f.Score).Select(f => f.R).FirstOrDefault();
             if (best == null && !reached) return null;   // сеть подвела — «текста нет» не запоминаем
             // основной источник не ответил, а нашёлся только текст без синхронизации — показываем, но не запоминаем:
             // в следующий раз LRCLIB, скорее всего, ответит и даст синхронный
@@ -230,6 +251,11 @@ namespace NIsland.Services
             static readonly Regex Dash = new(@"^(.+?)\s+[-–—~]\s+(.+)$", RegexOptions.Compiled);
             static readonly Regex Quoted = new(@"^(.+?)\s+[«""“„](.+?)[»""”“]\s*$", RegexOptions.Compiled);
             static readonly Regex ChannelJunk = new(@"\s*(-\s*topic|vevo|official|official channel|официальный канал|music|records|tv)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+            /// <summary>Похоже на песню, а не на обычный ролик: «Official Video», «премьера трека», канал «… - Topic».</summary>
+            static readonly Regex SongMark = new(@"official|lyric|audio|\bm/?v\b|visuali[sz]er|премьер|клип|текст песни|при уч|\bfeat\b|\bft\b|\bprod\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+            public static bool IsSong(string title, string artist) =>
+                SongMark.IsMatch(title ?? "") || (artist ?? "").EndsWith("- Topic", StringComparison.OrdinalIgnoreCase) || (artist ?? "").EndsWith("VEVO", StringComparison.OrdinalIgnoreCase);
 
             public static Query From(string title, string artist, string album, bool browser)
             {
@@ -463,7 +489,7 @@ namespace NIsland.Services
 
         static LyricsResult Unsync(LyricsResult r) => new()
         {
-            Lines = r.Lines.Where(l => l.Text != "♪").Select(l => new LyricLine(TimeSpan.Zero, l.Text)).ToList(),
+            Lines = r.Lines.Where(l => l.Text != "♪").ToList(),   // метки оставляем: по ним текст можно подогнать одним нажатием
             Synced = false, Source = r.Source, Duration = r.Duration,
         };
 
@@ -682,8 +708,9 @@ namespace NIsland.Services
             });
             var ne = Task.Run(() => NetEaseSearch(text, query != null ? query : wt, wa, dur));
             var kg = Task.Run(() => KugouSearch(query != null ? query : wt, wa, dur));
+            var rd = Task.Run(() => query == null ? RedSearch(wt, wa, dur) : RedFree(query));
             var all = new List<LyricsCandidate>();
-            foreach (var t in new[] { lrc, ne, kg })
+            foreach (var t in new[] { rd, lrc, ne, kg })
             {
                 try { all.AddRange((await t).Take(t == lrc ? 15 : 6)); }
                 catch (Exception e) { Log.Info("lyrics candidates: " + e.Message); }

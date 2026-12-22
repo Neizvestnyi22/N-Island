@@ -1,0 +1,75 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+body{margin:0;font:13px system-ui;color:var(--tg-theme-text-color,#eee);text-align:center;padding:6px}canvas{width:220px;height:170px;display:block;margin:auto}#h{font-size:11px;opacity:.6;min-height:14px}
+button{border:0;border-radius:10px;padding:7px 10px;margin:6px 2px 0;font-size:17px;background:#8882;color:inherit}
+</style><body><canvas id="v" width="440" height="340"></canvas><b id="n"></b><div id="h">тыкни меня</div><button>❤</button><button>🎉</button><button>😂</button><button>💃</button><button>😴</button><button>⟳</button>
+<script>
+var T=window.TelegramWidget,S={m:'idle',k:'blob',h:'auto',c:'#7ab8ff'},t=0,J=0,ba=2,F,FU=0,X=document.getElementById('v').getContext('2d'),M=Math,PI=M.PI,sn=M.sin,ab=M.abs,dk='#14141a',lk=0;
+function $(i){return document.getElementById(i)}
+function hx(c){return[1,3,5].map(function(i){return parseInt(c.substr(i,2),16)})}
+function rg(a,o){return'rgba('+a[0]+','+a[1]+','+a[2]+','+(o==null?1:o)+')'}
+function E(x,y,a,b,f,st){X.beginPath();X.ellipse(x,y,M.max(a,.1),M.max(b,.1),0,0,7);if(st){X.strokeStyle=f;X.stroke()}else{X.fillStyle=f;X.fill()}}
+function L(a,b,c,d){X.beginPath();X.moveTo(a,b);X.lineTo(c,d);X.stroke()}
+function Pl(p,f){X.beginPath();p.forEach(function(q,i){i?X.lineTo(q[0],q[1]):X.moveTo(q[0],q[1])});if(f){X.fillStyle=f;X.fill()}else X.stroke()}
+function A(x,y,r,u){X.beginPath();X.ellipse(x,y,r,r*.8,0,u?PI:0,u?2*PI:PI);X.stroke()}
+function Sm(x,y,w,h){X.beginPath();X.ellipse(x,y,w/2,h,0,0,PI);X.fillStyle=dk;X.fill()}
+function RR(x,y,w,h,r,f){X.beginPath();X.roundRect?X.roundRect(x,y,w,h,r):X.rect(x,y,w,h);X.fillStyle=f;X.fill()}
+function Ht(x,y,r,f){X.beginPath();X.moveTo(x,y+r*.8);X.bezierCurveTo(x-r*1.2,y,x-r*.6,y-r*.9,x,y-r*.3);X.bezierCurveTo(x+r*.6,y-r*.9,x+r*1.2,y,x,y+r*.8);X.fillStyle=f;X.fill()}
+function St(x,y,r,f,o){var p=[];for(var i=0;i<10;i++){var a=o-PI/2+i*PI/5,q=i%2?r*.45:r;p.push([x+M.cos(a)*q,y+sn(a)*q])}Pl(p,f)}
+function Tx(s,x,y,z,o){X.font='600 '+z+'px system-ui';X.textAlign='center';X.textBaseline='middle';X.fillStyle='rgba(255,255,255,'+o+')';X.fillText(s,x,y)}
+function Ey(x,y,a,b,f,bl){E(x,y,a,b,f);bl||E(x-a*.35+lk*.2,y-b*.4,a*.32,a*.32,'#fff')}
+function draw(){var m=F&&Date.now()<FU?F:S.m,k=S.k,s=112,cx=110,by=104,bb=0,q=1,tl=0,i,e,p;
+X.setTransform(2,0,0,2,0,0);X.clearRect(0,0,220,170);X.lineCap='round';X.lineJoin='round';
+switch(m){
+case'dance':case'headbang':p=t*(m=='dance'?11.5:12.6);if(m=='dance'){bb=-ab(sn(p/2))*s*.1;q=1+M.cos(p)*.04;tl=sn(p/2)*8}else{tl=sn(p)*22;bb=-ab(sn(p))*s*.06}break;
+case'party':bb=-ab(sn(t*9))*s*.12;tl=sn(t*9)*10;break;
+case'sleep':q=1+sn(t*1.6)*.035;tl=6;break;
+case'laugh':bb=-ab(sn(t*16))*s*.04;q=1+sn(t*16)*.05;tl=sn(t*5)*6;break;
+case'kiss':tl=8;bb=-s*.02;break;
+default:q=1+sn(t*2.2)*.02}
+if(J>0)bb-=sn(J*PI)*s*.18;
+var C={hot:[255,90,60,.45],angry:[255,48,48,.55],cold:[159,216,255,.55],sick:[156,208,106,.55],scared:[232,236,245,.45],shy:[255,159,184,.25],kiss:[255,159,184,.25]}[m],
+tn=hx(S.c),bd=C?tn.map(function(v,i){return M.round(v+(C[i]-v)*C[3])}):tn,B=rg(bd),bw=s*.86,bh=s*.74,top=by-bh/2,sy=by+s*.34;
+X.translate(cx,by+bb);X.rotate(tl*PI/180);X.translate(-cx,-by);X.translate(cx,sy);X.scale(1/q,q);X.translate(-cx,-sy);
+{var w=sn(t*3.1)*s*.02;E(cx,by+w*.5,bw/2+w,bh/2-w*.5,B);E(cx-bw*.22,top+bh*.22,bw*.1,bh*.07,'rgba(255,255,255,.24)')}
+var ex=bw*.2,ey=by-bh*.06,er=s*.085,bl=0;lk=m=='idle'?(sn(t*.37)*.6+sn(t*.11)*.3)*s*.05:0;if(t>ba){bl=1;if(t>ba+.13)ba=t+2.5+M.random()*4}
+X.strokeStyle=dk;X.lineWidth=s*.055;
+for(e=-1;e<2;e+=2){var x=cx+e*ex+lk,y=ey;switch(m){
+case'sleep':A(x,y,er,0);break;
+case'happy':case'dance':case'party':case'wave':case'charging':bl?L(x-er,y,x+er,y):A(x,y+er*.3,er,1);break;
+case'wink':e>0?A(x,y+er*.3,er,1):Ey(x,y,er,er,dk);break;
+case'love':Ht(x,y,er*1.5,'#ff375f');break;
+case'laugh':case'proud':case'headbang':Pl([[x-er,y+er*.4],[x,y-er*.4],[x+er,y+er*.4]]);break;
+case'kiss':e<0?A(x,y+er*.3,er,1):Ey(x,y,er,er,dk,bl);break;
+default:var su=/surprised|alert/.test(m);Ey(x,y,su?er*1.15:er,bl?er*.12:su?er*1.35:/sad|hot/.test(m)?er*.8:er,dk,bl);
+m=='sad'&&L(x-er*1.1,y-er*(e<0?1:1.6),x+er*1.1,y-er*(e<0?1.6:1));m=='curious'&&e>0&&L(x-er,y-er*2,x+er,y-er*2.4)}}
+if(m=='cool'){for(e=-1;e<2;e+=2)RR(cx+e*ex-er*1.6+lk,ey-er*1.1,er*3.2,er*2.1,er*.6,'#0a0a10');X.strokeStyle='#0a0a10';X.lineWidth=s*.04;L(cx-ex+er*1.6+lk,ey-er*.4,cx+ex-er*1.6+lk,ey-er*.4)}
+var my=by+bh*.2,mw=s*.12,o;X.strokeStyle=dk;X.lineWidth=s*.045;x=cx+lk;
+switch(m){
+case'surprised':case'alert':E(x,my,mw*.45,mw*.6,dk);break;
+case'laugh':case'excited':o=m=='laugh'?.8+.25*ab(sn(t*16)):.9;Sm(x,my-mw*.25,mw*1.05,mw*o);E(x,my+mw*.35*o,mw*.28,mw*.16,'#ff6b8b');break;
+case'kiss':E(x+mw*.1,my-mw*.05,mw*.18,mw*.14,dk,1);E(x+mw*.1,my+mw*.2,mw*.18,mw*.14,dk,1);break;
+case'sleep':E(x,my,mw*.22,mw*.18,dk);break;
+case'cool':case'wink':case'curious':A(x+mw*.2,my-mw*.15,mw*.45,0);break;
+case'dance':case'happy':case'love':case'party':case'wave':case'charging':Sm(x,my-mw*.2,mw*.8,mw*.65);break;
+default:if(k=='cat'||k=='bunny'){A(x-mw*.32,my-mw*.1,mw*.32,0);A(x+mw*.32,my-mw*.1,mw*.32,0)}else A(x,my-mw*.25,mw*.55,0)}
+for(e=-1;e<2;e+=2){x=cx+e*bw*.32+lk;if(/shy|kiss/.test(m)){E(x,my-s*.04,s*.09,s*.055,'rgba(255,90,122,.75)');X.strokeStyle='rgba(208,48,80,.8)';X.lineWidth=s*.015;for(i=-1;i<2;i++)L(x+i*s*.03-s*.01,my-s*.06,x+i*s*.03+s*.01,my-s*.02)}
+else if(/^(happy|dance|love|party|wink|wave|charging|laugh|excited|proud)$/.test(m))E(x,my-s*.04,s*.07,s*.045,'rgba(255,107,139,.43)')}
+if(m=='wave'){X.save();X.translate(cx+bw*.45,by);X.rotate(sn(t*14)*25*PI/180);E(bw*.1,-bh*.35,s*.09,s*.12,B);X.restore()}
+var h=S.h,d=new Date(),ht=/cat|bunny|robot/.test(k)?top-s*.02:top;if(h=='auto')h=m=='dance'?'headphones':m=='party'?'party':(d.getMonth()==11&&d.getDate()>=15)||(d.getMonth()==0&&d.getDate()<=10)?'santa':'';
+if(h=='party'||h=='santa'){var sa=h=='santa',hb=ht+s*.05,hw=bw*.42,tx=cx+(sa?hw*.7:0),tyy=hb-s*(sa?.32:.38);Pl([[cx-hw/2,hb],[tx,tyy],[cx+hw/2,hb]],sa?'#e02020':'#5e5ce6');/*h:party*/if(sa)RR(cx-hw/2-s*.02,hb-s*.04,hw+s*.04,s*.07,s*.03,'#fff');else{X.strokeStyle='#ffd60a';X.lineWidth=s*.03;L(cx-hw*.25,hb-s*.1,cx+hw*.2,hb-s*.18)}E(tx,tyy,s*.05,s*.05,sa?'#fff':'#ffd60a')}
+if(h=='headphones'){X.strokeStyle='#2c2c34';X.lineWidth=s*.06;X.beginPath();X.ellipse(cx,ey,bw*.5,ey-ht+s*.12,0,PI,2*PI);X.stroke();for(e=-1;e<2;e+=2)RR(cx+e*bw*.5-s*.07,ey-s*.1,s*.14,s*.22,s*.05,'#2c2c34')}
+X.setTransform(2,0,0,2,0,bb*2);p=t*.7%1;
+switch(m){
+case'sleep':p=t*.5%1;Tx('z',cx+s*.38+p*s*.2,top-p*s*.5,s*(.22+p*.12),1-p);break;
+case'dance':Tx('♪',cx+s*.42,top+s*.1-p*s*.45,s*.3,.86*(1-p));break;
+case'cry':case'laugh':for(e=-1;e<2;e+=2){p=(t*1.2+(e>0?.5:0))%1;E(cx+e*bw*(m=='cry'?.24:.42+p*.1),top+bh*(m=='cry'?.45:.3)+p*s*(m=='cry'?.4:-.05),s*.045,s*.07,'rgba(232,246,255,'+(1-p)+')')}m=='laugh'&&Tx('ха',cx+s*.44,top-ab(sn(t*8))*s*.05,s*.2,.86);break;
+case'love':case'kiss':Ht(cx+s*.42,top-p*s*.35,s*.1,'rgba(255,55,95,'+(1-p)+')');break;
+case'party':for(i=0;i<8;i++){p=(t*.8+i*.13)%1;X.fillStyle=['#ff453a','#ffd60a','#30d158','#0a84ff','#bf5af2'][i%5];X.globalAlpha=1-p;X.fillRect(cx+sn(i*2.3)*s*.55,top-s*.3+p*s*.9,s*.06,s*.06);X.globalAlpha=1}break;
+}}
+var rm=matchMedia('(prefers-reduced-motion:reduce)'),lastDraw=0;setInterval(function(){if(document.hidden)return;var now=Date.now(),slow=rm.matches||S.m=='sleep';if(slow&&now-lastDraw<160)return;lastDraw=now;t+=slow?.16:1/30;J=M.max(0,J-.08);if(rm.matches){t=0;J=0}draw()},33);
+function fl(m){F=m;FU=Date.now()+1800;J=1}
+function show(s,tap){var d={};try{d=JSON.parse(s||'{}')}catch(e){return}if(tap&&d.m)fl(d.m);for(var k in d)if(!tap||k!='m')S[k]=d[k];$('n').textContent=S.n||''}
+var petBusy=0;function ask(q){if(petBusy)return;fl(q=='poke'?'happy':q);if(!T)return;petBusy=1;$('h').textContent='…';T.request('p:'+q).then(function(a){petBusy=0;$('h').textContent='';a&&a.result&&show(a.result,1)},function(e){petBusy=0;$('h').textContent='⚠ '+(e&&e.code||'ERROR')})}
+if(T){show(T.chatData);T.onEvent('chatDataChanged',function(){show(T.chatData)})}
+$('v').onclick=function(){ask('poke')};document.querySelectorAll('button').forEach(function(b,i){b.onclick=function(){ask(['love','party','laugh','dance','sleep','ref'][i])}});
+</script></body></html>

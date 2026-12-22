@@ -41,15 +41,16 @@ namespace NIsland
                 Dispatcher.BeginInvoke(new Action(() => OnLook(e.PropertyName)));
             };
             S.PropertyChanged += h;
-            Closed += (_, __) => S.PropertyChanged -= h;
+            Closed += (_, __) => { _gone = true; S.PropertyChanged -= h; };
             // поле ввода фиксирует значение при потере фокуса — уводим фокус перед закрытием, чтобы ничего не потерялось
             Closing += (_, __) => { if (Keyboard.FocusedElement is TextBox tb) tb.GetBindingExpression(TextBox.TextProperty)?.UpdateSource(); };
             Title = center ? "N-Island — центр управления ноутбуком" : "N-Island — настройки";
             Width = center ? 960 : 860;
             Height = center ? 700 : 650;
             WindowStyle = WindowStyle.None;
-            AllowsTransparency = true;
+            // не AllowsTransparency: такое окно Windows копирует целиком на каждый кадр, и анимации в нём дёргаются
             Background = Brushes.Transparent;
+            SourceInitialized += (_, __) => Native.GlassSheet(this);
             ResizeMode = ResizeMode.CanMinimize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Foreground = Brushes.White;
@@ -96,18 +97,13 @@ namespace NIsland
             };
 
             // каркас
-            var root = new Border
-            {
-                CornerRadius = new CornerRadius(16),
-                Background = _bg,
-                BorderBrush = UI.Hex("#22FFFFFF"),
-                BorderThickness = new Thickness(1),
-                Margin = new Thickness(14),
-            };
-            var grid = UI.Grid("236,*");
+            var root = new Border { CornerRadius = new CornerRadius(20), Background = _bg, BorderBrush = UI.Res("SoftRimBrush"), BorderThickness = new Thickness(1), Margin = new Thickness(14) };
+            var grid = UI.Grid("244,*");
 
-            var side = new Border { Background = _side, CornerRadius = new CornerRadius(10), Margin = new Thickness(7, 7, 4, 7), BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1) };
-            var sideDock = new DockPanel { Margin = new Thickness(9, 9, 5, 8) };
+            var side = new Border { Background = _side, CornerRadius = new CornerRadius(14), Margin = new Thickness(8, 8, 4, 8), BorderBrush = UI.Res("SoftRimBrush"), BorderThickness = new Thickness(1) };
+            Grid.SetColumnSpan(_wall, 2);
+            grid.Children.Add(_wall);
+            var sideDock = new DockPanel { Margin = new Thickness(10, 10, 5, 8) };
             var lights = UI.Row(Light("#FF5F57", Close, "Закрыть"), Light("#FEBC2E", () => WindowState = WindowState.Minimized, "Свернуть").M(2, 0, 0, 0));
             lights.Margin = new Thickness(0, 0, 0, 9);
             DockPanel.SetDock(lights, Dock.Top);
@@ -121,9 +117,10 @@ namespace NIsland
             about.Margin = new Thickness(0, 6, 4, 0);
             sideDock.Children.Add(search);
             sideDock.Children.Add(about);
-            _nav.Margin = new Thickness(0, 0, 4, 0);
-            sideDock.Children.Add(new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            // «капля» под выбранным разделом лежит под списком и прокручивается вместе с ним
+            sideDock.Children.Add(new ScrollViewer { Content = new Border { Margin = new Thickness(0, 0, 4, 0), Child = _drop = new Controls.Glider(_nav, null, 9, 0.15) { Eager = true } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             FillNav();
+            _nav.SizeChanged += (_, __) => MarkNav(false);
             side.Child = sideDock;
             side.MouseLeftButtonDown += Drag;
 
@@ -137,14 +134,14 @@ namespace NIsland
             // это давало 25–35 % ядра, пока окно открыто и играет музыка.
             var shadow = new Border
             {
-                CornerRadius = new CornerRadius(16), Margin = new Thickness(14), Background = Brushes.Black, IsHitTestVisible = false,
+                CornerRadius = new CornerRadius(20), Margin = new Thickness(14), Background = Brushes.Black, IsHitTestVisible = false,
                 Effect = S.LiteMode ? null : new DropShadowEffect { BlurRadius = 26, ShadowDepth = 6, Opacity = 0.45, RenderingBias = RenderingBias.Performance },
                 CacheMode = new BitmapCache(),
             };
             // тень видна только снаружи окна: иначе чёрная подложка просвечивала бы сквозь полупрозрачный фон
             shadow.SizeChanged += (_, e) =>
             {
-                var inner = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 16, 16);
+                var inner = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 20, 20);
                 var outer = new RectangleGeometry(new Rect(-60, -60, e.NewSize.Width + 120, e.NewSize.Height + 120));
                 var clip = new CombinedGeometry(GeometryCombineMode.Exclude, outer, inner);
                 clip.Freeze();
@@ -196,6 +193,15 @@ namespace NIsland
 
         public string CurrentSection => _current;
 
+        /// <summary>Щелчок по разделу: капля трогается сразу, страница строится, пока она едет.</summary>
+        internal void Pick(string key)
+        {
+            _current = key;
+            MarkNav();
+            if (_drop == null) Open(key); else _drop.Then(() => { if (!_gone) Open(key); });
+        }
+        bool _gone;
+
         public void Open(string key, bool stay = false)
         {
             double at = stay ? _scroll.VerticalOffset : 0;
@@ -203,19 +209,20 @@ namespace NIsland
             _current = s.Key;
             if (s.Key != "about") { if (_center) S.LastCenterSection = s.Key; else S.LastSettingsSection = s.Key; }
             MarkNav();
-            var page = new StackPanel { Margin = new Thickness(24, 6, 22, 24) };
-            page.Children.Add(UI.Text(s.Title, 22, true).M(2, 6, 0, 16));
-            page.Children.Add(s.Build());
+            var page = new StackPanel { Margin = new Thickness(26, 8, 22, 26) };
+            var title = UI.Text(s.Title, 28, true).M(1, 4, 0, 0);
+            title.FontFamily = (FontFamily)Application.Current.Resources["DisplayFont"];
+            page.Children.Add(title);
+            var lead = Leads.GetValueOrDefault((_center ? "center." : "") + s.Key);
+            if (lead != null) page.Children.Add(new TextBlock { Text = lead, FontSize = 13.5, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 3, 30, 0) });
+            var build = s.Build();
+            page.Children.Add(new Border { Child = build, Margin = new Thickness(0, 18, 0, 0) });
             _body.Content = page;
             if (stay) { _scroll.ScrollToVerticalOffset(at); return; }
             _scroll.ScrollToTop();
             RevealMatch();
-            // раздел мягко выплывает
-            var tt = new TranslateTransform(0, 12);
-            page.RenderTransform = tt;
-            var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
-            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-            page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300)) { EasingFunction = new SineEase() });
+            // страница проявляется целиком: очередь из десятка полупрозрачных карточек отнимала бы кадры у капли
+            Motion.Enter(page, 0, 12, 320);
         }
 
         // ------------------------------------------------------------------
@@ -234,18 +241,17 @@ namespace NIsland
                 list.Children.Add(rows[i]);
             }
             var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
-            if (label != null) sp.Children.Add(UI.Text(label, 12, false, UI.Dim).M(14, 0, 0, 6));
-            sp.Children.Add(new Border
-            {
-                Background = UI.Hex("#0EFFFFFF"), CornerRadius = new CornerRadius(12), Child = list, BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1),
-            });
+            if (label != null) sp.Children.Add(Label(label));
+            sp.Children.Add(UI.Card(list, 16, 0));
             return sp;
         }
+
+        static TextBlock Label(string text) => UI.Text(text, 12, true, UI.Dim).M(14, 0, 0, 7);
 
         /// <summary>Линия над строкой. Пока строка пустая (результат проверки ещё не появился) — линии тоже нет.</summary>
         static Border Divider(UIElement below)
         {
-            var line = new Border { Height = 1, Background = UI.Hex("#12FFFFFF"), Margin = new Thickness(14, 0, 14, 0) };
+            var line = new Border { Height = 1, Background = UI.Hex("#0FFFFFFF"), Margin = new Thickness(14, 0, 14, 0) };
             if (below is FrameworkElement fe)
             {
                 void Upd() => line.Visibility = fe.Visibility == Visibility.Visible && !(fe is Panel { Children.Count: 0 }) && !(fe.IsLoaded && fe.ActualHeight < 2) ? Visibility.Visible : Visibility.Collapsed;
@@ -339,7 +345,7 @@ namespace NIsland
                 col.HorizontalAlignment = HorizontalAlignment.Stretch;
                 foreach (var c in col.Children.OfType<FrameworkElement>()) Lead(c);
             }
-            else if (fe is TextBlock or ScrollViewer or WrapPanel or Grid || (fe is TextBox && double.IsNaN(fe.Width))) fe.HorizontalAlignment = HorizontalAlignment.Stretch;
+            else if (fe is TextBlock or ScrollViewer or WrapPanel or Grid or DockPanel || (fe is TextBox && double.IsNaN(fe.Width))) fe.HorizontalAlignment = HorizontalAlignment.Stretch;
             else fe.HorizontalAlignment = HorizontalAlignment.Left;
         }
 
@@ -375,6 +381,7 @@ namespace NIsland
                 Row("Запуск", "Избранные программы, поиск, калькулятор, пипетка", Toggle(nameof(Settings.PgLauncher))),
                 Row("Календарь", "Месяц и свои события с напоминаниями", Toggle(nameof(Settings.PgCalendar))),
                 Row("Задачи", "Быстрый список дел", Toggle(nameof(Settings.PgTodo))),
+                Row("Привычки", "Отметки по дням и серии", Toggle(nameof(Settings.PgHabits))),
                 Row("Помодоро", "Таймер фокуса и перерывов", Toggle(nameof(Settings.PgPomodoro))),
                 Row("Вода", "Трекер воды с напоминаниями", Toggle(nameof(Settings.PgWater))),
                 Row("Персонаж", "Крупно: покрутить, покормить, поиграть, поговорить, переодеть", Toggle(nameof(Settings.PgPet))),
@@ -437,7 +444,8 @@ namespace NIsland
             }
 
             return Panel(
-                UI.Text("Форма чёлки", 12, false, UI.Dim).M(14, 0, 0, 6),
+                GlassStage(),
+                Label("Форма чёлки"),
                 cards.Panel.M(0, 0, 0, 16),
                 Group(null,
                     Row("Стекло", "Матовое размытие под чёлкой", Toggle(nameof(Settings.Glass))),
@@ -449,6 +457,13 @@ namespace NIsland
                     Row("Радуга на кромке", "Цвета у самого края чуть расходятся, как в настоящем стекле", Stepper(nameof(Settings.LensDispersion), 0, 100, 10, v => v == 0 ? "нет" : v + "%")),
                     Row("Свет на кромке", "Край ловит свет сверху-слева", Stepper(nameof(Settings.LensLight), 0, 100, 5, v => v == 0 ? "нет" : v + "%")),
                     Row("Яркость цветов под стеклом", null, Stepper(nameof(Settings.GlassVibrancy), 50, 220, 10, v => v + "%"))),
+                Group("Живой фон",
+                    Row("Фон плывёт", "Складки света под стеклом — у стилей с живым фоном", Seg(nameof(Settings.SceneMotion), ("open", "Когда раскрыт"), ("always", "Всегда"), ("off", "Стоит"))),
+                    Row("Фон в свёрнутом острове", "Выключи — и маленькая чёлка останется просто тёмной", Toggle(nameof(Settings.SceneCollapsed))),
+                    Row("Яркость фона", "В раскрытом острове: темнее — текст читается легче", Stepper(nameof(Settings.SceneLight), 15, 100, 5, v => v + "%")),
+                    Row("Затемнение за текстом", "Мягкая тень под содержимым: на живом фоне и на стекле", Stepper(nameof(Settings.TextShade), 0, 100, 5, v => v + "%")),
+                    Row("Под музыку", "Фон вспыхивает на ударах", Toggle(nameof(Settings.ThemeBeat))),
+                    Row("Капля-линза", "Выбранная вкладка переливается жидким стеклом и преломляет то, над чем проезжает", Toggle(nameof(Settings.LensMotion)))),
                 Group("Живой остров",
                     Row("Блик за курсором", "Свет на стекле следует за мышью по всей панели", Toggle(nameof(Settings.IslandGlint))),
                     Row("Размер блика", null, Stepper(nameof(Settings.GlintSize), 40, 250, 10, v => v + "%")),
@@ -463,7 +478,8 @@ namespace NIsland
                     Row("Кнопки сбоку", "Пузырёк рядом с чёлкой: скрыть, закрепить, не беспокоить, режимы", Toggle(nameof(Settings.SideBubble))),
                     Row("Иконки страниц", "Показывать иконки при наведении на точки страниц", Toggle(nameof(Settings.PageIcons)))),
                 Group("Движение",
-                    Row("Анимация", "«Обычная» — стандартная пружина iOS", Seg(nameof(Settings.AnimSpeed), ("smooth", "Мягкая"), ("normal", "Обычная"), ("fast", "Быстрая")))),
+                    Row("Анимация", "«Обычная» — стандартная пружина iOS", Seg(nameof(Settings.AnimSpeed), ("smooth", "Мягкая"), ("normal", "Обычная"), ("fast", "Быстрая"))),
+                    Row("Движения", "«Пружинные» — с отскоком и появлением по очереди; «Спокойные» — без отскоков", Seg(nameof(Settings.Motion), ("full", "Пружинные"), ("calm", "Спокойные"), ("off", "Нет")))),
                 Group("Цвет",
                     Row("Акцент", null, colors),
                     Row("Свой акцент", "HEX, например #FF6B35", Field(S.Accent, 110, v =>
@@ -472,14 +488,14 @@ namespace NIsland
                         if (System.Text.RegularExpressions.Regex.IsMatch(v, "^#[0-9A-Fa-f]{6}$")) S.Accent = v.ToUpperInvariant();
                     }, "#0A84FF")),
                     Row("Цвет обложки", "Подсветка плеера и полосок под цвет альбома", Toggle(nameof(Settings.ArtColors)))),
-                UI.Text("Тема окон", 12, false, UI.Dim).M(14, 0, 0, 6),
+                Label("Тема окон"),
                 ThemePicker(),
                 Group("Шрифт и кнопки",
                     Row("Шрифт", "В чёлке и во всех окнах", Seg(nameof(Settings.UiFont), Looks.Fonts.Select(f => ((object)f.Key, f.Name)).ToArray())),
                     Row("Форма кнопок", null, Seg(nameof(Settings.ButtonShape), ("capsule", "Капсула"), ("round", "Скруглённые"), ("sharp", "Строгие"))),
                     Row("Плотность строк", null, Seg(nameof(Settings.Density), ("compact", "Плотно"), ("normal", "Обычно"), ("roomy", "Свободно"))),
                     Row("Значки разделов", null, Seg(nameof(Settings.NavIcons), ("accent", "Акцент"), ("mono", "Серые"), ("color", "Цветные"), ("tile", "Плитки"))),
-                    Row("Индикатор страниц", "Внизу раскрытой чёлки", Seg(nameof(Settings.PageMarks), ("dots", "Точки"), ("line", "Полоса"), ("none", "Нет"))),
+                    Row("Индикатор страниц", "Внизу раскрытой чёлки", Seg(nameof(Settings.PageMarks), ("tabs", "Стекло"), ("dots", "Точки"), ("line", "Полоса"), ("none", "Нет"))),
                     Row("Заголовок цветом акцента", "Название страницы в раскрытой чёлке", Toggle(nameof(Settings.TitleAccent)))));
         }
 
@@ -510,7 +526,7 @@ namespace NIsland
             check.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
             var card = new Border
             {
-                CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), Cursor = Cursors.Hand, Background = UI.Hex("#0EFFFFFF"),
+                CornerRadius = new CornerRadius(16), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), Cursor = Cursors.Hand, Background = UI.Hex("#10FFFFFF"),
                 Child = UI.Col(preview,
                     UI.Grid("*,a").M(2, 8, 2, 0).Add(UI.Col(UI.Text(title, 13.5, true), UI.Text(desc, 11.5, false, UI.Dim)), checkBox.At(0, 1))),
             };
@@ -553,6 +569,12 @@ namespace NIsland
                 Row("Кнопки перемотки", "Быстрая перемотка назад и вперёд", Toggle(nameof(Settings.PlayerSeekButtons))),
                 Row("Шаг перемотки", "Кнопки плеера, Telegram-бот, виджет и MCP", Stepper(nameof(Settings.PlayerSeekStep), 5, 60, 5, v => v + " с")),
                 Row("Повтор фрагмента A–B", "Кнопка в плеере: отметь начало и конец — кусок будет играть по кругу", Toggle(nameof(Settings.PlayerAbButton))),
+                Row("Полоса перемотки", "Волна повторяет громкость трека: рисуется, пока он играет, и запоминается", Seg(nameof(Settings.PlayerSeekStyle), ("wave", "Волна"), ("line", "Линия"))),
+                Row("Обложка", "Пластинка крутится, пока играет музыка", Seg(nameof(Settings.PlayerArtStyle), ("round", "Квадрат"), ("circle", "Круг"), ("vinyl", "Пластинка"))),
+                Row("Фон острова из обложки", "Пока играет музыка, живой фон берёт её цвета", Toggle(nameof(Settings.SceneFromArt))),
+                Row("Темп трека", "Слушает ритм до 25 секунд и показывает BPM — один раз на песню", Toggle(nameof(Settings.PlayerBpm))),
+                Row("Итоги прослушивания", "Время, любимые песни и исполнители. Хранится только на этом ПК", Toggle(nameof(Settings.MusicStats))),
+                Row("Продолжать длинные записи", "Подкаст или микс от 20 минут — предложит место, где остановились", Toggle(nameof(Settings.ResumeLong))),
                 Row("Сколько раз слушал", "«×5» рядом с исполнителем — по истории прослушиваний", Toggle(nameof(Settings.PlayerPlayCount))),
                 Row("Показывать альбом", null, Toggle(nameof(Settings.PlayerShowAlbum))),
                 Row("Оставшееся время", "Иначе — общая длительность трека", Toggle(nameof(Settings.ShowRemaining))),
@@ -574,6 +596,10 @@ namespace NIsland
                 Row("Заглавными буквами", null, Toggle(nameof(Settings.LyricsUpper))),
                 Row("Тень под текущей строкой", "Строка читается на любом фоне, даже при прозрачном острове", Toggle(nameof(Settings.LyricsShadow))),
                 Row("Скопировать или сохранить", "Кнопки в заголовке текста: копировать (правый клик — сохранить .lrc в «Музыка\\Lyrics»)", null)),
+            Group("Откуда берутся тексты",
+                Wide("Источники", "Спрашиваются одновременно, побеждает самый точный по названию, исполнителю и длине. Туда уходят только название и исполнитель", LyricSources())),
+            Group("Сдвиг по сайтам и приложениям",
+                Wide(null, "Подвинул текст в YouTube — новые песни из YouTube пойдут с этой поправкой, а Spotify останется как был", LyricShifts())),
             Group("Текст на рабочем столе",
                 Row("Показывать", "Текущая строка крупно поверх всех окон, с караоке-заливкой", ToggleAct(nameof(Settings.DesktopLyrics), v => { S.DesktopLyrics = v; DesktopLyricsWindow.Apply(); })),
                 Row("Закрепить", "Строка пропускает клики насквозь. Сними, чтобы перетащить её в другое место", ToggleAct(nameof(Settings.DeskLyricsLock), v => DesktopLyricsWindow.SetLocked(v))),
@@ -597,8 +623,7 @@ namespace NIsland
                 Row("Перевод строчек", "Под каждой строкой — перевод (Google, MyMemory или ИИ острова). Язык — правый клик по кнопке перевода в плеере", Toggle(nameof(Settings.LyricsTranslate))),
                 Row("Язык перевода", null, Seg(nameof(Settings.LyricsTranslateTo), ("ru", "RU"), ("uk", "UA"), ("en", "EN"), ("de", "DE"), ("es", "ES"), ("tr", "TR"))),
                 Row("Хранить тексты на диске", "Знакомые песни открываются мгновенно и без интернета", Toggle(nameof(Settings.LyricsCache))),
-                Row("Запасные источники текстов", "Если LRCLIB недоступна или не знает песню — искать синхронный текст в NetEase Cloud Music и Kugou " +
-                    "(туда уходят только название и исполнитель)", Toggle(nameof(Settings.LyricsFallback))),
+                Row("Чистые названия с сайтов", "«Исполнитель - Песня (Official Video)» от канала → «Песня» и исполнитель", Toggle(nameof(Settings.CleanTitles))),
                 Row("Кэш текстов", LyricsService.CacheInfo() is var ci ? $"{ci.Files} песен · {Maint.Size(ci.Bytes)}" : null,
                     UI.Pill("Очистить", () => { LyricsService.ClearCache(); Open("music"); }))),
             Note("Перемешивание, повтор и скорость появляются, если приложение-источник их поддерживает (Spotify, медиаплеер Windows, браузеры)."),
@@ -624,6 +649,9 @@ namespace NIsland
                     Input(nameof(Settings.NotifyKeywords), 420)),
                 Wide("Чёрный список", "Приложения и сайты, которые не всплывают (остаются в центре уведомлений). Через запятую: Discord, vk.com…",
                     Input(nameof(Settings.NotifyBlock), 420))),
+            NotifyLook(),
+            NotifyQuiet(),
+            NudgesGroup(),
             Note("Идущий звонок определяется по тому, какое приложение или сайт сейчас использует микрофон или камеру: в чёлке появляется " +
                  "зелёный индикатор с таймером, а в раскрытой чёлке — кнопка возврата к звонку. Входящие звонки и сообщения берутся из " +
                  "системных уведомлений Windows, поэтому уведомления у нужных приложений и сайтов должны быть включены."),
@@ -634,7 +662,8 @@ namespace NIsland
         UIElement Todo() => Panel(
             Group(null,
                 Row("Прятать выполненные", "Показывать только то, что осталось сделать", Toggle(nameof(Settings.TodoHideDone))),
-                Row("Очистить список", "Удалить все задачи", UI.Pill("Очистить", () => { Store.Data.Todos.Clear(); Store.SaveData(); }))));
+                Row("Очистить список", "Удалить все задачи", UI.PillSure("Очистить", () => { Store.Data.Todos.Clear(); Daily.Notify(); })),
+                Row("Напоминать о сроке", "Всплывашка, когда подошло время задачи", Toggle(nameof(Settings.TodoRemind)))));
 
         UIElement Calendar() => Panel(
             Group(null,
@@ -648,7 +677,71 @@ namespace NIsland
                 Row("Короткий перерыв", null, Stepper(nameof(Settings.PomoShort), 1, 30, 1, v => v + " мин")),
                 Row("Длинный перерыв", null, Stepper(nameof(Settings.PomoLong), 5, 60, 5, v => v + " мин")),
                 Row("Раундов до длинного перерыва", null, Stepper(nameof(Settings.PomoRounds), 2, 8, 1, v => v.ToString())),
-                Row("Автостарт следующей фазы", null, Toggle(nameof(Settings.PomoAuto)))));
+                Row("Автостарт следующей фазы", null, Toggle(nameof(Settings.PomoAuto)))),
+            Group("Фоновые звуки",
+                Wide("Включать во время фокуса", "Дождь, волны или шум: на перерыве и паузе смолкают сами", FocusSoundPicker()),
+                Row("Громкость звуков", null, Stepper(nameof(Settings.AmbienceVolume), 5, 100, 5, v => v + "%"))));
+
+        static UIElement LyricSources()
+        {
+            var list = new StackPanel();
+            foreach (var (key, name, about) in LyricsService.Sources)
+            {
+                var state = UI.Text(I18n.T(about), 11.5);
+                state.Foreground = UI.Dim;
+                state.TextTrimming = TextTrimming.CharacterEllipsis;
+                var sw = new CheckBox { Style = UI.St("Switch"), IsChecked = LyricsService.IsOn(key), VerticalAlignment = VerticalAlignment.Center };
+                sw.Click += (_, _) => { if (sw.IsChecked == true && key is "netease" or "kugou") S.LyricsFallback = true; LyricsService.Turn(key, sw.IsChecked == true); };
+                var test = UI.Pill("Проверить", async () =>
+                {
+                    state.Text = I18n.T("Проверяю…");
+                    var (ok, text) = await LyricsService.Check(key);
+                    state.Text = text;
+                    state.Foreground = ok ? UI.Hex("#5CCB7A") : UI.Hex("#FF9F0A");
+                });
+                test.Margin = new Thickness(8, 0, 12, 0);
+                var row = new DockPanel { Margin = new Thickness(0, 5, 0, 5) };
+                DockPanel.SetDock(sw, Dock.Right); DockPanel.SetDock(test, Dock.Right);
+                row.Children.Add(sw); row.Children.Add(test);
+                row.Children.Add(UI.Col(UI.Text(name, 13), state));
+                list.Children.Add(row);
+            }
+            return list;
+        }
+
+        static UIElement LyricShifts()
+        {
+            var list = new WrapPanel();
+            void Draw()
+            {
+                list.Children.Clear();
+                foreach (var (app, sec) in Store.Data.AppLyricOffsets.Where(x => Math.Abs(x.Value) > 0.01).ToList())
+                    list.Children.Add(UI.Pill($"{app}  {(sec > 0 ? "+" : "−")}{Math.Abs(sec):0.0#} {I18n.T("с")}  ×", () =>
+                    {
+                        Store.Data.AppLyricOffsets.Remove(app);
+                        Store.SaveData();
+                        MediaService.I.Resync();
+                        Draw();
+                    }));
+                if (list.Children.Count == 0) { var none = UI.Text(I18n.T("Пока пусто: сдвиг запомнится, когда поправишь текст в плеере"), 12); none.Foreground = UI.Dim; list.Children.Add(none); }
+            }
+            Draw();
+            return list;
+        }
+
+        UIElement FocusSoundPicker()
+        {
+            var row = new WrapPanel();
+            void Draw()
+            {
+                row.Children.Clear();
+                var on = (S.FocusSounds ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+                foreach (var (key, name, _) in Ambience.All)
+                    row.Children.Add(UI.Pill(name, () => { if (!on.Remove(key)) on.Add(key); S.FocusSounds = string.Join(",", on); Draw(); }, on.Contains(key)).M(0, 0, 6, 6));
+            }
+            Draw();
+            return row;
+        }
 
         UIElement WaterSec() => Panel(
             Group(null,
@@ -671,7 +764,7 @@ namespace NIsland
         UIElement Shelf() => Panel(
             Group(null,
                 Row("Открывать полку при перетаскивании", "Тащи файл к чёлке — она сама раскроется на полке", Toggle(nameof(Settings.ShelfAutoOpen))),
-                Row("Очистить полку", null, UI.Pill("Очистить", () => { Store.Data.Shelf.Clear(); Store.SaveData(); }))),
+                Row("Очистить полку", null, UI.PillSure("Очистить", () => { Store.Data.Shelf.Clear(); Store.SaveData(); }))),
             Note("На полке хранятся только ссылки на файлы — сами файлы никуда не копируются."));
 
         UIElement Hud() => Panel(
@@ -718,11 +811,11 @@ namespace NIsland
                 preview.Add(new Border
                 {
                     CornerRadius = new CornerRadius(8),
-                    Background = new LinearGradientBrush(Color.FromRgb(0x4F, 0x6D, 0x7A), Color.FromRgb(0xB9, 0xA0, 0x83), 20),
+                    Background = p.Scene != null ? Scenery.Brush(p.Scene) : new LinearGradientBrush(Color.FromRgb(0x3A, 0x4A, 0x58), Color.FromRgb(0x86, 0x78, 0x6C), 20),
                 });
                 var c1 = ColorUtil.Parse(p.Bg1, Colors.Black);
                 var c2 = ColorUtil.Parse(p.Bg2, Colors.Black);
-                double a = p.Glass ? Math.Clamp(0.06 + 0.9 * p.Tint / 100.0, 0.05, 1) : 1;
+                double a = p.Scene != null ? 0.55 : p.Glass ? Math.Clamp(0.06 + 0.9 * p.Tint / 100.0, 0.05, 1) : 1;
                 var pill = new Border
                 {
                     Width = 92, Height = 24, CornerRadius = new CornerRadius(12), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 0, 0),
@@ -739,7 +832,7 @@ namespace NIsland
                 {
                     CornerRadius = new CornerRadius(12), Padding = new Thickness(6), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand,
                     Background = UI.Hex("#0EFFFFFF"),
-                    Child = UI.Col(preview, UI.Text(p.Name, 12, true).M(2, 6, 0, 0), UI.Text(p.Glass ? (p.GlassCollapsed ? "стекло везде" : "стекло") : "сплошной", 10.5, false, UI.Dim).M(2, 0, 0, 0)),
+                    Child = UI.Col(preview, UI.Text(p.Name, 12, true).M(2, 6, 0, 0), UI.Text(p.Glass ? (p.GlassCollapsed ? "стекло везде" : "стекло") : p.Scene != null ? "живой фон" : "сплошной", 10.5, false, UI.Dim).M(2, 0, 0, 0)),
                 };
                 Mark(card, on);
                 card.MouseLeftButtonUp += (_, __) => { Presets.Apply(preset); Open("modes", true); };
@@ -777,7 +870,9 @@ namespace NIsland
                 Row("Утренняя сводка", "Первый раз после 7 утра: погода на день и совет, что надеть", Toggle(nameof(Settings.WeatherMorning))),
                 Row("Опасная погода", "Гроза в ближайшие 3 часа, штормовой ветер, ночной заморозок, жара, очень высокий УФ — всплывашка и сообщение на телефон", Toggle(nameof(Settings.WeatherAlerts))),
                 Row("Другие города", "Через запятую: на странице погоды — их температура; клик — сделать основным", Input(nameof(Settings.WeatherCities), 260)),
-                Row("Вид страницы погоды", null, Seg(nameof(Settings.WeatherView), ("hours", "По часам"), ("days", "По дням")))),
+                Row("Вид страницы погоды", null, Seg(nameof(Settings.WeatherView), ("hours", "По часам"), ("days", "По дням"), ("more", "Подробно"))),
+                Row("Небо за окном — фон острова", "Вместо рисунка темы: солнце, облака, дождь или снег по прогнозу", Toggle(nameof(Settings.SceneWeather))),
+                Row("Живые страницы", "Небо, вода, циферблаты, глобус и шар ИИ двигаются. Выключи — будут неподвижной картинкой", Toggle(nameof(Settings.LivePages)))),
             Group("Единицы",
                 Row("Температура", null, Seg(nameof(Settings.TempUnit), ("c", "°C"), ("f", "°F"))),
                 Row("Ветер", null, Seg(nameof(Settings.WindUnit), ("ms", "м/с"), ("kmh", "км/ч"), ("mph", "mph"))),
@@ -846,6 +941,7 @@ namespace NIsland
                         UI.Pill("Включить", () => { S.Preset = "custom"; Open("custom"); }, S.Preset != "custom")),
                     Row("Цвет 1", "HEX, например #121220", Input(nameof(Settings.CustomBg1), 120, Mine)),
                     Row("Цвет 2", "Градиент ко второму цвету", Input(nameof(Settings.CustomBg2), 120, Mine)),
+                    Row("Живой фон", "Рисунок из этих цветов и акцента", Seg(nameof(Settings.CustomScene), new (object, string)[] { ("", "Нет") }.Concat(Scenery.Shapes.Select(x => ((object)x.Key, x.Name))).ToArray())),
                     Row("Ободок", "Яркость светлой кромки", Stepper(nameof(Settings.CustomRim), 0, 100, 5, v => v + "%", Mine)),
                     Row("Цвет ободка", null, Input(nameof(Settings.CustomRimColor), 120, Mine)),
                     Row("Блик", "Светлый отблеск сверху", Stepper(nameof(Settings.CustomSheen), 0, 60, 2, v => v + "%", Mine)),
@@ -893,25 +989,6 @@ namespace NIsland
                     UI.Pill("Открыть", () => App.ShowCenter(), true))),
             Note("Все инструменты работают без ключей: Cloudflare, ipwho.is, CoinGecko, Википедия, QR Server, is.gd, Nager.Date, Open-Meteo."));
 
-        /// <summary>Выбор звука: ‹ Перезвон › и кнопка «Прослушать».</summary>
-        static UIElement SoundPicker(string prop, bool repeat = false)
-        {
-            var p = P(prop);
-            var name = UI.Text("", 13, true);
-            name.MinWidth = 92;
-            void Upd() => name.Text = Sound.Themes.FirstOrDefault(t => t.Key == (string)p.GetValue(S)).Name ?? "—";
-            void Move(int d)
-            {
-                int i = Array.FindIndex(Sound.Themes, t => t.Key == (string)p.GetValue(S));
-                var next = Sound.Themes[((i < 0 ? 0 : i) + d + Sound.Themes.Length) % Sound.Themes.Length].Key;
-                p.SetValue(S, next);
-                Upd();
-                Sound.Preview(next, repeat);
-            }
-            Upd();
-            return UI.Row(Joined("", name, "", () => Move(-1), () => Move(1), false), UI.IconBtn("", () => Sound.Preview((string)p.GetValue(S), repeat), 12, 30, "Прослушать").M(8, 0, 0, 0));
-        }
-
         UIElement LanguageSec()
         {
             var status = new TextBlock { FontSize = 12.5, Foreground = UI.Hex("#9FD0FF"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 4, 12) };
@@ -947,17 +1024,6 @@ namespace NIsland
                      "Нашёл неточный перевод? Поправь его в Assets/i18n на GitHub — ссылка в «О программе»."));
         }
 
-        UIElement SoundsSec() => Panel(
-            Group(null,
-                Row("Звуки", "Все звуки N-Island. В режиме «Ночь» и «Не беспокоить» звучат только таймер и важное", Toggle(nameof(Settings.Sounds))),
-                Row("Громкость", null, Stepper(nameof(Settings.SoundVolume), 0, 100, 10, v => v + "%", () => Sound.Preview(S.SoundReminder)))),
-            Group("Что звучит",
-                Row("Таймер и помодоро", "Мелодия повторяется трижды, чтобы её точно услышали", SoundPicker(nameof(Settings.SoundTimer), true)),
-                Row("Напоминания", "Вода, намаз и другие мягкие напоминания", SoundPicker(nameof(Settings.SoundReminder))),
-                Row("Уведомления", "Если включён звук уведомлений в разделе «Звонки и уведомления»", SoundPicker(nameof(Settings.SoundNotify))),
-                Row("Важное", "События календаря и уведомления с важными словами", SoundPicker(nameof(Settings.SoundAlert)))),
-            Note("Звуки синтезируются самим N-Island — без файлов и интернета. Стрелки меняют звук и сразу его проигрывают."));
-
         UIElement About()
         {
             long mb;
@@ -972,15 +1038,10 @@ namespace NIsland
                 RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
             }
             catch { }
-            var hero = new Border
-            {
-                CornerRadius = new CornerRadius(16), Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 16),
-                Background = UI.Hex("#0EFFFFFF"), BorderBrush = UI.Hex("#10FFFFFF"), BorderThickness = new Thickness(1),
-                Child = UI.Grid("a,*").Add(logo,
+            var hero = UI.Card(UI.Grid("a,*").Add(logo,
                     UI.Col(UI.Text("N-Island", 26, true), UI.Text("Версия " + AppInfo.DisplayVersion + " · Dynamic Island для Windows", 12.5, false, UI.Dim),
                            UI.Text(AppInfo.Credits, 13).M(0, 8, 0, 0))
-                      .M(18, 0, 0, 0).At(0, 1)),
-            };
+                      .M(18, 0, 0, 0).At(0, 1)), 18, 18).M(0, 0, 0, 16);
             var update = new TextBlock { FontSize = 12.5, Foreground = UI.Hex("#9FD0FF"), TextWrapping = TextWrapping.Wrap };
             var install = UI.Pill("Обновить", () => _updateGo?.Invoke(), true);
             var full = UI.Pill("Поставить полную версию", () => _updateFull?.Invoke());
@@ -994,7 +1055,7 @@ namespace NIsland
                          "Музыка из любых приложений и сайтов с синхронным текстом песен, звонки и уведомления, ИИ-чат, таймеры, задачи, календарь, " +
                          "погода, перевод, буфер обмена и полка для файлов. Плюс «Центр управления ноутбуком»: глубокая очистка со строгой проверкой, " +
                          "защита от слежки, тонкая оптимизация Windows, журнал активности приложений и сайтов, питание, сеть и исправления — " +
-                         "всё с объяснениями для новичков и откатом изменений.", new TextBlock()),
+                         "всё с объяснениями для новичков и откатом изменений.", null),
                     Row("Сделано", "Идея, дизайн и тесты — @Ne1zvestny1i в Telegram. Код написан вместе с Claude (Anthropic). " +
                                    "WPF и .NET 10, без рекламы и телеметрии, данные хранятся только на этом компьютере.",
                         UI.Pill("Telegram", () => SystemService.Run(AppInfo.Telegram)))),

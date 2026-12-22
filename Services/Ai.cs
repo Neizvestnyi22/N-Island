@@ -277,9 +277,21 @@ namespace NIsland.Services
             {
                 Log.Info($"ai {p.Key} failed, fallback {fb.Key}: {e.Message}");
                 onDelta?.Invoke("");
-                var ans = await AskOne(fb, history, onDelta, ct, channel);
-                LastAnswered = fb.Name + " (запасной)";
-                return ans;
+                // бесплатные сервисы иногда сбоят на один запрос — перед запасным пробуем ещё раз
+                if (p.Key == "free")
+                    try { await Task.Delay(1200, ct); return await AskOne(p, history, onDelta, ct, channel); }
+                    catch (Exception again) when (!ct.IsCancellationRequested) { Log.Info("ai free again: " + again.Message); onDelta?.Invoke(""); }
+                try
+                {
+                    var ans = await AskOne(fb, history, onDelta, ct, channel);
+                    LastAnswered = fb.Name + " (запасной)";
+                    return ans;
+                }
+                catch (Exception both) when (!ct.IsCancellationRequested && p.Key is "free" or "llm7" && fb.Key is "free" or "llm7")
+                {
+                    Log.Info("ai fallback " + fb.Key + ": " + both.Message);
+                    throw new InvalidOperationException(NIsland.Core.I18n.T("Бесплатные ИИ сейчас заняты. Попробуй через несколько минут или добавь свой ключ в «Настройки → ИИ» — у Groq и Gemini он бесплатный."));
+                }
             }
         }
 

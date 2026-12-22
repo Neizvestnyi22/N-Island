@@ -321,10 +321,10 @@ namespace NIsland.Services
         //  Голос: прочитать текст вслух на ПК
         // ------------------------------------------------------------------
 
-        public static async Task Speak(string text)
+        public static async Task Speak(string text, string language = null)
         {
             using var synth = new global::Windows.Media.SpeechSynthesis.SpeechSynthesizer();
-            string lang = text.Any(c => c is 'і' or 'ї' or 'є' or 'ґ' or 'І' or 'Ї' or 'Є') ? "uk" : text.Any(c => c is >= 'А' and <= 'я') ? "ru" : "en";
+            string lang = language is { Length: >= 2 } ? language[..2].ToLowerInvariant() : text.Any(c => c is 'і' or 'ї' or 'є' or 'ґ' or 'І' or 'Ї' or 'Є') ? "uk" : text.Any(c => c is >= 'А' and <= 'я') ? "ru" : "en";
             var voice = global::Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Language.StartsWith(lang, StringComparison.OrdinalIgnoreCase))
                         ?? (lang == "uk" ? global::Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Language.StartsWith("ru")) : null);
             if (voice != null) synth.Voice = voice;
@@ -353,22 +353,22 @@ namespace NIsland.Services
                 using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
                 var name = k?.GetValue("ProductName") as string ?? "Windows";
                 if (Environment.OSVersion.Version.Build >= 22000) name = name.Replace("Windows 10", "Windows 11");
-                sb.Append($"🪟 {name} {k?.GetValue("DisplayVersion")} · сборка {Environment.OSVersion.Version.Build}\n");
+                sb.Append($"💻 <b>{I18n.T("О компьютере")}</b>\n\n🪟 {I18n.T("Система")}: {name} {k?.GetValue("DisplayVersion")}, {I18n.T("сборка")} {Environment.OSVersion.Version.Build}\n");
             }
             catch { }
             try
             {
                 using var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
-                sb.Append($"⚙️ {(k?.GetValue("ProcessorNameString") as string)?.Trim()} · {Environment.ProcessorCount} потоков\n");
+                sb.Append($"⚙️ {I18n.T("Процессор")}: {(k?.GetValue("ProcessorNameString") as string)?.Trim()}, {Environment.ProcessorCount} {I18n.T("потоков")}\n");
             }
             catch { }
             try
             {
                 using var mos = new System.Management.ManagementObjectSearcher("SELECT Name FROM Win32_VideoController");
-                foreach (var o in mos.Get()) sb.Append($"🎮 {o["Name"]}\n");
+                foreach (var o in mos.Get()) sb.Append($"🎮 {I18n.T("Видеокарта")}: {o["Name"]}\n");
             }
             catch { }
-            sb.Append($"🧠 Память {Maint.Size(Maint.TotalRam())}, свободно {Maint.Size(Maint.AvailableRam())}\n");
+            sb.Append($"🧠 {I18n.T("Память")}: {Maint.Size(Maint.TotalRam())}, {I18n.T("свободно")} {Maint.Size(Maint.AvailableRam())}\n");
             foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
                 sb.Append($"💾 {d.Name.TrimEnd('\\')} {Maint.Size(d.TotalSize)}, свободно {Maint.Size(d.AvailableFreeSpace)}\n");
             sb.Append($"💻 {Environment.MachineName} · {Environment.UserName}\n");

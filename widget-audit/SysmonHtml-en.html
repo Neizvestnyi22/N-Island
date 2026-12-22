@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+html,body{margin:0}body{font:13px system-ui,sans-serif;color:var(--tg-theme-text-color,#eee);padding:10px 12px}.h{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+.n{display:flex;gap:14px;margin:4px 0;font-size:12px}.n b{font-size:18px}canvas{width:100%;height:120px;display:block}
+.r{display:flex;gap:6px;margin-top:6px}button{flex:1;border:0;border-radius:10px;padding:7px;background:#8882;color:inherit}
+</style><style>body{padding-bottom:max(12px,env(safe-area-inset-bottom))}button.w{opacity:1;color:var(--tg-theme-hint-color,#888)}.h,.s,.t,.k{overflow-wrap:anywhere}button:disabled{cursor:default}.o{opacity:1;color:var(--tg-theme-hint-color,#888)}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}</style></head><body><div class="h"><span id="pc"></span><span id="tm"></span></div>
+<div class="n"><span style="color:#64d2ff">CPU <b id="c"></b></span><span style="color:#bf5af2">RAM <b id="m"></b></span><span id="o"></span></div>
+<canvas id="g" width="632" height="240"></canvas><div class="r"><button id="u">⟳ refresh</button></div><script>
+var T=window.TelegramWidget;function $(i){return document.getElementById(i)}
+function line(x,a,col){var w=632,h=240;x.strokeStyle=col;x.lineWidth=4;x.beginPath();a.forEach(function(v,i){var X=i/(Math.max(1,a.length-1))*w,Y=h-v/100*h*.92-4;i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke();
+x.globalAlpha=.15;x.lineTo(w,h);x.lineTo(0,h);x.fillStyle=col;x.fill();x.globalAlpha=1}
+function show(s){var d={};try{d=JSON.parse(s||'{}')}catch(e){}var c=d.c||[],m=d.m||[];$('pc').textContent=d.n||"PC";$('tm').textContent=d.t||'';
+$('c').textContent=(c[c.length-1]||0)+'%';$('m').textContent=(m[m.length-1]||0)+'%';$('o').textContent=d.o||'';
+var x=$('g').getContext('2d');x.clearRect(0,0,632,240);x.strokeStyle='#8884';x.lineWidth=1;for(var i=1;i<4;i++){x.beginPath();x.moveTo(0,i*60);x.lineTo(632,i*60);x.stroke()}
+line(x,m,'#bf5af2');line(x,c,'#64d2ff')}
+if(T){show(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){show(T.chatData)})}
+$('u').onclick=function(){T&&RQ('c:sysmon:ref').then(function(a){a.result&&show(a.result)},function(){})};
+function RQ(q){return new Promise(function(y,n){var z=0,t=setTimeout(function(){if(!z){z=1;n({code:'TIMEOUT'})}},8000);function f(c,v){if(z)return;z=1;clearTimeout(t);c(v)}try{T.request(q).then(function(a){f(y,a||{})},function(e){f(n,e)})}catch(e){f(n,e)}})}</script></body></html>

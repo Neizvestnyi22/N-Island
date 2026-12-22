@@ -11,7 +11,7 @@ namespace NIsland.Core
     public static unsafe class Rust
     {
         const string Dll = "nisland_core";
-        const uint Abi = 4;
+        const uint Abi = 9;
 
         static bool? _ok;
 
@@ -61,6 +61,45 @@ namespace NIsland.Core
         {
             if (!On || src.Length < sw * sh || dst.Length < w * h) return false;
             fixed (int* s = src, d = dst) fixed (Lens* l = &lens) return ni_bend((uint*)s, sw, sh, (uint*)d, w, h, l) == 1;
+        }
+
+        /// <summary>Живой фон темы (см. Scenery).</summary>
+        internal static bool Scene(int[] px, int w, int h, Scenery.Sheet[] sheets, uint[] colors, bool fade)
+        {
+            if (!On || px.Length < w * h || colors.Length == 0) return false;
+            fixed (int* p = px) fixed (Scenery.Sheet* s = sheets) fixed (uint* c = colors) return ni_scene((uint*)p, w, h, s, sheets.Length, c, colors.Length, fade ? 1 : 0) == 1;
+        }
+
+        /// <summary>Небо по прогнозу (см. Core/Sky.cs).</summary>
+        internal static bool Sky(int[] px, int w, int h, in Sky sky)
+        {
+            if (!On || px.Length < w * h) return false;
+            fixed (int* p = px) fixed (Sky* s = &sky) return ni_sky((uint*)p, w, h, s) == 1;
+        }
+
+        /// <summary>Капля под вкладкой (native/src/drop.rs). Размеры — в точках окна: середина и половины сторон.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Drop
+        {
+            public System.Numerics.Vector4 Lead, LeadV, Trail, TrailV, To, Aim;
+            public float Lift, LiftV, Radius, Scale, Rainbow, Fill, FilmX, FilmY, Scroll, ScrollV, ScrollTo;
+            public System.Numerics.Vector4 Clip, Ground;
+            public int AtX, AtY;
+        }
+
+        /// <summary>Шаг капли и новый кадр: 1 — ещё едет, 2 — доехала, 0 — не вышло.</summary>
+        internal static int Move(ref Drop drop, double dt, int[] film, int fw, int fh, IntPtr px, int w, int h)
+        {
+            if (!On || px == IntPtr.Zero || (long)film.Length < (long)fw * fh) return 0;
+            fixed (Drop* d = &drop) fixed (int* f = film)
+                return ni_drop(d, (float)dt, (uint*)f, fw, fh, (uint*)px, w, h);
+        }
+
+        /// <summary>Живой элемент страницы: вода, циферблат, волны, глобус, шар.</summary>
+        internal static bool Live(int[] px, int w, int h, in Live live)
+        {
+            if (!On || px.Length < w * h) return false;
+            fixed (int* p = px) fixed (Live* l = &live) return ni_live((uint*)p, w, h, l) == 1;
         }
 
         // ------------------------------------------------------------------
@@ -121,7 +160,8 @@ namespace NIsland.Core
             public float OpenL, OpenR, Eye, LookX, LookY, Lid, LidAng, Lower, Brow, BrowY, BrowL, BrowR, MouthW, MouthC;
             public float MouthO, MouthWave, MouthX, Tongue, Teeth, Blush, Lx, Ly, Lz, Rx, Ry, Rz, FootL, FootR;
             public float EarL, EarR, Tail, HatY, Shadow, Scarf;
-            public int Pattern; public uint Tint2; public int Neck;
+            public int Pattern; public uint Tint2; public int Neck, Mat;
+            public float Wing;
 
             /// <summary>Смешать две позы: числа — плавно, облик и виды глаз — из второй.</summary>
             public static void Mix(in Pose a, in Pose b, float k, ref Pose p)
@@ -132,7 +172,7 @@ namespace NIsland.Core
                 p.OpenL = a.OpenL + (b.OpenL - a.OpenL) * k; p.OpenR = a.OpenR + (b.OpenR - a.OpenR) * k; p.Eye = a.Eye + (b.Eye - a.Eye) * k; p.LookX = a.LookX + (b.LookX - a.LookX) * k; p.LookY = a.LookY + (b.LookY - a.LookY) * k; p.Lid = a.Lid + (b.Lid - a.Lid) * k; p.LidAng = a.LidAng + (b.LidAng - a.LidAng) * k; p.Lower = a.Lower + (b.Lower - a.Lower) * k; p.Brow = a.Brow + (b.Brow - a.Brow) * k; p.BrowY = a.BrowY + (b.BrowY - a.BrowY) * k; p.BrowL = a.BrowL + (b.BrowL - a.BrowL) * k; p.BrowR = a.BrowR + (b.BrowR - a.BrowR) * k; p.MouthW = a.MouthW + (b.MouthW - a.MouthW) * k; p.MouthC = a.MouthC + (b.MouthC - a.MouthC) * k;
                 p.MouthO = a.MouthO + (b.MouthO - a.MouthO) * k; p.MouthWave = a.MouthWave + (b.MouthWave - a.MouthWave) * k; p.MouthX = a.MouthX + (b.MouthX - a.MouthX) * k; p.Tongue = a.Tongue + (b.Tongue - a.Tongue) * k; p.Teeth = a.Teeth + (b.Teeth - a.Teeth) * k; p.Blush = a.Blush + (b.Blush - a.Blush) * k; p.Lx = a.Lx + (b.Lx - a.Lx) * k; p.Ly = a.Ly + (b.Ly - a.Ly) * k; p.Lz = a.Lz + (b.Lz - a.Lz) * k; p.Rx = a.Rx + (b.Rx - a.Rx) * k; p.Ry = a.Ry + (b.Ry - a.Ry) * k; p.Rz = a.Rz + (b.Rz - a.Rz) * k; p.FootL = a.FootL + (b.FootL - a.FootL) * k; p.FootR = a.FootR + (b.FootR - a.FootR) * k;
                 p.EarL = a.EarL + (b.EarL - a.EarL) * k; p.EarR = a.EarR + (b.EarR - a.EarR) * k; p.Tail = a.Tail + (b.Tail - a.Tail) * k; p.HatY = a.HatY + (b.HatY - a.HatY) * k; p.Shadow = a.Shadow + (b.Shadow - a.Shadow) * k; p.Scarf = a.Scarf + (b.Scarf - a.Scarf) * k;
-                p.Time = b.Time;
+                p.Time = b.Time; p.Wing = a.Wing + (b.Wing - a.Wing) * k;
             }
         }
 
@@ -244,6 +284,8 @@ namespace NIsland.Core
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_bend(uint* src, int sw, int sh, uint* dst, int w, int h, Lens* p);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_drop(Drop* state, float dt, uint* film, int fw, int fh, uint* px, int w, int h);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_fade(uint* px, int len, int keep);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_feedback(uint* src, uint* dst, int w, int h, double ox, double oy, double cos, double sin, int keep);
@@ -253,6 +295,12 @@ namespace NIsland.Core
         static extern int ni_fire(float* heat, uint* px, int w, int h, uint* lut, int art, int frame);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_post(uint* px, uint* dst, int w, int h, Post* p);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_scene(uint* px, int w, int h, Scenery.Sheet* sheets, int count, uint* colors, int ncolors, int fade);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_sky(uint* px, int w, int h, Sky* sky);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_live(uint* px, int w, int h, Live* live);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_mascot(uint* px, int w, int h, Pose* pose, Bit* bits, int count);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]

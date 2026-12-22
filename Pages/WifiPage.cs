@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using NIsland.Controls;
 using NIsland.Core;
 using NIsland.Services;
 
@@ -14,12 +15,13 @@ namespace NIsland.Pages
     /// <summary>Wi-Fi в острове: сигнал вживую (найти лучшее место в квартире), качество связи, сети рядом, устройства в сети.</summary>
     public class WifiPage : PageBase
     {
-        readonly StackPanel _bars = new() { Orientation = Orientation.Horizontal, Height = 26, VerticalAlignment = VerticalAlignment.Center };
+        readonly LiveArt _waves = new(LiveKind.Waves, 60, 60);
         readonly TextBlock _ssid = UI.Text("", 15, true);
         readonly TextBlock _sig = UI.Text("", 11.5);
         readonly TextBlock _band = UI.Text("", 11);
         readonly TextBlock _speed = UI.Text("", 11);
         readonly Polyline _graph = new() { StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round };
+        readonly Polygon _fill = new() { Fill = new LinearGradientBrush(Color.FromArgb(0x5A, 0x64, 0xD2, 0xFF), Color.FromArgb(0, 0x64, 0xD2, 0xFF), 90) };
         readonly Canvas _canvas = new() { Height = 70, ClipToBounds = true };
         readonly TextBlock _graphLabel = UI.Text("", 10.5);
         readonly StackPanel _body = new();
@@ -34,10 +36,9 @@ namespace NIsland.Pages
         public WifiPage()
         {
             _sig.Foreground = _band.Foreground = _speed.Foreground = _graphLabel.Foreground = UI.Dim;
-            for (int i = 0; i < 4; i++) _bars.Children.Add(new Border { Width = 6, Height = 8 + i * 6, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Bottom, Background = UI.Hex("#26FFFFFF") });
             var left = UI.Col(
-                UI.Row(_bars, UI.Col(_ssid, _sig).M(10, 0, 0, 0)),
-                _band.M(0, 8, 0, 0),
+                UI.Row(_waves.M(-10, -14, 0, -12), UI.Col(_ssid, _sig).M(6, 0, 0, 0).VA(VerticalAlignment.Center)),
+                _band.M(0, 6, 0, 0),
                 _speed.M(0, 2, 0, 0),
                 new WrapPanel { Margin = new Thickness(0, 10, 0, 0) }.With(
                     UI.Pill(UI.IconLabel("", "Переподключить", 11), Reconnect, false, "Отключиться и подключиться заново — помогает, когда Wi-Fi «подвис»").M(0, 0, 6, 4),
@@ -46,16 +47,15 @@ namespace NIsland.Pages
             left.VerticalAlignment = VerticalAlignment.Top;
             left.Width = 250;
 
-            var tabs = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var (key, name) in new[] { ("signal", "Сигнал"), ("nets", "Сети рядом"), ("devices", "Устройства") })
-            {
-                var k = key;
-                var rb = new RadioButton { Style = UI.St("Segment"), Content = name, GroupName = "wifitab" + GetHashCode(), IsChecked = key == _tab, FontSize = 11 };
-                rb.Checked += (_, __) => { _tab = k; ShowTab(); };
-                tabs.Children.Add(rb);
-            }
+            var tabs = UI.Tabs(new[] { ("signal", "Сигнал"), ("nets", "Сети рядом"), ("devices", "Устройства") }, _tab, k => { _tab = k; ShowTab(); });
 
             _graph.Stroke = new SolidColorBrush(Color.FromRgb(0x64, 0xD2, 0xFF));
+            _canvas.ToolTip = "Походи с ноутбуком — график покажет, где сигнал лучше";
+            _canvas.Background = Brushes.Transparent;
+            // уверенный приём, средний и слабый — по этим линиям видно, хватает ли сигнала
+            foreach (var y in new[] { 0.25, 0.5, 0.75 })
+                _canvas.Children.Add(new Border { Width = 2000, Height = 1, Background = UI.Hex("#14FFFFFF"), RenderTransform = new TranslateTransform(0, 70 * y) });
+            _canvas.Children.Add(_fill);
             _canvas.Children.Add(_graph);
             _canvas.SizeChanged += (_, __) => DrawGraph();
             var test = UI.Pill(UI.IconLabel("", "Проверить качество", 11), TestQuality, true, "20 пингов до роутера и до интернета — покажет, где проблема");
@@ -66,7 +66,7 @@ namespace NIsland.Pages
             _listView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed, Content = new StackPanel() };
 
             var right = UI.Grid(null, "a,*").Add(
-                UI.Rail(tabs, 28),
+                tabs,
                 new Grid().Add(_signalView, _listView).At(1, 0).M(0, 6, 0, 0));
             Content = UI.Grid("a,*").M(10, 0, 8, 2).Add(left, right.At(0, 1).M(16, 0, 0, 0));
             _t.Tick += async (_, __) => { try { await Sample(); } catch (Exception e) { Log.Info("wifi page: " + e.Message); } };
@@ -92,12 +92,12 @@ namespace NIsland.Pages
 
         public override void OnHidden() => _t.Stop();
 
-        /// <summary>Четыре столбика сигнала: горят по силе, остальные — еле видны.</summary>
+        /// <summary>Волны расходятся тем дальше и живее, чем лучше сигнал.</summary>
         void ShowBars(int signal, Color color)
         {
-            int n = signal <= 0 ? 0 : signal >= 75 ? 4 : signal >= 50 ? 3 : signal >= 25 ? 2 : 1;
-            var on = new SolidColorBrush(color);
-            for (int i = 0; i < 4; i++) ((Border)_bars.Children[i]).Background = i < n ? on : UI.Hex("#26FFFFFF");
+            _waves.Value = signal / 100.0;
+            _waves.Energy = signal <= 0 ? 0 : 0.15 + signal / 160.0;
+            _waves.Tint(color, Color.FromRgb((byte)(color.R * 0.55), (byte)(color.G * 0.72), (byte)(color.B * 0.85 + 38)));
         }
 
         async System.Threading.Tasks.Task Sample()
@@ -118,7 +118,7 @@ namespace NIsland.Pages
             _history.Add(_link.Rssi);
             if (_history.Count > 90) _history.RemoveAt(0);
             DrawGraph();
-            _graphLabel.Text = I18n.T("Сигнал за последние") + $" {_history.Count} " + I18n.T("с · походи с ноутбуком — график покажет, где лучше");
+            _graphLabel.Text = $"{_history.Min()}…{_history.Max()} dBm";
         }
 
         void DrawGraph()
@@ -126,7 +126,7 @@ namespace NIsland.Pages
             double w = _canvas.ActualWidth, h = _canvas.ActualHeight;
             if (w <= 0 || _history.Count == 0) return;
             var pts = new PointCollection();
-            int n = 90;
+            int n = Math.Max(20, _history.Count);   // первые секунды график не жмётся к правому краю
             for (int i = 0; i < _history.Count; i++)
             {
                 double x = w - (_history.Count - 1 - i) * (w / (n - 1));
@@ -134,6 +134,7 @@ namespace NIsland.Pages
                 pts.Add(new Point(x, h - 4 - v * (h - 8)));
             }
             _graph.Points = pts;
+            _fill.Points = new PointCollection(pts) { new(w, h), new(pts[0].X, h) };
         }
 
         void ShowTab()
