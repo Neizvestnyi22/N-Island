@@ -662,7 +662,6 @@ namespace NIsland.Core
         public bool IslandPinned { get => _islPin; set => Set(ref _islPin, value); } bool _islPin;
         public string LastSettingsSection { get => _lastSet; set => Set(ref _lastSet, value); } string _lastSet = "";
         public string LastCenterSection { get => _lastCen; set => Set(ref _lastCen, value); } string _lastCen = "";
-        public string WifiTab { get => _wifiTab; set => Set(ref _wifiTab, value); } string _wifiTab = "";
         /// <summary>Живое небо за погодой и живые элементы страниц (вода, циферблаты, шар) — рисует ядро на Rust.</summary>
         public bool LivePages { get => _livePages; set => Set(ref _livePages, value); } bool _livePages = true;
         /// <summary>Фон острова — небо за окном по прогнозу.</summary>
@@ -683,7 +682,6 @@ namespace NIsland.Core
         public bool UrlProtocol { get => _urlProto; set => Set(ref _urlProto, value); } bool _urlProto;
         public bool FollowFocusAssist { get => _focusAssist; set => Set(ref _focusAssist, value); } bool _focusAssist;
         public bool WindowsAccent { get => _winAccent; set => Set(ref _winAccent, value); } bool _winAccent;
-        public bool MediaKeysHud { get => _mkHud; set => Set(ref _mkHud, value); } bool _mkHud = true;
 
         // HUD
         public bool HudVolume { get => _hudVol; set => Set(ref _hudVol, value); } bool _hudVol = true;

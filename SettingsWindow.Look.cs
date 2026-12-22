@@ -278,6 +278,9 @@ namespace NIsland
         //  Переключатель из нескольких вариантов
         // ------------------------------------------------------------------
 
+        /// <summary>Какую настройку острова меняет элемент. Нет метки — элемент управляет самой Windows, и проверка (--selftest controls) его не трогает.</summary>
+        internal static readonly DependencyProperty BoundProperty = DependencyProperty.RegisterAttached("Bound", typeof(string), typeof(SettingsWindow));
+
         static UIElement Seg(string prop, params (object Value, string Label)[] opts)
         {
             var p = P(prop);
@@ -291,6 +294,7 @@ namespace NIsland
             {
                 var v = val;
                 var rb = new RadioButton { Style = UI.St(many ? "Segment" : "SegmentIn"), Content = label, GroupName = group, IsChecked = Equals(p.GetValue(S), v), Tag = v };
+                rb.SetValue(BoundProperty, prop);
                 if (many) { rb.Margin = new Thickness(0, 0, 4, 4); }
                 rb.Checked += (_, __) => { if (!Equals(p.GetValue(S), v)) p.SetValue(S, v); };
                 row.Children.Add(rb);
@@ -382,6 +386,7 @@ namespace NIsland
             label.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) Put((int)p.GetValue(Defaults)); e.Handled = true; };
             label.Cursor = Cursors.Hand;
             label.ToolTip = I18n.T("Колесо мыши — изменить, двойной щелчок — вернуть исходное");
+            label.SetValue(BoundProperty, prop);
             return Joined("\uE949", label, "\uE710", () => Change(-step), () => Change(step));
         }
 
@@ -392,6 +397,7 @@ namespace NIsland
             var bar = UI.Slider(max, glass: true);
             bar.Minimum = min; bar.Width = 168; bar.TickFrequency = step; bar.IsSnapToTickEnabled = true; bar.SmallChange = bar.LargeChange = step;
             bar.Value = (int)p.GetValue(S);
+            bar.SetValue(BoundProperty, prop);
             bool own = false;
             bar.ValueChanged += (_, __) => { if (!own) put((int)Math.Round(bar.Value)); };
             void Sync() { own = true; bar.Value = (int)p.GetValue(S); own = false; show(); }

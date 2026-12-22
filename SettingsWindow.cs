@@ -955,7 +955,7 @@ namespace NIsland
             void RenderOrder()
             {
                 order.Children.Clear();
-                var pages = App.Island.PageList();
+                var pages = App.Island?.PageList() ?? new();
                 for (int i = 0; i < pages.Count; i++)
                 {
                     int idx = i;

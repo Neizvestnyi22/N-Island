@@ -61,6 +61,8 @@ namespace NIsland.Core
                         App.Island.Expand(key, true);
                         await Task.Delay(1200);
                         Save(App.Island.Island, Colors.Transparent, Path.Combine(dir, "p-" + key + ".png"));
+                        var (all, dead) = Services.SelfTest.DeadButtons(App.Island.Island);
+                        File.AppendAllText(Path.Combine(dir, "buttons.txt"), $"{key}\t{all}\t{string.Join("; ", dead)}\n");
                         if (key == "media" && Env("NISLAND_SHOOT_MUSIC") != "" && App.Island.PageOf("media") is Pages.MediaPage player)
                             foreach (var tab in new[] { "played", "song", "sum" })
                             {

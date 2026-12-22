@@ -130,7 +130,7 @@ namespace NIsland.Services
             set
             {
                 var m = PowerModes.FirstOrDefault(x => x.Key == value);
-                if (m == null) return;
+                if (m == null || (SelfTest.Dry || Store.TestCopy)) return;
                 try { PowerSetActiveOverlayScheme(m.Id); } catch { }
             }
         }

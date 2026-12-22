@@ -352,6 +352,7 @@ namespace NIsland.Services
 
         public static string RunCmd(string exe, string args)
         {
+            if (SelfTest.Dry && args?.StartsWith("/set") == true) return "";
             try
             {
                 var psi = new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args)

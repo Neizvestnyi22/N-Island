@@ -475,6 +475,7 @@ namespace NIsland.Services
 
         static Task<int> RunAs(string exe, string args) => Task.Run(() =>
         {
+            if (SelfTest.Dry) return -1;
             try
             {
                 using var p = Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });

@@ -157,6 +157,7 @@ namespace NIsland.Services
 
         public static void SetGpu(string exe, string mode)
         {
+            if (SelfTest.Dry || Store.TestCopy) return;
             try
             {
                 using var k = Registry.CurrentUser.CreateSubKey(GpuKey);
@@ -174,6 +175,7 @@ namespace NIsland.Services
 
         public static void SetCompat(string exe, string flag, bool on)
         {
+            if (SelfTest.Dry || Store.TestCopy) return;
             try
             {
                 var flags = GetCompat(exe);

@@ -6654,6 +6654,7 @@
   "Яркость цветов под стеклом": "Brightness of colors under the glass",
   "Яркость этого экрана Windows не меняет (внешний монитор)": "Windows doesn't change this screen's brightness (external monitor)",
   "Яркость: /brightness 70": "Brightness: /brightness 70",
+  "Яркость: 30, 60, 100% по кругу": "Brightness: cycles 30, 60, 100%",
   "Ярлык запускает скрытую команду со скачиванием — классическая ловушка": "The shortcut runs a hidden download command — a classic trap",
   "Ярлык не открывает файл, а выполняет команды. Ярлыки из писем и архивов с такими командами — почти всегда вирус.": "The shortcut doesn't open a file but runs commands. Shortcuts from emails and archives with such commands are almost always a virus.",
   "Ярлык открывает": "The shortcut opens",

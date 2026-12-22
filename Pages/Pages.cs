@@ -256,7 +256,7 @@ namespace NIsland.Pages
             _volText.TextAlignment = _briText.TextAlignment = TextAlignment.Right;
             _volIcon = UI.IconBtn("", () => AudioService.I.ToggleMute(), 14, 28, "Без звука");
             var volRow = UI.Grid("a,*,a").Add(_volIcon, _vol.At(0, 1).M(6, 0, 6, 0), _volText.At(0, 2));
-            _briRow = UI.Grid("a,*,a").Add(UI.IconBtn("", null, 14, 28), _bri.At(0, 1).M(6, 0, 6, 0), _briText.At(0, 2));
+            _briRow = UI.Grid("a,*,a").Add(UI.IconBtn("", () => _bri.Value = _bri.Value < 29.5 ? 30 : _bri.Value < 59.5 ? 60 : _bri.Value < 99.5 ? 100 : 30, 14, 28, "Яркость: 30, 60, 100% по кругу"), _bri.At(0, 1).M(6, 0, 6, 0), _briText.At(0, 2));
             FrameworkElement Named(LiquidGauge g, string name) => UI.Col(g.HA(HorizontalAlignment.Center), UI.Text(name, 10, false, UI.Dim).HA(HorizontalAlignment.Center).M(0, 2, 0, 0)).M(0, 0, 22, 0);
             _batteryBox = Named(_battery, "Заряд");
             var gauges = UI.Row(Named(_cpu, "Процессор"), Named(_ram, "Память"), _batteryBox);

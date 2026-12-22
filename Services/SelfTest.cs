@@ -49,6 +49,7 @@ namespace NIsland.Services
                     "custom" => Task.Run(() => CustomTest(args[2])).GetAwaiter().GetResult(),
                     "mcp" => McpTest.Run(args[2]),
                     "fields" => FieldsTest(args[2]),
+                    "controls" => ControlsTest(args[2]),
                     "health" => Task.Run(() => HealthTest(args[2])).GetAwaiter().GetResult(),
                     "agents" => Task.Run(() => AgentsTest(args[2])).GetAwaiter().GetResult(),
                     "weather" => Task.Run(() => WeatherTest(args[2])).GetAwaiter().GetResult(),
