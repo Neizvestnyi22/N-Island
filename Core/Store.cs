@@ -513,20 +513,6 @@ namespace NIsland.Core
         public bool PgHub { get => _pgHub; set => Set(ref _pgHub, value); } bool _pgHub = true;
         public bool PgVpn { get => _pgVpn; set => Set(ref _pgVpn, value); } bool _pgVpn = true;
         public bool PgWifi { get => _pgWifi; set => Set(ref _pgWifi, value); } bool _pgWifi = true;
-        // связь с N-Island Launcher на телефоне (Services/PhoneSync.cs); выключена, пока человек сам не включит
-        public bool PhoneOn { get => _phoneOn; set => Set(ref _phoneOn, value); } bool _phoneOn;
-        public bool PhoneNotif { get => _phoneNotif; set => Set(ref _phoneNotif, value); } bool _phoneNotif = true;
-        public bool PhoneCalls { get => _phoneCalls; set => Set(ref _phoneCalls, value); } bool _phoneCalls = true;
-        public bool PhoneMedia { get => _phoneMedia; set => Set(ref _phoneMedia, value); } bool _phoneMedia = true;
-        public bool PhoneVolume { get => _phoneVolume; set => Set(ref _phoneVolume, value); } bool _phoneVolume = true;
-        public bool PhoneInput { get => _phoneInput; set => Set(ref _phoneInput, value); } bool _phoneInput = true;
-        public bool PhoneLock { get => _phoneLock; set => Set(ref _phoneLock, value); } bool _phoneLock = true;
-        public bool PhonePower { get => _phonePower; set => Set(ref _phonePower, value); } bool _phonePower = true;
-        public bool PhoneOpen { get => _phoneOpen; set => Set(ref _phoneOpen, value); } bool _phoneOpen = true;
-        public bool PhoneFind { get => _phoneFind; set => Set(ref _phoneFind, value); } bool _phoneFind = true;
-        public bool PhoneClip { get => _phoneClip; set => Set(ref _phoneClip, value); } bool _phoneClip = true;
-        public bool PhoneScreen { get => _phoneScreen; set => Set(ref _phoneScreen, value); } bool _phoneScreen = true;
-        public bool PhoneFiles { get => _phoneFiles; set => Set(ref _phoneFiles, value); } bool _phoneFiles = true;
         /// <summary>Всплывашка, когда VPN включается или выключается (в любой программе).</summary>
         public bool VpnNotify { get => _vpnNotify; set => Set(ref _vpnNotify, value); } bool _vpnNotify = true;
         /// <summary>Замочек в свёрнутом острове, пока включён VPN.</summary>

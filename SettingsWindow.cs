@@ -87,7 +87,6 @@ namespace NIsland
                 new("shelf", "Полка", "", "#FFB800", Shelf),
                 new("sounds", "Звуки", "\uEA8F", "#FF9F0A", SoundsSec),
                 new("hub", "Интеграции", "", "#32ADE6", HubSec),
-                new("phone", "Телефон", "\uE8EA", "#30D158", PhoneSec),
                 new("vpn", "VPN", "", "#30B0C7", VpnSec),
                 new("spotlight", "Быстрый поиск", "", "#AF52DE", SpotlightSec),
                 new("dedupe", "Без дублей", "", "#FF9500", DedupeSec),
