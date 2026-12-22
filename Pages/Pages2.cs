@@ -150,6 +150,7 @@ namespace NIsland.Pages
             _in.Template = Ago.PlainBox();
             _in.SelectionBrush = UI.Res("AccentBrush");
             _dir.Foreground = UI.Dim;
+            _out.Own();
             _in.TextChanged += (_, __) => { _debounce.Stop(); _debounce.Start(); };
             _debounce.Tick += (_, __) => { _debounce.Stop(); Run(); };
 
@@ -201,8 +202,8 @@ namespace NIsland.Pages
         async void Run()
         {
             var text = _in.Text;
-            if (string.IsNullOrWhiteSpace(text)) { _out.Text = ""; return; }
-            int id = ++_req;
+            int id = ++_req;   // и для пустого поля: перевод стёртого текста не должен появиться потом
+            if (string.IsNullOrWhiteSpace(text)) { _out.Text = ""; _from = null; _dir.Text = "Пиши или вставь текст — переведу автоматически. Язык оригинала определяется сам."; return; }
             _dir.Text = "Перевожу…";
             try
             {
@@ -257,6 +258,7 @@ namespace NIsland.Pages
 
         string _money;
         int _moneyReq;
+        bool _moneyFail;
 
         async void Hint()
         {
@@ -264,14 +266,15 @@ namespace NIsland.Pages
             var calc = Calc.TryEval(t);
             var cur = calc == null ? Currency.Parse(t) : null;
             _money = null;
+            _moneyFail = false;
+            int id = ++_moneyReq;   // курс для прежнего текста уже не нужен
             _hint.Text = t == "" ? "Пример, валюта («100 usd»), сайт или поиск. Правый клик по значку — убрать"
                 : calc != null ? $"= {calc}   (Enter — скопировать)"
                 : cur != null ? "Считаю по курсу…"
-                : LooksLikeUrl(t) ? "Enter — открыть сайт"
+                : Fields.Web(t) != null ? "Enter — открыть сайт"
                 : $"Enter — искать в {(S.SearchEngine == "yandex" ? "Яндексе" : S.SearchEngine == "bing" ? "Bing" : "Google")}";
             if (cur is { } c)
             {
-                int id = ++_moneyReq;
                 var v = await Currency.Convert(c.Amount, c.From, c.To);
                 if (id != _moneyReq) return;
                 if (v is double val)
@@ -279,11 +282,9 @@ namespace NIsland.Pages
                     _money = Currency.Fmt(val, c.To);
                     _hint.Text = $"{Currency.Fmt(c.Amount, c.From)} ≈ {_money}   (Enter — скопировать, курс open.er-api.com)";
                 }
-                else _hint.Text = "Не удалось получить курс — проверь интернет";
+                else { _moneyFail = true; _hint.Text = "Не удалось получить курс — проверь интернет. Enter — искать в интернете"; }
             }
         }
-
-        static bool LooksLikeUrl(string t) => !t.Contains(' ') && (t.StartsWith("http") || System.Text.RegularExpressions.Regex.IsMatch(t, @"^[\w\-]+(\.[\w\-]+)+(/.*)?$"));
 
         void Go()
         {
@@ -292,9 +293,8 @@ namespace NIsland.Pages
             var calc = Calc.TryEval(t);
             if (calc != null) { ClipboardService.I.CopyBack(calc); App.Island.Toast("", "Результат скопирован", calc); return; }
             if (_money != null) { ClipboardService.I.CopyBack(_money); App.Island.Toast("", "Сумма скопирована", _money); return; }
-            if (Currency.Parse(t) != null) return; // курс ещё грузится
-            string url = LooksLikeUrl(t) ? (t.StartsWith("http") ? t : "https://" + t)
-                : S.SearchEngine switch
+            if (Currency.Parse(t) != null && !_moneyFail) return; // курс ещё грузится
+            string url = Fields.Web(t) ?? S.SearchEngine switch
                 {
                     "yandex" => "https://yandex.ru/search/?text=",
                     "bing" => "https://www.bing.com/search?q=",

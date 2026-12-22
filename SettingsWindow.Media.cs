@@ -203,8 +203,8 @@ namespace NIsland
                 b.Click += (_, __) => { preview.Palette = k; S.VizPalette = k; foreach (Button x in pal.Children) x.Style = UI.St((string)x.Tag == k ? "AccentPill" : "PillButton"); };
                 pal.Children.Add(b);
             }
-            var colA = Field(S.VizColorA, 110, v => { S.VizColorA = v.Trim(); }, "#FF2D95");
-            var colB = Field(S.VizColorB, 110, v => { S.VizColorB = v.Trim(); }, "#00E5FF");
+            var colA = Checked(nameof(Settings.VizColorA), 110, Fields.Hex, "#FF2D95");
+            var colB = Checked(nameof(Settings.VizColorB), 110, Fields.Hex, "#00E5FF");
             Mark();
             var hint = AudioCapture.I.Error;
             string Pct(int v) => v + "%";

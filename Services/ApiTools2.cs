@@ -7,7 +7,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Xml.Linq;
 using NIsland.Core;
 
 namespace NIsland.Services
@@ -18,36 +17,25 @@ namespace NIsland.Services
         static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        static ApiTools2() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("NIsland/1.4 (Windows)");
+        static ApiTools2() => Http.DefaultRequestHeaders.UserAgent.ParseAdd($"NIsland/{AppInfo.Version} (+https://github.com/Neizvestnyi22/N-Island)");
 
         // ---------- сеть ----------
         public static async Task<string> IpInfo(string ip)
         {
             if (string.IsNullOrWhiteSpace(ip)) return "Введи IP-адрес или домен в поле сверху";
-            using var doc = JsonDocument.Parse(await Http.GetStringAsync("https://ipwho.is/" + Uri.EscapeDataString(ip.Trim()) + "?lang=ru"));
-            var r = doc.RootElement;
-            if (r.TryGetProperty("success", out var ok) && !ok.GetBoolean()) return "Не удалось: " + (r.TryGetProperty("message", out var m) ? m.GetString() : "неизвестный адрес");
-            string S(string k) => r.TryGetProperty(k, out var v) ? v.ToString() : "";
-            string isp = r.TryGetProperty("connection", out var c) && c.TryGetProperty("isp", out var i) ? i.GetString() : "";
-            return $"{S("ip")} · {S("city")}, {S("region")}, {S("country")} · провайдер {isp} · тип {S("type")}";
+            if (!Osint.LooksLikeHost(ip)) return "Это не похоже на IP-адрес или домен — например, 8.8.8.8 или example.com";
+            return string.Join("\n", (await Osint.Ip(ip)).Select(r => I18n.T(r.K) + ": " + I18n.T(r.V)));
         }
 
         /// <summary>DNS-записи через Cloudflare DNS-over-HTTPS.</summary>
         public static async Task<string> Dns(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return "Введи домен, например example.com";
-            name = name.Trim().Replace("https://", "").Replace("http://", "").Split('/')[0];
-            var parts = new List<string>();
-            foreach (var type in new[] { "A", "AAAA", "MX", "NS" })
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Get, $"https://cloudflare-dns.com/dns-query?name={Uri.EscapeDataString(name)}&type={type}");
-                req.Headers.Accept.ParseAdd("application/dns-json");
-                using var res = await Http.SendAsync(req);
-                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-                if (!doc.RootElement.TryGetProperty("Answer", out var ans)) continue;
-                var vals = ans.EnumerateArray().Select(a => a.GetProperty("data").GetString()).Take(4).ToList();
-                if (vals.Count > 0) parts.Add($"{type}: {string.Join(", ", vals)}");
-            }
+            if (!Osint.LooksLikeHost(name)) return "Это не похоже на домен — например, example.com";
+            name = Osint.HostOf(name);
+            var types = new[] { "A", "AAAA", "CNAME", "MX", "NS" };
+            var got = await Task.WhenAll(types.Select(t => Osint.DnsQuery(name, t)));
+            var parts = types.Zip(got, (t, g) => (t, g.Data)).Where(x => x.Data.Count > 0).Select(x => $"{x.t}: {string.Join(", ", x.Data.Take(4))}").ToList();
             return parts.Count == 0 ? $"{name}: записей не найдено" : $"{name}\n" + string.Join("\n", parts);
         }
 
@@ -66,26 +54,38 @@ namespace NIsland.Services
 
         public static async Task<string> News()
         {
-            var url = string.IsNullOrWhiteSpace(Store.Settings.NewsFeed) ? "https://lenta.ru/rss/news" : Store.Settings.NewsFeed.Trim();
-            var x = XDocument.Parse(await Http.GetStringAsync(url));
-            var items = x.Descendants().Where(e => e.Name.LocalName is "item" or "entry").Take(6)
-                .Select(e => "• " + e.Elements().FirstOrDefault(t => t.Name.LocalName == "title")?.Value.Trim()).ToList();
+            var items = Rss.Parse(await Http.GetByteArrayAsync(NewsUrl)).Take(6).Select(e => "• " + e.Title).ToList();
             return items.Count == 0 ? "Лента пуста — проверь адрес RSS в настройках" : string.Join("\n", items);
+        }
+
+        /// <summary>Своя лента из настроек, а если её нет — новости на языке приложения.</summary>
+        static string NewsUrl
+        {
+            get
+            {
+                var own = (Store.Settings.NewsFeed ?? "").Trim();
+                if (own != "") return own.Contains("://") ? own : "https://" + own;
+                return I18n.Current switch { "ru" => "https://lenta.ru/rss/news", "uk" => "https://www.pravda.com.ua/rss/view_news/", _ => "https://feeds.bbci.co.uk/news/world/rss.xml" };
+            }
         }
 
         public static async Task<string> Fact()
         {
             using var doc = JsonDocument.Parse(await Http.GetStringAsync("https://uselessfacts.jsph.pl/api/v2/facts/random?language=en"));
             var en = doc.RootElement.GetProperty("text").GetString();
-            try { var (ru, _) = await TranslateService.Raw(en, "ru"); return "🤓 " + ru; }
-            catch { return "🤓 " + en; }
+            if (I18n.Current == "en") return "🤓 " + en;
+            try { var (own, _) = await TranslateService.Raw(en, I18n.Current); return "🤓 " + own; }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException) { return "🤓 " + en; }
         }
 
         public static async Task<string> Dictionary(string word)
         {
             if (string.IsNullOrWhiteSpace(word)) return "Введи английское слово";
-            using var doc = JsonDocument.Parse(await Http.GetStringAsync("https://api.dictionaryapi.dev/api/v2/entries/en/" + Uri.EscapeDataString(word.Trim().ToLowerInvariant())));
-            if (doc.RootElement.ValueKind != JsonValueKind.Array) return "Слово не найдено";
+            using var res = await Http.GetAsync("https://api.dictionaryapi.dev/api/v2/entries/en/" + Uri.EscapeDataString(word.Trim().ToLowerInvariant()));
+            if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return "Слово не найдено";
+            res.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) return "Слово не найдено";
             var e = doc.RootElement[0];
             var phon = e.TryGetProperty("phonetic", out var p) ? p.GetString() : "";
             var sb = new StringBuilder($"{e.GetProperty("word").GetString()} {phon}\n");
@@ -135,7 +135,7 @@ namespace NIsland.Services
         {
             if (string.IsNullOrEmpty(t)) return "Введи текст или скопируй его";
             var title = CultureInfo.CurrentCulture.TextInfo.ToTitleCase(t.ToLower());
-            var sentence = t.Length > 0 ? char.ToUpper(t[0]) + t[1..].ToLower() : t;
+            var sentence = Regex.Replace(t.ToLower(), @"(^|[.!?…]\s+|\n\s*)(\p{Ll})", m => m.Groups[1].Value + m.Groups[2].Value.ToUpper());
             return $"ВЕРХНИЙ: {t.ToUpper()}\nнижний: {t.ToLower()}\nКаждое Слово: {title}\nКак в предложении: {sentence}";
         }
 
@@ -204,6 +204,10 @@ namespace NIsland.Services
         // ---------- конвертеры ----------
         static readonly Dictionary<string, (string Kind, double Factor)> Units = new(StringComparer.OrdinalIgnoreCase)
         {
+            ["dm"] = ("len", 0.1), ["дм"] = ("len", 0.1), ["nmi"] = ("len", 1852), ["mg"] = ("mass", 0.000001), ["мг"] = ("mass", 0.000001), ["ц"] = ("mass", 100),
+            ["km/h"] = ("speed", 1 / 3.6), ["kph"] = ("speed", 1 / 3.6), ["m/s"] = ("speed", 1), ["миль/ч"] = ("speed", 0.44704), ["узла"] = ("speed", 0.514444), ["узлов"] = ("speed", 0.514444), ["kn"] = ("speed", 0.514444),
+            ["sec"] = ("time", 1), ["сек"] = ("time", 1), ["min"] = ("time", 60), ["мин"] = ("time", 60), ["h"] = ("time", 3600), ["ч"] = ("time", 3600), ["day"] = ("time", 86400), ["days"] = ("time", 86400), ["дней"] = ("time", 86400), ["дня"] = ("time", 86400), ["день"] = ("time", 86400),
+            ["kw"] = ("power", 1000), ["квт"] = ("power", 1000), ["w"] = ("power", 1), ["вт"] = ("power", 1), ["hp"] = ("power", 735.49875), ["лс"] = ("power", 735.49875), ["л.с."] = ("power", 735.49875),
             ["mm"] = ("len", 0.001), ["мм"] = ("len", 0.001), ["cm"] = ("len", 0.01), ["см"] = ("len", 0.01), ["m"] = ("len", 1), ["м"] = ("len", 1),
             ["km"] = ("len", 1000), ["км"] = ("len", 1000), ["in"] = ("len", 0.0254), ["дюйм"] = ("len", 0.0254), ["дюймы"] = ("len", 0.0254), ["дюймов"] = ("len", 0.0254),
             ["ft"] = ("len", 0.3048), ["фут"] = ("len", 0.3048), ["футы"] = ("len", 0.3048), ["футов"] = ("len", 0.3048), ["yd"] = ("len", 0.9144), ["ярд"] = ("len", 0.9144),
@@ -220,9 +224,8 @@ namespace NIsland.Services
 
         public static string ConvertUnits(string q)
         {
-            var m = Regex.Match(q ?? "", @"^\s*(-?[\d.,]+)\s*([^\d\s]+)\s+(?:в|in|to|->|=)\s+([^\d\s]+)\s*$", RegexOptions.IgnoreCase);
-            if (!m.Success) return "Формат: «10 km в mi», «5 кг в фунты», «100 c в f», «2 гб в мб»";
-            double v = double.Parse(m.Groups[1].Value.Replace(',', '.'), Inv);
+            var m = Regex.Match(q ?? "", @"^\s*(-?\d[\d\s.,]*?)\s*([^\d\s]+)\s+(?:в|у|in|to|->|→|=)\s+([^\d\s]+)\s*$", RegexOptions.IgnoreCase);
+            if (!m.Success || CustomHub.Number(m.Groups[1].Value) is not { } v) return "Формат: «10 km в mi», «5 кг в фунты», «100 c в f», «2 гб в мб»";
             if (!Units.TryGetValue(m.Groups[2].Value, out var from) || !Units.TryGetValue(m.Groups[3].Value, out var to)) return "Не знаю таких единиц";
             if (from.Kind != to.Kind) return "Эти единицы нельзя перевести друг в друга";
             double res;
@@ -232,7 +235,14 @@ namespace NIsland.Services
                 res = to.Factor switch { 0 => c, 1 => c * 9 / 5 + 32, _ => c + 273.15 };
             }
             else res = v * from.Factor / to.Factor;
-            return $"{v.ToString("G6", Fmt.Ru)} {m.Groups[2].Value} = {Math.Round(res, 6).ToString("G8", Fmt.Ru)} {m.Groups[3].Value}";
+            // не больше восьми значащих цифр и без записи вида 2,1E+09
+            static string Show(double x)
+            {
+                if (x == 0) return "0";
+                int digits = Math.Clamp(7 - (int)Math.Floor(Math.Log10(Math.Abs(x))), 0, 15);
+                return Math.Round(x, digits).ToString("#,0." + new string('#', Math.Max(1, digits)), Fmt.Ru);
+            }
+            return $"{Show(v)} {m.Groups[2].Value} = {Show(res)} {m.Groups[3].Value}";
         }
 
         public static string Unix(string q)
@@ -241,7 +251,10 @@ namespace NIsland.Services
             if (q == "") return $"Сейчас: {DateTimeOffset.UtcNow.ToUnixTimeSeconds()} (Unix, секунды)";
             if (long.TryParse(q, out var n))
             {
-                var d = n > 100000000000 ? DateTimeOffset.FromUnixTimeMilliseconds(n) : DateTimeOffset.FromUnixTimeSeconds(n);
+                // секунды, миллисекунды или микросекунды — по числу цифр
+                long abs = n == long.MinValue ? long.MaxValue : Math.Abs(n);
+                if (abs > 253402300799999999) return "Такой даты нет — слишком большое число";
+                var d = abs > 100000000000000 ? DateTimeOffset.FromUnixTimeMilliseconds(n / 1000) : abs > 100000000000 ? DateTimeOffset.FromUnixTimeMilliseconds(n) : DateTimeOffset.UnixEpoch.AddSeconds(n < -62135596800 ? -62135596800 : n);
                 return $"{n} → {d.ToLocalTime():dd.MM.yyyy HH:mm:ss} (у тебя) · {d.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC";
             }
             if (DateTime.TryParse(q, Fmt.Ru, DateTimeStyles.AssumeLocal, out var dt) || DateTime.TryParse(q, Inv, DateTimeStyles.AssumeLocal, out dt))
@@ -260,9 +273,15 @@ namespace NIsland.Services
                 if (h.Length == 3) h = string.Concat(h.Select(c => $"{c}{c}"));
                 r = Convert.ToInt32(h[..2], 16); g = Convert.ToInt32(h[2..4], 16); b = Convert.ToInt32(h[4..], 16);
             }
+            else if (Regex.Match(q, @"^hsla?\(?\s*(\d{1,3})[°\s,]+(\d{1,3})%?[\s,]+(\d{1,3})%?", RegexOptions.IgnoreCase) is { Success: true } hsl)
+            {
+                double hd = int.Parse(hsl.Groups[1].Value) % 360, sd = Math.Min(100, int.Parse(hsl.Groups[2].Value)) / 100.0, ld = Math.Min(100, int.Parse(hsl.Groups[3].Value)) / 100.0;
+                int Ch(double k) { k = (k + hd / 30) % 12; return (int)Math.Round(255 * (ld - sd * Math.Min(ld, 1 - ld) * Math.Max(-1, Math.Min(Math.Min(k - 3, 9 - k), 1)))); }
+                (r, g, b) = (Ch(0), Ch(8), Ch(4));
+            }
             else
             {
-                var nums = Regex.Matches(q, @"\d{1,3}").Select(x => int.Parse(x.Value)).ToList();
+                var nums = Regex.Matches(q, @"(?<!\d)\d{1,3}(?!\d)").Select(x => int.Parse(x.Value)).ToList();
                 if (nums.Count < 3) return "Введи цвет: #FF8800, FF8800 или 255, 136, 0";
                 (r, g, b) = (Math.Min(255, nums[0]), Math.Min(255, nums[1]), Math.Min(255, nums[2]));
             }
@@ -270,7 +289,7 @@ namespace NIsland.Services
             double l = (max + min) / 2, s = max == min ? 0 : l > 0.5 ? (max - min) / (2 - max - min) : (max - min) / (max + min), hh = 0;
             if (max != min)
                 hh = max == rf ? (gf - bf) / (max - min) + (gf < bf ? 6 : 0) : max == gf ? (bf - rf) / (max - min) + 2 : (rf - gf) / (max - min) + 4;
-            return $"HEX #{r:X2}{g:X2}{b:X2} · RGB {r}, {g}, {b} · HSL {hh * 60:0}°, {s * 100:0}%, {l * 100:0}%";
+            return $"HEX #{r:X2}{g:X2}{b:X2} · RGB {r}, {g}, {b} · HSL {Math.Round(hh * 60) % 360:0}°, {s * 100:0}%, {l * 100:0}%";
         }
     }
 }

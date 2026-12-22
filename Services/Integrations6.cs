@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -29,7 +30,7 @@ namespace NIsland.Services
         };
         public override int PollSeconds => 900;
 
-        static readonly XNamespace A = "http://www.w3.org/2005/Atom", Yt = "http://www.youtube.com/xml/schemas/2015";
+        static readonly XNamespace A = "http://www.w3.org/2005/Atom";
 
         /// <summary>«@имя», ссылка или готовый идентификатор → идентификатор канала. Найденное запоминается.</summary>
         async Task<string> ChannelId(string raw)
@@ -41,7 +42,13 @@ namespace NIsland.Services
             if (!Regex.IsMatch(name, @"^[\w.\-·]{2,60}$")) throw new InvalidOperationException("Не похоже на канал YouTube");
             var key = "id:" + name.ToLowerInvariant();
             if (St(key) is { Length: > 0 } known) return known;
-            var page = await Http.GetStringAsync("https://www.youtube.com/@" + Esc(name));
+            // в Европе вместо канала сначала открывается вопрос о cookie — этот заголовок отвечает «только необходимые»
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://www.youtube.com/@" + Esc(name));
+            req.Headers.TryAddWithoutValidation("Cookie", "SOCS=CAI");
+            using var resp = await Http.SendAsync(req);
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) throw new InvalidOperationException("Канал не найден");
+            resp.EnsureSuccessStatusCode();
+            var page = await resp.Content.ReadAsStringAsync();
             m = Regex.Match(page, "\"externalId\":\"(UC[\\w-]{22})\"");
             if (!m.Success) m = Regex.Match(page, @"youtube\.com/channel/(UC[\w-]{22})");
             if (!m.Success) throw new InvalidOperationException("Канал не найден");
@@ -52,39 +59,42 @@ namespace NIsland.Services
         public override async Task Poll()
         {
             var rows = new List<(DateTime At, HubRow Row)>();
-            int good = 0;
-            string lastError = null;
-            foreach (var raw in Lines("channels").Take(25))
+            using var gate = new System.Threading.SemaphoreSlim(4);
+            var got = await Task.WhenAll(Lines("channels").Distinct().Take(25).Select(async raw =>
             {
-                try
-                {
-                    var id = await ChannelId(raw);
-                    var x = XDocument.Parse(await Http.GetStringAsync("https://www.youtube.com/feeds/videos.xml?channel_id=" + id));
-                    good++;
-                    var channel = x.Root?.Element(A + "title")?.Value ?? raw;
-                    var list = x.Root.Elements(A + "entry").Select(e => (
-                        Id: (string)e.Element(Yt + "videoId"), Title: (string)e.Element(A + "title") ?? "",
-                        Url: (string)e.Elements(A + "link").FirstOrDefault()?.Attribute("href") ?? "",
-                        At: DateTime.TryParse((string)e.Element(A + "published"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.MinValue))
-                        .Where(v => v.Url.StartsWith("https://www.youtube.com/", StringComparison.Ordinal) && (Flag("shorts") || !v.Url.Contains("/shorts/")))
-                        .OrderByDescending(v => v.At).ToList();
-                    var stamp = "last:" + id;
-                    var before = long.TryParse(St(stamp), out var t) ? t : 0;
-                    if (before > 0)
-                        foreach (var v in list.Where(v => v.At.Ticks > before).OrderBy(v => v.At).TakeLast(2))
-                            Notify(channel, v.Title, v.Url);
-                    if (list.Count > 0 && list[0].At.Ticks > before) SetSt(stamp, list[0].At.Ticks.ToString());
-                    rows.AddRange(list.Take(4).Select(v => (v.At, new HubRow { Title = v.Title, Sub = channel + " · " + v.At.ToString("d MMM, HH:mm", Fmt.Ru), Url = v.Url })));
-                }
-                catch (Exception e)
-                {
-                    lastError = Integrations.Reason(e);
-                    rows.Add((DateTime.MinValue, new HubRow { Title = raw, Sub = "Ошибка: " + lastError }));
-                }
+                await gate.WaitAsync();
+                try { return (Raw: raw, Feed: await Feed(raw), Error: (string)null); }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidOperationException or System.Xml.XmlException) { return (Raw: raw, Feed: default, Error: Integrations.Reason(e)); }
+                finally { gate.Release(); }
+            }));
+            int good = got.Count(g => g.Error == null);
+            if (good == 0 && got.Length > 0) throw new InvalidOperationException(got[0].Error);
+            foreach (var (raw, feed, error) in got)
+            {
+                if (error != null) { rows.Add((DateTime.MinValue, new HubRow { Title = raw, Sub = T("Ошибка: ") + T(error) })); continue; }
+                // время храним по Гринвичу: при переводе часов старое видео не станет «новым»
+                var stamp = "utc:" + feed.Id;
+                var before = long.TryParse(St(stamp), out var t) ? t : 0;
+                if (before > 0)
+                    foreach (var v in feed.Videos.Where(v => v.At.Ticks > before).OrderBy(v => v.At).TakeLast(2)) Notify(feed.Channel, v.Title, v.Url);
+                if (feed.Videos.Count > 0 && feed.Videos[0].At.Ticks > before) SetSt(stamp, feed.Videos[0].At.Ticks.ToString());
+                SetSt("last:" + feed.Id, null);
+                rows.AddRange(feed.Videos.Take(4).Select(v => (v.At, new HubRow { Title = v.Title, Sub = feed.Channel + " · " + v.At.ToLocalTime().ToString("d MMM, HH:mm", Fmt.Ru), Url = v.Url })));
             }
-            if (good == 0 && lastError != null) throw new InvalidOperationException(lastError);
             Rows = rows.OrderByDescending(r => r.At).Take(20).Select(r => r.Row).ToList();
             Status = $"Каналов: {good}";
+        }
+
+        async Task<(string Id, string Channel, List<(string Title, string Url, DateTime At)> Videos)> Feed(string raw)
+        {
+            var id = await ChannelId(raw);
+            var x = XDocument.Parse(await Http.GetStringAsync("https://www.youtube.com/feeds/videos.xml?channel_id=" + id));
+            var list = x.Root.Elements(A + "entry").Select(e => (
+                Title: (string)e.Element(A + "title") ?? "", Url: (string)e.Elements(A + "link").FirstOrDefault()?.Attribute("href") ?? "",
+                At: DateTime.TryParse((string)e.Element(A + "published"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var d) ? d : DateTime.MinValue))
+                .Where(v => v.Url.StartsWith("https://www.youtube.com/", StringComparison.Ordinal) && (Flag("shorts") || !v.Url.Contains("/shorts/")))
+                .OrderByDescending(v => v.At).ToList();
+            return (id, x.Root.Element(A + "title")?.Value ?? raw, list);
         }
     }
 
@@ -111,7 +121,13 @@ namespace NIsland.Services
         public override async Task Poll()
         {
             if ((DateTime.Now - _loaded).TotalMinutes >= 20 || _list.Count == 0)
-            {
+                try { await Load(); }
+                catch (Exception e) when (_list.Count > 0 && e is HttpRequestException or OperationCanceledException or JsonException) { _loaded = DateTime.Now.AddMinutes(-10); }   // нет связи — напоминаем по тому, что уже знаем
+            Show();
+        }
+
+        async Task Load()
+        {
                 using var doc = await Integrations.GetJson("https://ll.thespacedevs.com/2.3.0/launches/upcoming/?limit=20&mode=normal");
                 var list = new List<(string, string, string, string, string, DateTime, bool)>();
                 foreach (var l in doc.RootElement.GetProperty("results").EnumerateArray())
@@ -125,12 +141,15 @@ namespace NIsland.Services
                 }
                 _list = list;
                 _loaded = DateTime.Now;
-            }
+        }
+
+        void Show()
+        {
             var only = Lines("only").ToList();
             var items = _list.Where(x => x.At > DateTime.Now.AddMinutes(-30) && x.State is not ("Success" or "Failure" or "Partial Failure"))
                              .Where(x => only.Count == 0 || only.Any(o => (x.Name + " " + x.Company + " " + x.Where).Contains(o, StringComparison.OrdinalIgnoreCase)))
                              .OrderBy(x => x.At).Take(12).ToList();
-            int before = int.TryParse(V("before"), out var b) ? Math.Clamp(b, 0, 600) : 15;
+            int before = (int)Math.Clamp(Integrations.Num(V("before"), 15), 0, 600);
             var told = (St("told") ?? "").Split(',').Where(x => x != "").ToList();
             foreach (var x in items.Where(x => x.Exact && before > 0))
             {
@@ -143,7 +162,7 @@ namespace NIsland.Services
             Rows = items.Select(x => new HubRow
             {
                 Title = x.Name.Replace(" | ", " — "),
-                Sub = string.Join(" · ", new[] { x.Exact ? x.At.ToString("d MMM, HH:mm", Fmt.Ru) : x.At.ToString("d MMM", Fmt.Ru) + ", время уточняется", x.Where }.Where(s => s != "")),
+                Sub = string.Join(" · ", new[] { x.Exact ? x.At.ToString("d MMM, HH:mm", Fmt.Ru) : x.At.ToString("d MMM", Fmt.Ru) + ", " + T("время уточняется"), x.Where }.Where(s => s != "")),
                 Url = "https://spacelaunchnow.me/launch/" + x.Id,
             }).ToList();
             Status = items.Count == 0 ? "Пусков не найдено" : "Ближайший: " + items[0].At.ToString("d MMM, HH:mm", Fmt.Ru);
@@ -161,8 +180,9 @@ namespace NIsland.Services
         public override HubField[] Fields => new[] { new HubField("before", "Напомнить за, минут", "30; 0 — не напоминать", Required: false, Default: "30") };
         public override int PollSeconds => 300;
 
-        readonly List<(string Race, string Kind, DateTime At, string Url)> _sessions = new();
+        List<(string Race, string Kind, DateTime At, string Url)> _sessions = new();
         List<HubRow> _table = new();
+        HubRow _last;
         DateTime _loaded;
 
         static readonly (string Json, string Name)[] Kinds =
@@ -176,16 +196,34 @@ namespace NIsland.Services
 
         async Task Load()
         {
-            _sessions.Clear();
+            var sessions = new List<(string Race, string Kind, DateTime At, string Url)>();
             // зимой новый сезон уже открыт, но календарь ещё пуст — это не ошибка
             using (var doc = await Integrations.GetJson("https://api.jolpi.ca/ergast/f1/current.json?limit=40"))
                 foreach (var r in doc.RootElement.GetProperty("MRData").GetProperty("RaceTable").GetProperty("Races").EnumerateArray())
                 {
                     string name = Integrations.S(r, "raceName"), url = Integrations.S(r, "url");
                     foreach (var (json, kind) in Kinds)
-                        if (r.TryGetProperty(json, out var s) && When(s) is { } at) _sessions.Add((name, kind, at, url));
-                    if (When(r) is { } race) _sessions.Add((name, "гонка", race, url));
+                        if (r.TryGetProperty(json, out var s) && When(s) is { } at) sessions.Add((name, kind, at, url));
+                    if (When(r) is { } race) sessions.Add((name, "гонка", race, url));
                 }
+            _sessions = sessions;
+            _loaded = DateTime.Now;
+            // таблица и итоги — дополнение: не ответили — календарь и напоминания всё равно работают
+            try { await LoadTable(); }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException) { _loaded = DateTime.Now.AddHours(-5); }
+        }
+
+        async Task LoadTable()
+        {
+            using (var doc = await Integrations.GetJson("https://api.jolpi.ca/ergast/f1/current/last/results.json?limit=3"))
+            {
+                var races = doc.RootElement.GetProperty("MRData").GetProperty("RaceTable").GetProperty("Races");
+                _last = races.GetArrayLength() == 0 ? null : new HubRow
+                {
+                    Title = T("Последняя гонка") + ": " + Integrations.S(races[0], "raceName"), Url = Integrations.S(races[0], "url"),
+                    Sub = string.Join(" · ", races[0].GetProperty("Results").EnumerateArray().Take(3).Select(x => Integrations.S(x, "position") + ". " + Integrations.S(x.GetProperty("Driver"), "familyName"))),
+                };
+            }
             using (var doc = await Integrations.GetJson("https://api.jolpi.ca/ergast/f1/current/driverStandings.json?limit=5"))
             {
                 var lists = doc.RootElement.GetProperty("MRData").GetProperty("StandingsTable").GetProperty("StandingsLists");
@@ -193,17 +231,18 @@ namespace NIsland.Services
                 {
                     var p = d.GetProperty("Driver");
                     var team = d.TryGetProperty("Constructors", out var c) && c.GetArrayLength() > 0 ? Integrations.S(c[c.GetArrayLength() - 1], "name") : "";
-                    return new HubRow { Title = $"{Integrations.S(d, "position")}. {Integrations.S(p, "givenName")} {Integrations.S(p, "familyName")}", Sub = $"{Integrations.S(d, "points")} очк. · побед: {Integrations.S(d, "wins")} · {team}", Url = Integrations.S(p, "url") };
+                    return new HubRow { Title = $"{Integrations.S(d, "position")}. {Integrations.S(p, "givenName")} {Integrations.S(p, "familyName")}", Sub = $"{Integrations.S(d, "points")} {T("очк.")} · {T("побед")}: {Integrations.S(d, "wins")} · {team}", Url = Integrations.S(p, "url") };
                 }).ToList();
             }
-            _loaded = DateTime.Now;
         }
 
         public override async Task Poll()
         {
-            if ((DateTime.Now - _loaded).TotalHours >= 6) await Load();
+            if ((DateTime.Now - _loaded).TotalHours >= 6)
+                try { await Load(); }
+                catch (Exception e) when (_sessions.Count > 0 && e is HttpRequestException or OperationCanceledException or JsonException) { _loaded = DateTime.Now.AddHours(-5.5); }
             var next = _sessions.Where(s => s.At > DateTime.Now.AddHours(-2)).OrderBy(s => s.At).Take(5).ToList();
-            int before = int.TryParse(V("before"), out var b) ? Math.Clamp(b, 0, 600) : 30;
+            int before = (int)Math.Clamp(Integrations.Num(V("before"), 30), 0, 600);
             foreach (var s in next)
             {
                 double left = (s.At - DateTime.Now).TotalMinutes;
@@ -212,7 +251,7 @@ namespace NIsland.Services
                 SetSt("told", mark);
                 Notify($"Формула-1: {s.Kind} через {Math.Max(1, (int)Math.Round(left))} мин", s.Race, s.Url);
             }
-            Rows = next.Select(s => new HubRow { Title = $"{s.Race} — {s.Kind}", Sub = s.At.ToString("ddd, d MMM, HH:mm", Fmt.Ru), Url = s.Url }).Concat(_table).ToList();
+            Rows = next.Select(s => new HubRow { Title = $"{s.Race} — {T(s.Kind)}", Sub = s.At.ToString("ddd, d MMM, HH:mm", Fmt.Ru), Url = s.Url }).Concat(_last == null ? Array.Empty<HubRow>() : new[] { _last }).Concat(_table).ToList();
             Status = next.Count > 0 ? $"{Fmt.Cap(next[0].Kind)}: {next[0].At.ToString("d MMM, HH:mm", Fmt.Ru)}" : "Календарь нового сезона ещё не опубликован";
         }
     }
@@ -232,7 +271,7 @@ namespace NIsland.Services
         };
         public override int PollSeconds => 1800;
 
-        List<(DateTime Day, string Name, string En)> _list = new();
+        List<(DateTime Day, string Name, bool Everywhere)> _list = new();
         string _for = "";
         DateTime _loaded;
 
@@ -247,13 +286,13 @@ namespace NIsland.Services
                 using var doc = await Integrations.GetJson("https://date.nager.at/api/v3/NextPublicHolidays/" + country);
                 if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("Для этой страны данных нет");
                 _list = doc.RootElement.EnumerateArray()
-                    .Select(h => (Day: DateTime.TryParseExact(Integrations.S(h, "date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.MinValue, Name: Integrations.S(h, "localName"), En: Integrations.S(h, "name")))
-                    .Where(h => h.Day >= DateTime.Today).ToList();
+                    .Select(h => (Day: DateTime.TryParseExact(Integrations.S(h, "date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.MinValue, Name: Integrations.S(h, "localName"), Everywhere: Integrations.S(h, "global") != "False"))
+                    .Where(h => h.Day >= DateTime.Today).DistinctBy(h => (h.Day, h.Name)).ToList();
                 _for = country;
                 _loaded = DateTime.Now;
             }
             var next = _list.Where(h => h.Day >= DateTime.Today).OrderBy(h => h.Day).Take(10).ToList();
-            var eve = next.FirstOrDefault(h => h.Day == DateTime.Today.AddDays(1));
+            var eve = next.FirstOrDefault(h => h.Everywhere && h.Day == DateTime.Today.AddDays(1));
             if (eve.Name != null && Flag("eve") && DateTime.Now.Hour >= 18 && St("told") != eve.Day.ToString("yyyyMMdd"))
             {
                 SetSt("told", eve.Day.ToString("yyyyMMdd"));
@@ -262,7 +301,7 @@ namespace NIsland.Services
             Rows = next.Select(h =>
             {
                 int days = (h.Day - DateTime.Today).Days;
-                return new HubRow { Title = h.Name, Sub = h.Day.ToString("dddd, d MMMM", Fmt.Ru) + " · " + (days == 0 ? "сегодня" : days == 1 ? "завтра" : $"через {days} дн.") };
+                return new HubRow { Title = h.Name, Sub = h.Day.ToString("dddd, d MMMM", Fmt.Ru) + " · " + T(days == 0 ? "сегодня" : days == 1 ? "завтра" : $"через {days} дн.") + (h.Everywhere ? "" : " · " + T("не во всех регионах")) };
             }).ToList();
             Status = next.Count == 0 ? "Праздников не найдено" : $"{next[0].Name} — {next[0].Day.ToString("d MMMM", Fmt.Ru)}";
         }
@@ -297,8 +336,8 @@ namespace NIsland.Services
             }
             Rows = new List<HubRow>
             {
-                new() { Title = $"{now.V} из 100 — {Word(now.V)}", Sub = pts.Count > 1 ? $"вчера было {pts[1].V}" : "", Url = "https://alternative.me/crypto/fear-and-greed-index/" },
-                new() { Title = "За неделю: " + string.Join(" → ", pts.AsEnumerable().Reverse().Select(p => p.V)), Sub = "слева — старое, справа — сегодня" },
+                new() { Title = $"{now.V} {T("из")} 100 — {T(Word(now.V))}", Sub = pts.Count > 1 ? $"{T("вчера было")} {pts[1].V}" : "", Url = "https://alternative.me/crypto/fear-and-greed-index/" },
+                new() { Title = T("За неделю") + ": " + string.Join(" → ", pts.AsEnumerable().Reverse().Select(p => p.V)), Sub = T("слева — старое, справа — сегодня") },
             };
             Status = $"{now.V} · {Word(now.V)}";
         }
@@ -314,7 +353,7 @@ namespace NIsland.Services
         public override string Desc => "Discord, GitHub, Cloudflare, Claude, ChatGPT и другие: всплывашка, когда у них сбой и когда всё починили. Без регистрации";
         public override HubField[] Fields => new[]
         {
-            new HubField("pages", "Что проверять", "discord, github, cloudflare, claude, openai, reddit, zoom или адрес страницы состояния", "multi", Required: false, Default: "discord\ngithub\ncloudflare\nclaude\nopenai"),
+            new HubField("pages", "Что проверять", "discord, github, cloudflare, claude, openai, reddit, zoom, twitch, epicgames, notion или адрес страницы состояния", "multi", Required: false, Default: "discord\ngithub\ncloudflare\nclaude\nopenai"),
             new HubField("minor", "Сообщать и о мелких сбоях", "", "bool", Required: false, Default: "0"),
         };
         public override int PollSeconds => 300;
@@ -324,6 +363,8 @@ namespace NIsland.Services
             ["discord"] = "https://discordstatus.com", ["github"] = "https://www.githubstatus.com", ["cloudflare"] = "https://www.cloudflarestatus.com",
             ["claude"] = "https://status.claude.com", ["openai"] = "https://status.openai.com", ["chatgpt"] = "https://status.openai.com",
             ["reddit"] = "https://www.redditstatus.com", ["zoom"] = "https://www.zoomstatus.com", ["dropbox"] = "https://status.dropbox.com", ["figma"] = "https://status.figma.com",
+            ["notion"] = "https://www.notion-status.com", ["twitch"] = "https://status.twitch.com", ["epicgames"] = "https://status.epicgames.com", ["atlassian"] = "https://status.atlassian.com",
+            ["vercel"] = "https://www.vercel-status.com", ["npm"] = "https://status.npmjs.org",
         };
 
         static int Level(string ind) => ind switch { "none" => 0, "minor" or "maintenance" => 1, "major" => 2, "critical" => 3, _ => 0 };
@@ -347,16 +388,17 @@ namespace NIsland.Services
             }));
             foreach (var r in got)
             {
-                if (r.error != null) { rows.Add((-1, new HubRow { Title = r.raw, Sub = "Ошибка: " + r.error, Url = r.url })); continue; }
+                if (r.error != null) { rows.Add((-1, new HubRow { Title = r.raw, Sub = T("Ошибка: ") + T(r.error), Url = r.url })); continue; }
                 var key = "s:" + r.raw.ToLowerInvariant();
                 int was = int.TryParse(St(key), out var w) ? w : -1, min = Flag("minor") ? 1 : 2;
                 if (was != r.level)
                 {
-                    if (was >= 0 && r.level >= min && r.level > was) Notify($"Сбой: {r.name}", r.text, r.url);
-                    else if (was >= min && r.level == 0) Notify($"{r.name} снова работает", r.text, r.url);
+                    // чинят обычно по частям: большой сбой → мелкий → всё в порядке. Помним, что о сбое говорили, и скажем, когда он закончится
+                    if (was >= 0 && r.level >= min && r.level > was) { SetSt("told:" + r.raw.ToLowerInvariant(), "1"); Notify($"Сбой: {r.name}", r.text, r.url); }
+                    else if (r.level == 0 && St("told:" + r.raw.ToLowerInvariant()) != null) { SetSt("told:" + r.raw.ToLowerInvariant(), null); Notify($"{r.name} снова работает", r.text, r.url); }
                     SetSt(key, r.level.ToString());
                 }
-                rows.Add((r.level, new HubRow { Title = (r.level == 0 ? "✓ " : "⚠ ") + r.name, Sub = r.level == 0 ? "работает" : r.text, Url = r.url }));
+                rows.Add((r.level, new HubRow { Title = (r.level == 0 ? "✓ " : "⚠ ") + r.name, Sub = r.level == 0 ? T("работает") : r.text, Url = r.url }));
             }
             if (got.Length > 0 && got.All(g => g.error != null)) throw new InvalidOperationException(got[0].error);
             Rows = rows.OrderByDescending(r => r.Level).Select(r => r.Row).ToList();

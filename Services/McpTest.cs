@@ -66,6 +66,23 @@ namespace NIsland.Services
             s.McpLevel = 2;
             using (var g = await http.GetAsync("http://127.0.0.1:7399/mcp")) sb.AppendLine("GET (no auth): " + (int)g.StatusCode);
             using (var g = await http.GetAsync("http://127.0.0.1:7399/health")) sb.AppendLine("health: " + (int)g.StatusCode);
+            // тело частями (так шлют MCP-клиенты на .NET) и заголовок Expect
+            async Task<string> Raw(string text)
+            {
+                using var raw = new System.Net.Sockets.TcpClient("127.0.0.1", 7399);
+                var net = raw.GetStream();
+                await net.WriteAsync(Encoding.UTF8.GetBytes(text));
+                raw.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+                using var limit = new System.Threading.CancellationTokenSource(8000);
+                using var rd = new StreamReader(net, Encoding.UTF8);
+                try { return (await rd.ReadToEndAsync(limit.Token)).Replace("\r\n", " | "); } catch (Exception e) { return e.GetType().Name; }
+            }
+            var auth = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7399\r\nAuthorization: Bearer " + McpServer.Token + "\r\n";
+            sb.AppendLine("chunked: " + await Raw(auth + "Transfer-Encoding: chunked\r\n\r\nf\r\n{\"jsonrpc\":\"2.0\r\n19;x=y\r\n\",\"id\":5,\"method\":\"ping\"}\r\n0\r\n\r\n"));
+            sb.AppendLine("chunked, bad size: " + await Raw(auth + "Transfer-Encoding: chunked\r\n\r\nzz\r\n{}\r\n0\r\n\r\n") + "(closed)");
+            sb.AppendLine("chunked + length: " + await Raw(auth + "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") + "(closed)");
+            sb.AppendLine("expect: " + await Raw(auth + "Expect: 100-continue\r\nContent-Length: 40\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\"}"));
+            sb.AppendLine("self-check button: " + await McpServer.SelfCheck());
             // без токена: большое тело не читаем, молчащее соединение закрываем через 15 с
             foreach (var (what, head) in new[] { ("big body", "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7399\r\nContent-Length: 3000000\r\n\r\n"), ("silent", "POST /mcp HTTP/1.1\r\n") })
             {

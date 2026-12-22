@@ -75,12 +75,24 @@ namespace NIsland.Services
 
         public static readonly string[] Efforts = { "default", "low", "medium", "high", "xhigh", "max" };
 
-        static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+        static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 64 * 1024 * 1024 };
         static Settings S => Store.Settings;
 
         public static IEnumerable<AiProvider> All =>
-            BuiltIn.Concat((S.AiCustom ?? new()).Select(c => new AiProvider("c:" + c.Id, c.Name, c.Kind, Normalize(c.BaseUrl, c.Kind), c.Model,
-                c.NeedsKey, null, "Свой провайдер", c.Headers, true, "Свои")));
+            BuiltIn.Concat((S.AiCustom ?? new()).Where(c => c != null).Select(c => new AiProvider("c:" + c.Id, c.Name, c.Kind, Normalize(c.BaseUrl, c.Kind), c.Model,
+                c.NeedsKey, null, "Свой провайдер", Headers(c), true, "Свои")));
+
+        /// <summary>Доп. заголовки своего провайдера. В них бывает ключ, поэтому на диске они зашифрованы, как и остальные ключи.</summary>
+        public static string Headers(AiCustomProvider c) => string.IsNullOrEmpty(c.Headers) ? "" : c.Headers.Contains(':') ? c.Headers : Secret.Unprotect(c.Headers) ?? "";
+        public static void SetHeaders(AiCustomProvider c, string text) => c.Headers = string.IsNullOrWhiteSpace(text) ? "" : text.Contains(':') ? Secret.Protect(text.Trim()) : "";
+
+        /// <summary>Заголовки, сохранённые до 3.0 открытым текстом, — зашифровать.</summary>
+        internal static void SealHeaders()
+        {
+            bool any = false;
+            foreach (var c in S.AiCustom ?? new()) if (c?.Headers?.Contains(':') == true) { SetHeaders(c, c.Headers); any = true; }
+            if (any) Store.SaveSettings();
+        }
 
         public static AiProvider Current => All.FirstOrDefault(p => p.Key == S.AiProvider) ?? BuiltIn[0];
         public static AiProvider Find(string key) => All.FirstOrDefault(p => p.Key == key);
@@ -99,34 +111,45 @@ namespace NIsland.Services
         {
             url = (url ?? "").Trim().Trim('"', '\'');
             if (url == "") return url;
-            if (!url.Contains("://")) url = (url.StartsWith("localhost") || url.StartsWith("127.") || url.StartsWith("192.168.") ? "http://" : "https://") + url;
+            if (!url.Contains("://")) url = Integrations.BaseUrl(url);   // домашний адрес — http, остальные — https
+            // «…?api-version=…» (Azure) остаётся в конце, путь запроса вставим перед ним — см. At
+            string query = "";
+            if (url.IndexOf('?') is >= 0 and var q) { query = url[q..]; url = url[..q]; }
             url = url.TrimEnd('/');
             foreach (var tail in new[] { "/chat/completions", "/completions", "/messages", "/models" })
                 if (url.EndsWith(tail, StringComparison.OrdinalIgnoreCase)) { url = url[..^tail.Length]; break; }
             // SDK Anthropic сам добавляет /v1
             if (kind == "anthropic" && url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) url = url[..^3];
-            return url.TrimEnd('/');
+            return url.TrimEnd('/') + (kind == "anthropic" ? "" : query);
         }
+
+        /// <summary>Адрес метода: путь вставляется перед «?…», если он есть.</summary>
+        internal static string At(string url, string path) => url.IndexOf('?') is >= 0 and var q ? url[..q] + path + url[q..] : url + path;
+
+        /// <summary>Удалённый свой провайдер: поле его страницы сохраняется последним и не должно вернуть ключ в настройки.</summary>
+        static bool Gone(AiProvider p) => p.Custom && Find(p.Key) == null;
 
         public static string Key(AiProvider p) => S.AiKeys.TryGetValue(p.Key, out var k) ? Secret.Unprotect(k) : null;
         public static bool HasKey(AiProvider p) => S.AiKeys.ContainsKey(p.Key);
 
         public static void SetKey(AiProvider p, string key)
         {
+            if (Gone(p)) return;
             key = key?.Trim();
             if (key != null && key.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) key = key[7..].Trim();   // вставили вместе с «Bearer »
+            if (key != null) key = Regex.Replace(key, @"[\s\u200B-\u200F\u2060\uFEFF]", "");   // перенос строки и невидимые знаки из письма или PDF
             if (string.IsNullOrWhiteSpace(key)) S.AiKeys.Remove(p.Key);
             else S.AiKeys[p.Key] = Secret.Protect(key);
             Store.SaveSettings();
         }
 
-        public static void SetModel(AiProvider p, string model) { S.AiModels[p.Key] = model?.Trim() ?? ""; Store.SaveSettings(); }
-        public static void SetUrl(AiProvider p, string url) { S.AiUrls[p.Key] = url?.Trim() ?? ""; Store.SaveSettings(); }
+        public static void SetModel(AiProvider p, string model) { if (Gone(p)) return; S.AiModels[p.Key] = model?.Trim() ?? ""; Store.SaveSettings(); }
+        public static void SetUrl(AiProvider p, string url) { if (Gone(p)) return; S.AiUrls[p.Key] = url?.Trim() ?? ""; Store.SaveSettings(); }
 
         public static AiCustomProvider AddCustom(AiCustomProvider c)
         {
             S.AiCustom ??= new();
-            c.BaseUrl = Normalize(c.BaseUrl, c.Kind);
+            c.BaseUrl = Normalize(c.BaseUrl, "openai");   // «/v1» для Anthropic убирается при запросе: сменят протокол обратно — он понадобится
             S.AiCustom.Add(c);
             Store.SaveSettings();
             return c;
@@ -137,7 +160,7 @@ namespace NIsland.Services
             var c = S.AiCustom?.FirstOrDefault(x => "c:" + x.Id == key);
             if (c == null) return;
             change(c);
-            c.BaseUrl = Normalize(c.BaseUrl, c.Kind);
+            c.BaseUrl = Normalize(c.BaseUrl, "openai");   // «/v1» для Anthropic убирается при запросе: сменят протокол обратно — он понадобится
             S.AiUrls.Remove(key);   // адрес теперь в самом провайдере
             Store.SaveSettings();
         }
@@ -147,6 +170,7 @@ namespace NIsland.Services
             S.AiCustom?.RemoveAll(c => "c:" + c.Id == key);
             S.AiKeys.Remove(key); S.AiModels.Remove(key); S.AiUrls.Remove(key);
             Store.Data.AiModelCache.Remove(key);
+            Store.Data.AiModelCacheAt.Remove(key);
             if (S.AiProvider == key) S.AiProvider = "free";
             if (S.AiFallback == key) S.AiFallback = "auto";
             Store.SaveSettings();
@@ -278,7 +302,7 @@ namespace NIsland.Services
                 Log.Info($"ai {p.Key} failed, fallback {fb.Key}: {e.Message}");
                 onDelta?.Invoke("");
                 // бесплатные сервисы иногда сбоят на один запрос — перед запасным пробуем ещё раз
-                if (p.Key == "free")
+                if (p.Key == "free" && !e.Message.Contains("Invalid model") && !e.Message.Contains("Free limit"))   // сервис сломан или лимит — повтор через секунду не поможет
                     try { await Task.Delay(1200, ct); return await AskOne(p, history, onDelta, ct, channel); }
                     catch (Exception again) when (!ct.IsCancellationRequested) { Log.Info("ai free again: " + again.Message); onDelta?.Invoke(""); }
                 try
@@ -323,7 +347,7 @@ namespace NIsland.Services
             try
             {
                 if (p.Kind == "anthropic")
-                    return await ClaudeChat.Ask(Key(p), Model(p), SystemPrompt(channel), clean, S.AiMaxTokens, S.AiEffort, S.AiStream, Url(p), onDelta, timeout.Token);
+                    return await ClaudeChat.Ask(Key(p), Model(p), SystemPrompt(channel), clean, S.AiMaxTokens, S.AiEffort, S.AiStream, Url(p), onDelta, timeout.Token, Extra(p));
                 return await OpenAiAsk(p, clean, onDelta, timeout.Token, channel, allowModelFix: S.AiAutoModel);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -332,9 +356,10 @@ namespace NIsland.Services
             }
             catch (HttpRequestException e) when (e.StatusCode == null)
             {
-                throw new InvalidOperationException(p.Group == "На этом ПК"
+                var why = Integrations.Reason(e);
+                throw new InvalidOperationException(p.Group == "На этом ПК" || Uri.TryCreate(Url(p), UriKind.Absolute, out var at) && NIsland.Core.Sys.IsLocalNet(at.Host)
                     ? $"Нет связи с «{p.Name}» — программа запущена? Адрес: {Url(p)}"
-                    : $"Нет связи с сервером «{p.Name}» ({Url(p)}): {e.InnerException?.Message ?? e.Message}");
+                    : $"Нет связи с сервером «{p.Name}» ({Url(p)})" + (why == "нет связи с сервером" ? "" : ": " + NIsland.Core.I18n.T(why)));
             }
         }
 
@@ -345,13 +370,34 @@ namespace NIsland.Services
                 throw new InvalidOperationException(NIsland.Core.I18n.T("Адрес начинается с http:// — ключ ушёл бы в интернет открытым текстом. Поставь https:// в настройках ИИ"));
         }
 
+        /// <summary>В заголовках HTTP — только латиница: русская «с» в ключе давала «Нет связи с сервером».</summary>
+        static void OnlyLatin(string value)
+        {
+            if (value?.Any(ch => ch is > (char)126 or < (char)32) == true)
+                throw new InvalidOperationException(NIsland.Core.I18n.T("В ключе или заголовках есть нелатинские буквы — скопируй ключ ещё раз"));
+        }
+
+        /// <summary>Доп. заголовки с подставленным ключом — уже проверенные.</summary>
+        static List<(string Name, string Value)> Extra(AiProvider p)
+        {
+            var key = Key(p);
+            OnlyLatin(key);
+            var list = ParseHeaders(p.Headers, key);
+            foreach (var (name, value) in list)
+            {
+                OnlyLatin(name + value);
+                if (Regex.IsMatch(name, "auth|key|token|secret|cookie", RegexOptions.IgnoreCase)) NoPlainKey(Url(p), value);
+            }
+            return list;
+        }
+
         static HttpRequestMessage Request(AiProvider p, HttpMethod method, string url, string body = null)
         {
             var req = new HttpRequestMessage(method, url);
             if (body != null) req.Content = new StringContent(body, Encoding.UTF8, "application/json");
             var key = Key(p);
             NoPlainKey(url, key);
-            var custom = ParseHeaders(p.Headers, key);
+            var custom = Extra(p);
             // свой заголовок авторизации (Azure: «api-key: {key}») заменяет стандартный Bearer
             bool ownAuth = custom.Any(h => h.Name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || h.Name.Equals("api-key", StringComparison.OrdinalIgnoreCase) || h.Name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase))
                            || (p.Headers ?? "").Contains("{key}");
@@ -385,7 +431,7 @@ namespace NIsland.Services
             var body = new Dictionary<string, object> { ["model"] = Model(p), ["messages"] = msgs, ["stream"] = S.AiStream };
             if (S.AiTemperature >= 0) body["temperature"] = S.AiTemperature / 100.0;
             if (S.AiMaxTokens > 0) body[p.Key == "openai" ? "max_completion_tokens" : "max_tokens"] = S.AiMaxTokens;
-            var url = Url(p) + (p.Key == "free" ? "" : "/chat/completions");
+            var url = p.Key == "free" ? Url(p) : At(Url(p), "/chat/completions");
 
             HttpResponseMessage res = null;
             string fixNote = null;
@@ -429,23 +475,7 @@ namespace NIsland.Services
             var media = res.Content.Headers.ContentType?.MediaType ?? "";
             if (!media.Contains("event-stream"))
             {
-                var raw = await res.Content.ReadAsStringAsync(ct);
-                string text;
-                try
-                {
-                    using var doc = JsonDocument.Parse(raw);
-                    if (doc.RootElement.TryGetProperty("error", out var e)) throw new InvalidOperationException(Short(raw));
-                    var msg = doc.RootElement.GetProperty("choices")[0].GetProperty("message");
-                    text = msg.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : "";
-                    if (string.IsNullOrWhiteSpace(text))
-                        foreach (var rk in new[] { "reasoning_content", "reasoning" })
-                            if (msg.TryGetProperty(rk, out var r) && r.ValueKind == JsonValueKind.String) { text = r.GetString(); break; }
-                }
-                catch (JsonException)
-                {
-                    if (raw.TrimStart().StartsWith("<")) throw new InvalidOperationException($"Сервер «{p.Name}» вернул веб-страницу, а не ответ API — проверь адрес (обычно он заканчивается на /v1)");
-                    text = raw;
-                }
+                var text = Whole(await res.Content.ReadAsStringAsync(ct), p.Name);
                 onDelta?.Invoke(text);
                 return StripThink(text);
             }
@@ -457,25 +487,70 @@ namespace NIsland.Services
                 if (!line.StartsWith("data:")) continue;
                 var data = line[5..].Trim();
                 if (data == "[DONE]") break;
-                JsonDocument doc;
-                try { doc = JsonDocument.Parse(data); } catch { continue; }
-                using (doc)
-                {
-                    if (doc.RootElement.TryGetProperty("error", out _)) throw new InvalidOperationException(Short(data));
-                    if (!doc.RootElement.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0) continue;
-                    if (!ch[0].TryGetProperty("delta", out var d)) continue;
-                    if (d.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String)
-                    {
-                        var piece = c.GetString();
-                        sb.Append(piece);
-                        onDelta?.Invoke(piece);
-                    }
-                    foreach (var rk in new[] { "reasoning_content", "reasoning" })
-                        if (d.TryGetProperty(rk, out var r) && r.ValueKind == JsonValueKind.String) reasoning.Append(r.GetString());
-                }
+                var (piece, think) = Piece(data);
+                if (!string.IsNullOrEmpty(piece)) { sb.Append(piece); onDelta?.Invoke(piece); }
+                reasoning.Append(think);
             }
             if (sb.Length == 0 && reasoning.Length > 0) { onDelta?.Invoke(reasoning.ToString()); return reasoning.ToString(); }
+            if (string.IsNullOrWhiteSpace(sb.ToString())) throw new InvalidOperationException(Empty(p.Name));
             return StripThink(sb.ToString());
+        }
+
+        static string Empty(string name) => $"«{name}» прислал пустой ответ — попробуй другую модель";
+
+        /// <summary>Ответ целиком. Бывает и поток без правильного типа («data: …»), и простой текст, и страница входа вместо API.</summary>
+        internal static string Whole(string raw, string name)
+        {
+            var start = raw.TrimStart();
+            if (start.StartsWith('<') && !start.StartsWith("<think>")) throw new InvalidOperationException($"Сервер «{name}» вернул веб-страницу, а не ответ API — проверь адрес (обычно он заканчивается на /v1)");
+            string text = "", think = "";
+            if (Regex.IsMatch(start, @"\A(data|event|id):"))
+                foreach (var line in raw.Split('\n').Where(l => l.StartsWith("data:")))
+                {
+                    var (t, r) = Piece(line[5..].Trim());
+                    text += t; think += r;
+                }
+            else if (start.StartsWith('{') || start.StartsWith('['))
+            {
+                (text, think) = Piece(raw);
+                if (text == null && think == null) throw new InvalidOperationException($"Сервер «{name}» ответил не так, как OpenAI API, — проверь адрес и протокол");
+            }
+            else text = raw;
+            if (string.IsNullOrWhiteSpace(text)) text = think;
+            return string.IsNullOrWhiteSpace(text) ? throw new InvalidOperationException(Empty(name)) : text;
+        }
+
+        /// <summary>Текст и рассуждения из одного куска ответа (или из целого). null — здесь нет ничего похожего на ответ.</summary>
+        static (string Text, string Think) Piece(string json)
+        {
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(json); } catch (JsonException) { return default; }
+            using (doc)
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return default;
+                // «"error": null» многие серверы присылают и в удачном ответе
+                if (root.TryGetProperty("error", out var err) && err.ValueKind is not (JsonValueKind.Null or JsonValueKind.False)) throw new InvalidOperationException(Short(json));
+                JsonElement m = default;
+                if (root.TryGetProperty("choices", out var ch))
+                {
+                    if (ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0 || ch[0].ValueKind != JsonValueKind.Object) return default;
+                    foreach (var k in new[] { "delta", "message" })
+                        if (ch[0].TryGetProperty(k, out var x) && x.ValueKind == JsonValueKind.Object) { m = x; break; }
+                    if (m.ValueKind != JsonValueKind.Object) return (ch[0].TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : "", "");
+                }
+                else if (root.TryGetProperty("message", out var own) && own.ValueKind == JsonValueKind.Object) m = own;   // так отвечает сам Ollama
+                if (m.ValueKind != JsonValueKind.Object) return default;
+                string think = "";
+                foreach (var rk in new[] { "reasoning_content", "reasoning" })
+                    if (m.TryGetProperty(rk, out var r) && r.ValueKind == JsonValueKind.String) { think = r.GetString(); break; }
+                if (!m.TryGetProperty("content", out var c)) return ("", think);
+                if (c.ValueKind == JsonValueKind.String) return (c.GetString(), think);
+                // содержимое частями: [{"type":"text","text":"…"}]
+                if (c.ValueKind == JsonValueKind.Array)
+                    return (string.Concat(c.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("text", out var v) && v.ValueKind == JsonValueKind.String).Select(x => x.GetProperty("text").GetString())), think);
+                return ("", think);
+            }
         }
 
         /// <summary>Для недописанного ответа: открытый &lt;think&gt; без закрытия — модель ещё рассуждает, показывать нечего.</summary>
@@ -500,12 +575,16 @@ namespace NIsland.Services
             (low.Contains("not found") || low.Contains("does not exist") || low.Contains("not exist") || low.Contains("unavailable") || low.Contains("invalid model")
              || low.Contains("decommission") || low.Contains("deprecated") || low.Contains("unknown model") || low.Contains("no such model") || low.Contains("not supported"));
 
+        /// <summary>Модели, с которыми можно разговаривать: без озвучки, картинок, поиска по смыслу.</summary>
+        internal static IEnumerable<string> ForChat(IEnumerable<string> list) =>
+            list.Where(m => !Regex.IsMatch(m, "embed|whisper|tts|dall|image|audio|vision-only|moderation|rerank|guard", RegexOptions.IgnoreCase));
+
         /// <summary>Подобрать похожую доступную модель: та же «семья» имени, иначе быстрая/мини.</summary>
         static async Task<string> PickModel(AiProvider p, string broken)
         {
             List<string> list;
             try { list = await Models(p, force: true); } catch { return null; }
-            list = list.Where(m => m != broken && !Regex.IsMatch(m, "embed|whisper|tts|dall|image|audio|vision-only|moderation|rerank|guard", RegexOptions.IgnoreCase)).ToList();
+            list = ForChat(list).Where(m => m != broken).ToList();
             if (list.Count == 0) return null;
             var family = Regex.Match(broken ?? "", @"^[a-z\-/]*?[a-z]+").Value;
             return list.FirstOrDefault(m => family.Length > 2 && m.StartsWith(family, StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(m, "mini|flash|small|turbo|instant|fast", RegexOptions.IgnoreCase))
@@ -543,12 +622,14 @@ namespace NIsland.Services
         {
             if (!force && !ModelsStale(p) && CachedModels(p).Count > 0) return CachedModels(p);
             var list = await ListModels(p);
-            System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+            void Save()
             {
                 Store.Data.AiModelCache[p.Key] = list;
                 Store.Data.AiModelCacheAt[p.Key] = DateTime.Now;
                 Store.SaveData();
-            });
+            }
+            // ждать окно незачем: список уже у нас, а занятое окно задержало бы и ответ
+            if (System.Windows.Application.Current?.Dispatcher is { } ui && !ui.CheckAccess()) _ = ui.BeginInvoke(new Action(Save)); else Save();
             return list;
         }
 
@@ -556,17 +637,26 @@ namespace NIsland.Services
         public static async Task<List<string>> ListModels(AiProvider p)
         {
             if (p.NeedsKey && string.IsNullOrEmpty(Key(p))) throw new InvalidOperationException("Сначала добавь ключ");
-            if (p.Kind == "anthropic") return (await ClaudeChat.Models(Key(p), Url(p))).OrderByDescending(x => x).ToList();
+            if (p.Kind == "anthropic") return (await ClaudeChat.Models(Key(p), Url(p), Extra(p))).OrderByDescending(x => x).ToList();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            var url = p.Key == "free" ? "https://text.pollinations.ai/models" : Url(p) + "/models";
+            var url = p.Key == "free" ? "https://text.pollinations.ai/models" : At(Url(p), "/models");
             if (p.Key == "github") url = "https://models.github.ai/catalog/models";
             using var req = Request(p, HttpMethod.Get, url);
-            using var res = await Http.SendAsync(req, cts.Token);
+            HttpResponseMessage got;
+            // причина словами, а не «No connection could be made because…»
+            try { got = await Http.SendAsync(req, cts.Token); }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { throw new InvalidOperationException(Integrations.Reason(e)); }
+            using var res = got;
             var raw = await res.Content.ReadAsStringAsync(cts.Token);
             if (!res.IsSuccessStatusCode) throw new InvalidOperationException(Explain(p, (int)res.StatusCode, raw));
-            using var doc = JsonDocument.Parse(raw);
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(raw); }
+            catch (JsonException) { throw new InvalidOperationException(raw.TrimStart().StartsWith('<') ? "сервер вернул веб-страницу — проверь адрес" : "сервер прислал не список моделей"); }
+            using var _ = doc;
             var root = doc.RootElement;
+            static string Str(JsonElement e, string k) => e.TryGetProperty(k, out var v) ? v.ValueKind == JsonValueKind.String ? v.GetString() : v.ValueKind == JsonValueKind.Number ? v.ToString() : null : null;
             var arr = root.ValueKind == JsonValueKind.Array ? root
+                    : root.ValueKind != JsonValueKind.Object ? default
                     : root.TryGetProperty("data", out var d) ? d
                     : root.TryGetProperty("models", out var ms) ? ms : default;
             if (arr.ValueKind != JsonValueKind.Array) return new();
@@ -574,13 +664,12 @@ namespace NIsland.Services
             foreach (var m in arr.EnumerateArray())
             {
                 string id = m.ValueKind == JsonValueKind.String ? m.GetString()
-                          : m.TryGetProperty("id", out var i) ? i.GetString()
-                          : m.TryGetProperty("name", out var n) ? n.GetString() : null;
+                          : m.ValueKind == JsonValueKind.Object ? Str(m, "id") ?? Str(m, "name") : null;
                 if (string.IsNullOrEmpty(id)) continue;
                 if (id.StartsWith("models/")) id = id[7..];   // Gemini отдаёт «models/gemini-…», а принимает без префикса
                 // LLM7 и OpenRouter помечают платные; без ключа показываем только доступные
-                if (p.Key == "llm7" && string.IsNullOrEmpty(Key(p)) && m.ValueKind == JsonValueKind.Object && m.TryGetProperty("tier", out var tier) && tier.GetString() == "pro") continue;
-                if (m.ValueKind == JsonValueKind.Object && m.TryGetProperty("model_type", out var mt) && mt.GetString() is { } t && t != "chat") continue;
+                if (p.Key == "llm7" && string.IsNullOrEmpty(Key(p)) && m.ValueKind == JsonValueKind.Object && Str(m, "tier") == "pro") continue;
+                if (m.ValueKind == JsonValueKind.Object && Str(m, "model_type") is { } t && t != "chat") continue;
                 ids.Add(id);
             }
             if (p.Key == "llm7" && !ids.Contains("default")) ids.Insert(0, "default");
@@ -601,7 +690,7 @@ namespace NIsland.Services
             {
                 using var doc = JsonDocument.Parse(s);
                 if (doc.RootElement.TryGetProperty("error", out var e))
-                    return e.ValueKind == JsonValueKind.Object && e.TryGetProperty("message", out var m) ? m.GetString() : e.ToString();
+                    return e.ValueKind == JsonValueKind.Object && e.TryGetProperty("message", out var m) ? m.ToString() : e.ToString();
                 if (doc.RootElement.TryGetProperty("message", out var m2) && m2.ValueKind == JsonValueKind.String) return m2.GetString();
                 if (doc.RootElement.TryGetProperty("detail", out var d2)) return d2.ToString();
             }

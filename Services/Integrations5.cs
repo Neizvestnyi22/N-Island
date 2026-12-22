@@ -2,7 +2,9 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using NIsland.Core;
 
@@ -32,7 +34,7 @@ namespace NIsland.Services
             var plats = Lines("platforms").ToList();
             var url = "https://www.gamerpower.com/api/" + (plats.Count > 0 ? "filter?platform=" + Esc(string.Join(".", plats)) + "&type=game" : "giveaways?platform=pc&type=game");
             using var doc = await Integrations.GetJson(url);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array) { Rows.Clear(); Status = "Сейчас раздач нет"; return; }
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) { Rows = new(); Status = "Сейчас раздач нет"; return; }
             var items = doc.RootElement.EnumerateArray().Take(15).Select(g => (
                 Id: Integrations.S(g, "id"), Title: Integrations.S(g, "title").Replace(" Giveaways", "").Replace(" Giveaway", ""),
                 Worth: Integrations.S(g, "worth"), End: Integrations.S(g, "end_date"), Url: Integrations.S(g, "open_giveaway_url"), Where: Integrations.S(g, "platforms"))).ToList();
@@ -44,7 +46,7 @@ namespace NIsland.Services
             Rows = items.Select(g => new HubRow
             {
                 Title = g.Title,
-                Sub = string.Join(" · ", new[] { g.Where, g.Worth is "" or "N/A" ? null : g.Worth, g.End is "" or "N/A" ? null : "до " + ShortDate(g.End) }.Where(x => !string.IsNullOrEmpty(x))),
+                Sub = string.Join(" · ", new[] { g.Where, g.Worth is "" or "N/A" ? null : g.Worth, g.End is "" or "N/A" ? null : T("до") + " " + ShortDate(g.End) }.Where(x => !string.IsNullOrEmpty(x))),
                 Url = g.Url, ActionText = "Забрать", Action = () => { SystemService.OpenWeb(g.Url); return Task.FromResult<string>(null); },
             }).ToList();
             Status = items.Count == 0 ? "Сейчас раздач нет" : $"Раздач: {items.Count}";
@@ -71,39 +73,43 @@ namespace NIsland.Services
 
         public override async Task Poll()
         {
-            var max = double.TryParse(V("max").Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var m) ? m : 10;
-            using var doc = await Integrations.GetJson($"https://www.cheapshark.com/api/1.0/deals?upperPrice={max.ToString(CultureInfo.InvariantCulture)}&pageSize=15&sortBy=Deal%20Rating&onSale=1");
+            var max = Math.Clamp(Integrations.Num(V("max"), 10), 0.5, 60);
+            using var doc = await Integrations.GetJson($"https://www.cheapshark.com/api/1.0/deals?upperPrice={max.ToString(CultureInfo.InvariantCulture)}&pageSize=40&sortBy=DealRating&onSale=1");
             var rows = new List<HubRow>();
-            foreach (var d in doc.RootElement.EnumerateArray())
+            // одну игру продают сразу несколько магазинов — показываем самое дешёвое предложение
+            foreach (var d in doc.RootElement.EnumerateArray().GroupBy(x => Integrations.S(x, "gameID")).Select(g => g.MinBy(x => Integrations.Num(Integrations.S(x, "salePrice")))).Take(15))
             {
                 var id = Integrations.S(d, "dealID");
                 rows.Add(new HubRow
                 {
                     Title = Integrations.S(d, "title"),
-                    Sub = $"${Integrations.S(d, "salePrice")} вместо ${Integrations.S(d, "normalPrice")} · −{Math.Round(double.Parse(Integrations.S(d, "savings") is { Length: > 0 } sv ? sv : "0", CultureInfo.InvariantCulture))}%",
+                    Sub = $"${Integrations.S(d, "salePrice")} {T("вместо")} ${Integrations.S(d, "normalPrice")} · −{Math.Round(Integrations.Num(Integrations.S(d, "savings")))}%",
                     Url = "https://www.cheapshark.com/redirect?dealID=" + id,
                 });
             }
             // слежка за играми
-            var seen = (St("seen") ?? "").Split('|').ToHashSet();
-            foreach (var game in Lines("watch").Take(8))
+            var seen = Seen("seen", '|');
+            var told = new List<string>();
+            foreach (var game in Lines("watch").Distinct().Take(8))
             {
                 try
                 {
-                    using var g = await Integrations.GetJson("https://www.cheapshark.com/api/1.0/deals?title=" + Esc(game) + "&pageSize=3&sortBy=Savings");
+                    using var g = await Integrations.GetJson("https://www.cheapshark.com/api/1.0/deals?title=" + Esc(game) + "&pageSize=10&onSale=1&sortBy=Savings");
                     foreach (var d in g.RootElement.EnumerateArray())
                     {
-                        double.TryParse(Integrations.S(d, "savings"), NumberStyles.Float, CultureInfo.InvariantCulture, out var save);
-                        var key = Integrations.S(d, "dealID");
-                        if (save < 50 || seen.Contains(key)) continue;
-                        seen.Add(key);
-                        Notify($"Скидка −{Math.Round(save)}%: {Integrations.S(d, "title")}", $"${Integrations.S(d, "salePrice")} вместо ${Integrations.S(d, "normalPrice")}", "https://www.cheapshark.com/redirect?dealID=" + key);
+                        double save = Integrations.Num(Integrations.S(d, "savings"));
+                        // номер предложения магазин меняет — запоминаем игру и цену, иначе о той же скидке напомнит снова
+                        var key = Integrations.S(d, "gameID") + ":" + Integrations.S(d, "salePrice");
+                        if (save < 50) continue;
+                        if (seen.Contains(key) || told.Contains(key)) { told.Add(key); break; }
+                        told.Add(key);
+                        Notify($"Скидка −{Math.Round(save)}%: {Integrations.S(d, "title")}", $"${Integrations.S(d, "salePrice")} вместо ${Integrations.S(d, "normalPrice")}", "https://www.cheapshark.com/redirect?dealID=" + Integrations.S(d, "dealID"));
                         break;
                     }
                 }
-                catch { }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException) { }   // не ответили по одной игре — спросим в следующий раз
             }
-            SetSt("seen", string.Join("|", seen.Where(x => x != "").TakeLast(200)));
+            Remember("seen", told, 200, '|');
             Rows = rows;
             Status = $"Скидок: {rows.Count}";
         }
@@ -129,8 +135,7 @@ namespace NIsland.Services
         {
             using var doc = await Integrations.GetJson("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson");
             var w = await WeatherService.Get();
-            double radius = double.TryParse(V("radius"), out var r) ? r : 1000;
-            double minMag = double.TryParse(V("mag").Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var mm) ? mm : 4.5;
+            double radius = Integrations.Num(V("radius"), 1000), minMag = Integrations.Num(V("mag"), 4.5);
             var list = new List<(string Id, double Mag, string Place, DateTime At, double Km, string Url)>();
             foreach (var f in doc.RootElement.GetProperty("features").EnumerateArray())
             {
@@ -156,7 +161,7 @@ namespace NIsland.Services
             SetSt("seen", string.Join(",", list.Select(q => q.Id).Concat(seen.Where(x => x != "")).Distinct().Take(400)));
             Rows = near.Take(6).Concat(big.Take(4)).Distinct().Select(q => new HubRow
             {
-                Title = $"M{q.Mag:0.0} · {q.Place}", Sub = (q.Km < 20000 ? $"{Math.Round(q.Km)} км от тебя · " : "") + q.At.ToString("d MMM, HH:mm", Fmt.Ru), Url = q.Url,
+                Title = $"M{q.Mag:0.0} · {q.Place}", Sub = (q.Km < 20000 ? $"{Math.Round(q.Km)} " + T("км от тебя") + " · " : "") + q.At.ToString("d MMM, HH:mm", Fmt.Ru), Url = q.Url,
             }).ToList();
             Status = near.Count == 0 ? "Рядом спокойно" : $"Рядом за сутки: {near.Count}";
         }
@@ -197,18 +202,32 @@ namespace NIsland.Services
             if (pts.Count == 0) throw new InvalidOperationException("NOAA не вернула данные");
             var last = pts[^1];
             double max24 = pts.Where(p => p.T > DateTime.Now.AddHours(-24)).Select(p => p.Kp).DefaultIfEmpty(last.Kp).Max();
-            double notify = double.TryParse(V("kp").Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var nk) ? nk : 5;
-            var stamp = last.T.ToString("yyyyMMddHH");
-            if (last.Kp >= notify && St("last") != stamp)
+            double notify = Math.Max(1, Integrations.Num(V("kp"), 5));
+            // сообщаем, когда буря началась и когда усилилась на целый балл, а не каждые три часа, пока она идёт
+            int told = int.TryParse(St("told"), out var tl) ? tl : 0, level = (int)Math.Floor(last.Kp);
+            if (last.Kp < notify) SetSt("told", null);
+            else if (level > told)
             {
-                SetSt("last", stamp);
-                Notify($"Магнитная буря: Kp {last.Kp:0.#}", Level(last.Kp) + (last.Kp >= 7 ? " · возможно северное сияние в средних широтах" : ""), "https://www.swpc.noaa.gov/products/planetary-k-index", important: last.Kp >= 7);
+                SetSt("told", level.ToString());
+                if (DateTime.Now - last.T < TimeSpan.FromHours(6))
+                    Notify($"Магнитная буря: Kp {last.Kp:0.#}", Level(last.Kp) + (last.Kp >= 7 ? " · возможно северное сияние в средних широтах" : ""), "https://www.swpc.noaa.gov/products/planetary-k-index", important: last.Kp >= 7);
             }
+            SetSt("last", null);
             Rows = new List<HubRow>
             {
-                new() { Title = $"Сейчас Kp {last.Kp:0.#} — {Level(last.Kp)}", Sub = "обновлено " + last.T.ToString("HH:mm"), Url = "https://www.swpc.noaa.gov/products/planetary-k-index" },
-                new() { Title = $"Максимум за сутки: Kp {max24:0.#}", Sub = string.Join("  ", pts.TakeLast(8).Select(p => p.Kp.ToString("0", CultureInfo.InvariantCulture))) },
+                new() { Title = T("Сейчас") + $" Kp {last.Kp:0.#} — {T(Level(last.Kp))}", Sub = T("за период с") + " " + last.T.ToString("HH:mm"), Url = "https://www.swpc.noaa.gov/products/planetary-k-index" },
+                new() { Title = T("Максимум за сутки") + $": Kp {max24:0.#}", Sub = string.Join("  ", pts.TakeLast(8).Select(p => p.Kp.ToString("0", CultureInfo.InvariantCulture))) },
             };
+            try
+            {
+                using var fc = await Integrations.GetJson("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json");
+                var days = fc.RootElement.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object && Integrations.S(e, "observed") == "predicted")
+                    .Select(e => (T: DateTime.TryParse(Integrations.S(e, "time_tag"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : DateTime.MinValue, Kp: Integrations.Num(Integrations.S(e, "kp"))))
+                    .Where(e => e.T > DateTime.Now.AddHours(-3)).GroupBy(e => e.T.Date).OrderBy(g => g.Key).Take(3).ToList();
+                if (days.Count > 0)
+                    Rows.Add(new HubRow { Title = T("Прогноз") + ": " + string.Join(" · ", days.Select(g => g.Key.ToString("d MMM", Fmt.Ru) + $" — Kp {g.Max(x => x.Kp):0.#}")), Sub = T(Level(days.Max(g => g.Max(x => x.Kp)))) });
+            }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException) { }   // прогноз — дополнение, без него обойдёмся
             Status = $"Kp {last.Kp:0.#} · {Level(last.Kp)}";
         }
     }
@@ -235,7 +254,7 @@ namespace NIsland.Services
             using var doc = await Integrations.GetJson("https://api.nasa.gov/planetary/apod?api_key=" + Esc(key));
             var r = doc.RootElement;
             string title = Integrations.S(r, "title"), date = Integrations.S(r, "date"), url = Integrations.S(r, "url"), hd = Integrations.S(r, "hdurl"), type = Integrations.S(r, "media_type");
-            var page = "https://apod.nasa.gov/apod/ap" + (DateTime.TryParse(date, out var d) ? d.ToString("yyMMdd") : "") + ".html";
+            var page = "https://apod.nasa.gov/apod/ap" + (DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d.ToString("yyMMdd", CultureInfo.InvariantCulture) : "") + ".html";
             bool image = type == "image";
             if (St("date") != date)
             {
@@ -248,7 +267,7 @@ namespace NIsland.Services
             {
                 new()
                 {
-                    Title = title, Sub = date + (image ? "" : " · видео"), Url = page,
+                    Title = title, Sub = date + (image ? "" : " · " + T("видео")), Url = page,
                     ActionText = image ? "Обоями" : null,
                     Action = image ? async () => await SetWallpaper(hd != "" ? hd : url) : null,
                 },
@@ -284,24 +303,44 @@ namespace NIsland.Services
 
         public override async Task Poll()
         {
-            var rows = new List<HubRow>();
-            foreach (var repo in Lines("repos").Take(20))
+            using var gate = new System.Threading.SemaphoreSlim(4);
+            var got = await Task.WhenAll(Lines("repos").Select(RepoName).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).Select(async name =>
             {
-                var name = repo.Replace("https://github.com/", "").Trim('/');
-                try
+                await gate.WaitAsync();
+                try { return (Row: await One(name), Error: (Exception)null); }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
                 {
-                    using var doc = await Integrations.GetJson($"https://api.github.com/repos/{name}/releases/latest");
-                    var r = doc.RootElement;
-                    string tag = Integrations.S(r, "tag_name"), url = Integrations.S(r, "html_url"), pub = Integrations.S(r, "published_at");
-                    var key = "v:" + name;
-                    if (St(key) != null && St(key) != tag) Notify($"Вышла {name.Split('/').Last()} {tag}", Integrations.S(r, "name"), url, important: false);
-                    if (St(key) != tag) SetSt(key, tag);
-                    rows.Add(new HubRow { Title = $"{name.Split('/').Last()} {tag}", Sub = name + (DateTime.TryParse(pub, out var d) ? " · " + d.ToString("d MMM yyyy", Fmt.Ru) : ""), Url = url });
+                    var why = e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound } ? "нет такого репозитория" : e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden } ? "GitHub просит подождать — слишком много запросов за час" : Integrations.Reason(e);
+                    return (Row: new HubRow { Title = name, Sub = T("Ошибка: ") + T(why) }, Error: e);
                 }
-                catch (Exception e) { rows.Add(new HubRow { Title = name, Sub = "Ошибка: " + Integrations.Reason(e) }); }
+                finally { gate.Release(); }
+            }));
+            if (got.Length > 0 && got.All(g => g.Error != null && Integrations.Temporary(g.Error))) throw got[0].Error;   // нет связи — старый список полезнее списка ошибок
+            Rows = got.Select(g => g.Row).ToList();
+            Status = $"Слежу за {got.Count(g => g.Error == null)}";
+        }
+
+        /// <summary>Ссылка на любую страницу проекта или «владелец/проект» → «владелец/проект».</summary>
+        internal static string RepoName(string s) =>
+            Regex.Match(s.Trim(), @"^(?:https?://)?(?:www\.)?(?:github\.com/)?([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#].*)?$", RegexOptions.IgnoreCase) is { Success: true } m ? m.Groups[1].Value : s.Trim();
+
+        async Task<HubRow> One(string name)
+        {
+            JsonDocument doc = null;
+            try { doc = await Integrations.GetJson($"https://api.github.com/repos/{name}/releases/latest"); }
+            catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+            // «последнего» выпуска нет, если все помечены как предварительные
+            using var list = doc ?? await Integrations.GetJson($"https://api.github.com/repos/{name}/releases?per_page=1");
+            var r = list.RootElement;
+            if (r.ValueKind == JsonValueKind.Array)
+            {
+                if (r.GetArrayLength() == 0) return new HubRow { Title = name.Split('/')[^1], Sub = name + " · " + T("выпусков ещё нет"), Url = "https://github.com/" + name };
+                r = r[0];
             }
-            Rows = rows;
-            Status = $"Слежу за {rows.Count}";
+            string tag = Integrations.S(r, "tag_name"), url = Integrations.S(r, "html_url"), key = "v:" + name, was = St(key);
+            if (was != null && was != tag) Notify($"Вышла {name.Split('/')[^1]} {tag}", Integrations.S(r, "name"), url, important: false);
+            SetSt(key, tag);
+            return new HubRow { Title = $"{name.Split('/')[^1]} {tag}", Sub = name + (DateTime.TryParse(Integrations.S(r, "published_at"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? " · " + d.ToString("d MMM yyyy", Fmt.Ru) : ""), Url = url };
         }
     }
 
@@ -320,18 +359,23 @@ namespace NIsland.Services
         {
             var lang = I18n.Current is "uk" or "en" ? I18n.Current : "ru";
             var now = DateTime.Now;
-            using var doc = await Integrations.GetJson($"https://api.wikimedia.org/feed/v1/wikipedia/{lang}/onthisday/selected/{now:MM}/{now:dd}");
-            var items = doc.RootElement.TryGetProperty("selected", out var sel) ? sel.EnumerateArray().Take(10).Select(e => (
-                Year: Integrations.S(e, "year"), Text: Integrations.S(e, "text"),
-                Url: e.TryGetProperty("pages", out var pg) && pg.GetArrayLength() > 0 && pg[0].TryGetProperty("content_urls", out var cu)
-                     && cu.TryGetProperty("desktop", out var dk) ? Integrations.S(dk, "page") : null)).ToList() : new();
-            if (Flag("morning") && St("day") != now.ToString("yyyyMMdd") && now.Hour >= 8 && items.Count > 0)
+            List<(string Year, string Text, string Url)> items = new();
+            foreach (var kind in new[] { "selected", "events" })   // избранное есть не на каждый день и не на каждом языке
+            {
+                using var doc = await Integrations.GetJson($"https://api.wikimedia.org/feed/v1/wikipedia/{lang}/onthisday/{kind}/{now:MM}/{now:dd}");
+                if (doc.RootElement.TryGetProperty(kind, out var sel)) items = sel.EnumerateArray().Take(12).Select(e => (
+                    Integrations.S(e, "year"), Integrations.S(e, "text"),
+                    e.TryGetProperty("pages", out var pg) && pg.GetArrayLength() > 0 && pg[0].TryGetProperty("content_urls", out var cu)
+                        && cu.TryGetProperty("desktop", out var dk) ? Integrations.S(dk, "page") : null)).ToList();
+                if (items.Count > 0) break;
+            }
+            if (Flag("morning") && St("day") != now.ToString("yyyyMMdd") && now.Hour is >= 7 and < 13 && items.Count > 0)
             {
                 SetSt("day", now.ToString("yyyyMMdd"));
                 var it = items[new Random().Next(items.Count)];
                 Notify("Этот день: " + it.Year, it.Text, it.Url);
             }
-            Rows = items.Select(i => new HubRow { Title = i.Year + " — " + i.Text, Sub = "Википедия", Url = i.Url }).ToList();
+            Rows = items.Select(i => new HubRow { Title = i.Year + " — " + i.Text, Sub = T("Википедия"), Url = i.Url }).ToList();
             Status = now.ToString("d MMMM", Fmt.Ru);
         }
     }

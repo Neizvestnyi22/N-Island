@@ -92,6 +92,7 @@ namespace NIsland
 
         readonly List<PageInfo> _all;
         List<PageInfo> _pages = new();
+        public IEnumerable<string> PageKeys => _pages.Select(p => p.Key);
         int _idx;
 
         readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -731,6 +732,9 @@ namespace NIsland
         }
 
         /// <summary>Важность всплывашки: более важная не перебивается менее важной.</summary>
+        /// <summary>Слова агента (ждёт, закончил) — дождутся, пока освободится место; ход задачи — нет.</summary>
+        static bool AgentSays(Activity a) => a.Kind == "agent" && a.Progress == null;
+
         static int Prio(string kind) => kind switch
         {
             "incall" or "alert" => 100,
@@ -762,14 +766,16 @@ namespace NIsland
             if (_mode == Mode.Activity && _act != null && _act.Kind != a.Kind && Prio(a.Kind) < Prio(_act.Kind) && DateTime.Now < _actEnds)
             {
                 // сейчас на экране что-то важнее — напоминания подождут, мелочь отбрасываем
-                if (a.Kind is "water" or "pomodoro" or "event" or "prayer" or "timer" or "eye" or "stand") _pending = a;
+                if (a.Kind is "water" or "pomodoro" or "event" or "prayer" or "timer" or "eye" or "stand" || AgentSays(a)) _pending = a;
                 return;
             }
+            // полоса хода задачи не затирает «агент ждёт подтверждения»: её пришлют ещё раз, а вопрос потерялся бы
+            if (_mode == Mode.Activity && _act != null && AgentSays(_act) && a.Kind == "agent" && !AgentSays(a) && DateTime.Now < _actEnds) return;
             if (a.Kind is "usb" or "output" or "battery") _devQuietUntil = DateTime.Now.AddSeconds(6);
             _actEnds = DateTime.Now.AddSeconds(Math.Max(1, a.Seconds));
             if (_mode == Mode.Expanded)
             {
-                if (a.Kind is "water" or "pomodoro" or "event" or "prayer" or "timer" or "usb") _pending = a;
+                if (a.Kind is "water" or "pomodoro" or "event" or "prayer" or "timer" or "usb" || AgentSays(a)) _pending = a;
                 else if (a.Kind is "pick") Collapse(true);
                 else return;
                 if (_mode == Mode.Expanded) return;

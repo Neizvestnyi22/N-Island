@@ -40,12 +40,13 @@ namespace NIsland
         readonly TextBlock _hint = UI.Text("", 18);
         readonly StackPanel _list = new();
         readonly Border _answer = new() { Visibility = Visibility.Collapsed };
-        readonly TextBlock _answerText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, Foreground = Brushes.White };
+        readonly TextBlock _answerText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, Foreground = Brushes.White, Tag = "no-translate" };
         readonly TextBlock _footer = UI.Text("", 11);
         readonly Border _card;
         readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(90) };
         List<Hit> _hits = new();
         int _sel;
+        string _shownFor;
         int _gen;
         CancellationTokenSource _aiCts;
         IntPtr _hwnd, _prevFg;
@@ -271,10 +272,10 @@ namespace NIsland
 
             // в интернете
             var engine = S.SearchEngine switch { "yandex" => ("Яндекс", "https://yandex.ru/search/?text="), "bing" => ("Bing", "https://www.bing.com/search?q="), _ => ("Google", "https://www.google.com/search?q=") };
-            bool url = Regex.IsMatch(q, @"^(https?://)?[\w\-]+(\.[\w\-]+)+(/\S*)?$") && !q.Contains(' ');
-            if (url)
+            var url = Fields.Web(q);
+            if (url != null)
             {
-                hits.Add(new Hit { Title = "Открыть " + q, Sub = "Сайт", Glyph = "", Score = 150, Run = () => SystemService.Run(q.StartsWith("http") ? q : "https://" + q) });
+                hits.Add(new Hit { Title = "Открыть " + q, Sub = "Сайт", Glyph = "", Score = 150, Run = () => SystemService.Run(url) });
                 hits.Add(new Hit { Title = "Проверить ссылку: " + q, Sub = "Фишинг, сокращатели, возраст домена — OSINT", Glyph = "", Score = 140, Run = () => { Osint.Pending = q; App.ShowCenter("osint"); } });
             }
             hits.Add(new Hit { Title = $"Искать в {engine.Item1}: {q}", Sub = "Интернет", Glyph = "", Score = 5, Run = () => SystemService.Run(engine.Item2 + Uri.EscapeDataString(q)) });
@@ -323,18 +324,22 @@ namespace NIsland
         void Prepend(Hit h)
         {
             _hits.Insert(0, h);
-            _sel = 0;
+            // уже выбрали стрелками — выбор остаётся на своей строке: иначе Enter запустил бы не то
+            _sel = _sel > 0 ? _sel + 1 : 0;
             Render();
         }
 
         void Show(List<Hit> hits, string footer)
         {
+            var picked = _sel > 0 && _sel < _hits.Count ? _hits[_sel] : null;
             var usage = Store.Data.SpotlightUsage ?? new();
             foreach (var h in hits)
                 if (h.Key != null && usage.TryGetValue(h.Key, out var n)) h.Score += Math.Min(25, 6 * Math.Log2(1 + n));   // чем чаще запускаешь — тем выше
             _hits = hits.GroupBy(h => h.Title + "|" + h.Sub).Select(g => g.OrderByDescending(x => x.Score).First())
                         .OrderByDescending(h => h.Score).Take(9).ToList();
-            _sel = 0;
+            // тот же запрос дочитался через 90 мс — выбор стрелками не сбрасываем
+            _sel = picked != null && _shownFor == _box.Text ? Math.Max(0, _hits.FindIndex(h => h.Title == picked.Title && h.Sub == picked.Sub)) : 0;
+            _shownFor = _box.Text;
             _footer.Text = footer != null ? I18n.T(footer) : AppIndex.Apps.Count == 0 ? I18n.T("Загружаю список программ…") : "";
             Render();
         }
@@ -380,22 +385,32 @@ namespace NIsland
             _answer.Visibility = Visibility.Visible;
             _answerText.Text = I18n.T("Думаю…");
             var sb = new System.Text.StringBuilder();
+            bool done = false;
             try
             {
                 var res = await Ai.Ask(new[] { new AiMessage("user", q) }, delta =>
                 {
-                    sb.Append(delta);
-                    Dispatcher.BeginInvoke(new Action(() => { if (!cts.IsCancellationRequested) _answerText.Text = sb.ToString(); }));
+                    string now;
+                    lock (sb)
+                    {
+                        if (delta == "") sb.Clear();   // основной ИИ не ответил — начинает запасной
+                        else sb.Append(delta);
+                        now = Ai.StripThinkPartial(sb.ToString());
+                    }
+                    Dispatcher.BeginInvoke(new Action(() => { if (!cts.IsCancellationRequested && !done) _answerText.Text = now == "" ? I18n.T("Думаю…") : now; }));
                 }, cts.Token);
                 if (cts.IsCancellationRequested) return;
-                _answerText.Text = res.Trim();
-                var answer = res.Trim();
+                done = true;
+                var answer = Ai.StripThink(res).Trim();
+                _answerText.Text = answer == "" ? I18n.T("(пустой ответ)") : answer;
+                // пока ИИ думал, в поле уже пишут другое: Enter должен относиться к новому тексту
+                if (answer == "" || _box.Text.Trim().TrimStart('?').Trim() != q) return;
                 _hits.Insert(0, new Hit { Title = "Скопировать ответ", Sub = "Или продолжить разговор в острове — Ctrl+Alt+A", Glyph = "", Score = 999, Run = () => Copy(answer) });
                 _sel = 0;
                 Render();
             }
             catch (OperationCanceledException) { }
-            catch (Exception e) { if (!cts.IsCancellationRequested) _answerText.Text = I18n.T("Ошибка ИИ: ") + e.Message; }
+            catch (Exception e) { done = true; if (!cts.IsCancellationRequested) _answerText.Text = I18n.T("Ошибка ИИ: ") + e.Message; }
         }
 
         // ------------------------------------------------------------------
@@ -444,8 +459,7 @@ namespace NIsland
                 var text = m.Groups[2].Value;
                 yield return new Hit { Title = "Добавить заметку: " + text, Sub = "В «Заметки» острова", Glyph = "", Score = 180, Run = () =>
                 {
-                    Store.Data.Notes = (Store.Data.Notes ?? "").TrimEnd() + (string.IsNullOrWhiteSpace(Store.Data.Notes) ? "" : "\n") + text;
-                    Store.SaveData();
+                    Daily.AddNote(text);
                     App.Island?.Toast("", "Заметка добавлена", text);
                 } };
             }

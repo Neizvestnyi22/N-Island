@@ -193,7 +193,8 @@ namespace NIsland.Services
         static HashSet<string> _procsUp = new(StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> _limitWarned = new(StringComparer.OrdinalIgnoreCase);
         static DateTime _focusToastAt, _loadAt, _cpuHighSince = DateTime.MinValue, _ramHighSince = DateTime.MinValue;
-        static string _reportSent, _alarmFired;
+        static string _reportSent, _alarmMinute;
+        static readonly HashSet<string> _alarmFired = new();
 
         static void Tick()
         {
@@ -239,6 +240,7 @@ namespace NIsland.Services
 
             if (AwakeUntil is DateTime au && now >= au) SetAwake(false, 0);
             if (_tick % 6 == 0) Minute(now);                    // раз в минуту
+            if (_tick % 6 == 3) _ = Task.Run(LanWatch.Tick);    // сам решает, пора ли осмотреть домашнюю сеть
             if (_tick % 30 == 3) _ = Task.Run(Wifi);            // раз в 5 минут
             if (_tick % 60 == 5) Battery(now);                  // раз в 10 минут
             if (_tick % 90 == 7) _ = Task.Run(CheckIp);         // раз в 15 минут
@@ -298,7 +300,7 @@ namespace NIsland.Services
             }
 
             // ежедневный отчёт
-            if (!string.IsNullOrEmpty(S.DailyReportTime) && now.ToString("HH:mm") == S.DailyReportTime && _reportSent != Key(now))
+            if (!string.IsNullOrEmpty(S.DailyReportTime) && now.ToString("HH:mm") == Fields.Time(S.DailyReportTime).Value && _reportSent != Key(now))
             {
                 _reportSent = Key(now);
                 ToPhone?.Invoke(Report(now.Date));
@@ -364,7 +366,7 @@ namespace NIsland.Services
 
         static void Procs()
         {
-            var want = S.WatchProcs.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var want = Fields.Processes(S.WatchProcs).Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var running = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var w in want) { try { if (Process.GetProcessesByName(w).Length > 0) running.Add(w); } catch { } }
             foreach (var n in running.Where(n => !_procsUp.Contains(n))) { Event("proc", n + " запущен"); ToPhone?.Invoke($"▶ На ПК запущен <b>{H(n)}</b>"); }
@@ -462,7 +464,7 @@ namespace NIsland.Services
         public static DateTime? FocusUntil { get; private set; }
 
         public static HashSet<string> FocusApps() =>
-            (S.FocusBlockApps ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            (Fields.Processes(S.FocusBlockApps).Value).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         public static void StartFocus(int minutes)
         {
@@ -474,11 +476,11 @@ namespace NIsland.Services
         /// <summary>Будильники: «07:30|Подъём;13:00|Обед».</summary>
         public static List<(string Time, string Label)> AlarmList() =>
             (S.Alarms ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).Select(a => a.Split('|', 2))
-                .Where(p => System.Text.RegularExpressions.Regex.IsMatch(p[0].Trim(), @"^\d{1,2}:\d{2}$"))
-                .Select(p => (p[0].Trim().PadLeft(5, '0'), p.Length > 1 ? p[1].Trim() : "Будильник")).OrderBy(x => x.Item1).ToList();
+                .Where(p => System.Text.RegularExpressions.Regex.IsMatch(p[0].Trim(), @"^([01]?\d|2[0-3]):[0-5]\d$"))
+                .Select(p => (p[0].Trim().PadLeft(5, '0'), p.Length > 1 && p[1].Trim() != "" ? p[1].Trim() : "Будильник")).OrderBy(x => x.Item1).ToList();
 
         public static void SetAlarms(IEnumerable<(string Time, string Label)> list) =>
-            S.Alarms = string.Join(";", list.Select(a => a.Time + "|" + a.Label.Replace(";", ",").Replace("|", "/")));
+            S.Alarms = string.Join(";", list.Distinct().Select(a => a.Time + "|" + a.Label.Replace(";", ",").Replace("|", "/")));
 
         static readonly List<(DateTime At, string Label)> _snoozed = new();
 
@@ -487,8 +489,9 @@ namespace NIsland.Services
         static void Alarms(DateTime now)
         {
             var hm = now.ToString("HH:mm");
+            if (_alarmMinute != hm) { _alarmMinute = hm; _alarmFired.Clear(); }
             foreach (var (time, label) in AlarmList())
-                if (time == hm && _alarmFired != hm + label) { _alarmFired = hm + label; Ring(label); }
+                if (time == hm && _alarmFired.Add(label)) Ring(label);   // два будильника на одну минуту звенят по разу, а не по очереди без конца
             lock (_snoozed)
                 foreach (var s in _snoozed.Where(s => now >= s.At).ToList()) { _snoozed.Remove(s); Ring(s.Label); }
         }

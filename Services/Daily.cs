@@ -26,6 +26,20 @@ namespace NIsland.Services
         static AppData D => Store.Data;
 
         public static event Action Changed;
+
+        /// <summary>В первый лист заметок дописали не с самой страницы.</summary>
+        public static event Action NoteAdded;
+
+        /// <summary>Дописать строку в заметки — одно место для бота, поиска, буфера и MCP.</summary>
+        public static void AddNote(string text)
+        {
+            text = (text ?? "").Trim();
+            if (text == "") return;
+            var was = (D.Notes ?? "").TrimEnd();
+            D.Notes = was == "" ? text : was + "\n" + text;
+            Store.SaveData();
+            NoteAdded?.Invoke();
+        }
         public static void Notify() { Store.SaveData(); Changed?.Invoke(); }
 
         // ---------- задачи ----------

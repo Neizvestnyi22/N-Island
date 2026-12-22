@@ -59,26 +59,38 @@ namespace NIsland.Services
 
         public static void Apply()
         {
+            Error = null;
             Stop();
             if (!S.McpOn) return;
+            if (S.McpPort is < 1024 or > 65535) S.McpPort = 7385;
+            TcpListener l = null;
             try
             {
-                _listener = new TcpListener(IPAddress.Loopback, Math.Clamp(S.McpPort, 1024, 65535));
-                _listener.Start();
+                l = new TcpListener(IPAddress.Loopback, S.McpPort);
+                l.Start();
+                _listener = l;
                 _cts = new CancellationTokenSource();
                 var ct = _cts.Token;
                 // мосту stdio нужно знать порт и токен
                 if (!Store.ReadOnly) File.WriteAllText(InfoFile, JsonSerializer.Serialize(new { port = S.McpPort, token = Token }));
-                _ = Task.Run(() => AcceptLoop(ct));
-                Error = null;
+                _ = Task.Run(() => AcceptLoop(l, ct));
             }
             catch (Exception e)
             {
+                try { _cts?.Cancel(); l?.Stop(); } catch { }   // иначе порт остался бы занят до перезапуска
                 _listener = null;
                 Error = e is SocketException se && se.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"Порт {S.McpPort} занят другой программой — выбери другой" : e.Message;
                 NIsland.Core.Log.Info("mcp: " + e.Message);
             }
             Changed?.Invoke();
+        }
+
+        /// <summary>Порт, который сейчас никто не занял: сначала рядом с обычным, чтобы его было легко узнать.</summary>
+        public static int FreePort()
+        {
+            for (int p = 7385; p < 7485; p++)
+                try { var l = new TcpListener(IPAddress.Loopback, p); l.Start(); l.Stop(); return p; } catch (SocketException) { }
+            return 7385;
         }
 
         public static void Stop()
@@ -88,12 +100,14 @@ namespace NIsland.Services
             Changed?.Invoke();
         }
 
-        static async Task AcceptLoop(CancellationToken ct)
+        static async Task AcceptLoop(TcpListener l, CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
             {
                 TcpClient c;
-                try { c = await _listener.AcceptTcpClientAsync(ct); }
+                try { c = await l.AcceptTcpClientAsync(ct); }
+                // клиент оборвал соединение на полпути — это не повод переставать принимать остальных
+                catch (SocketException) when (!ct.IsCancellationRequested) { try { await Task.Delay(200, ct); } catch { break; } continue; }
                 catch { break; }
                 _ = Task.Run(() => Serve(c, ct));
             }
@@ -136,13 +150,23 @@ namespace NIsland.Services
                                            .ToDictionary(g => g.Key, g => g.First()[(g.First().IndexOf(':') + 1)..].Trim());
                         int len = headers.TryGetValue("content-length", out var cl) && int.TryParse(cl, out var n) ? n : 0;
                         // лишнее не обрезаем: хвост такого запроса разобрался бы как следующий запрос
-                        if (len is < 0 or > 4 * 1024 * 1024 || headers.ContainsKey("transfer-encoding")) return;
+                        if (len is < 0 or > MaxBody) return;
                         known = Authorized(req[1], headers);
-                        if (!known && len > 64 * 1024) return;   // без токена большие запросы в память не читаем
-                        var body = len > 0 ? await ReadBody(stream, len, ct) : "";
+                        int cap = known ? MaxBody : 64 * 1024;   // без токена большие запросы в память не читаем
+                        if (len > cap) return;
+                        if (headers.TryGetValue("expect", out var ex) && ex.StartsWith("100", StringComparison.Ordinal)) await stream.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray(), ct);
+                        string body;
+                        if (headers.TryGetValue("transfer-encoding", out var te))
+                        {
+                            // так шлют запросы некоторые клиенты (например, MCP на .NET): размер заранее не назван
+                            if (!te.Equals("chunked", StringComparison.OrdinalIgnoreCase) || headers.ContainsKey("content-length")) return;
+                            body = await ReadChunked(stream, cap, ct);
+                            if (body == null) return;
+                        }
+                        else body = len > 0 ? await ReadBody(stream, len, ct) : "";
                         var (status, type, payload, extra) = await Route(req[0], req[1], headers, body);
                         var bytes = Encoding.UTF8.GetBytes(payload ?? "");
-                        var sb = new StringBuilder($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 202 ? "Accepted" : status == 401 ? "Unauthorized" : status == 403 ? "Forbidden" : status == 405 ? "Method Not Allowed" : "Error")}\r\n");
+                        var sb = new StringBuilder($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 202 ? "Accepted" : status == 401 ? "Unauthorized" : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : "Error")}\r\n");
                         sb.Append($"Content-Type: {type}\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-store\r\n");
                         if (extra != null) sb.Append(extra);
                         bool keep = status != 401 && !(headers.TryGetValue("connection", out var conn) && conn.Equals("close", StringComparison.OrdinalIgnoreCase));
@@ -169,6 +193,40 @@ namespace NIsland.Services
                 if (c >= 4 && buf[c - 4] == '\r' && buf[c - 3] == '\n' && buf[c - 2] == '\r' && buf[c - 1] == '\n') return Encoding.ASCII.GetString(buf.ToArray(), 0, c - 4);
             }
             return null;
+        }
+
+        const int MaxBody = 4 * 1024 * 1024;
+
+        /// <summary>Тело частями: «размер в hex, данные» до нулевой части. Больше cap или не по правилам — null.</summary>
+        static async Task<string> ReadChunked(NetworkStream s, int cap, CancellationToken ct)
+        {
+            using var all = new MemoryStream();
+            var one = new byte[1];
+            async Task<string> Line()
+            {
+                var sb = new StringBuilder();
+                while (sb.Length < 1024)
+                {
+                    if (await s.ReadAsync(one, ct) == 0) return null;
+                    if (one[0] == '\n') return sb.ToString().TrimEnd('\r');
+                    sb.Append((char)one[0]);
+                }
+                return null;
+            }
+            while (true)
+            {
+                var head = (await Line())?.Split(';')[0].Trim();
+                if (head == null || !int.TryParse(head, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var n) || n < 0 || all.Length + n > cap) return null;
+                if (n == 0)
+                {
+                    for (int i = 0; i < 32; i++) { var tail = await Line(); if (tail == null) return null; if (tail == "") return Encoding.UTF8.GetString(all.GetBuffer(), 0, (int)all.Length); }
+                    return null;
+                }
+                var part = new byte[n];
+                await s.ReadExactlyAsync(part, ct);
+                all.Write(part);
+                if (await Line() != "") return null;
+            }
         }
 
         static async Task<string> ReadBody(NetworkStream s, int len, CancellationToken ct)
@@ -236,15 +294,16 @@ namespace NIsland.Services
         static async Task<string> One(JsonObject req)
         {
             if (req == null) return Err(null, -32600, "Invalid Request");
+            static string Text(JsonNode n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
             var id = req["id"];
-            var method = req["method"]?.GetValue<string>() ?? "";
+            var method = Text(req["method"]) ?? "";
             var prm = req["params"] as JsonObject;
             if (id == null) return null;   // уведомление (notifications/initialized и т. п.) — без ответа
             switch (method)
             {
                 case "initialize":
                 {
-                    var ver = prm?["protocolVersion"]?.GetValue<string>() ?? ProtocolVersion;
+                    var ver = Text(prm?["protocolVersion"]) ?? ProtocolVersion;
                     return Ok(id, new JsonObject
                     {
                         ["protocolVersion"] = ver is "2024-11-05" or "2025-03-26" or "2025-06-18" ? ver : ProtocolVersion,
@@ -269,13 +328,18 @@ namespace NIsland.Services
                 }
                 case "tools/call":
                 {
-                    var name = prm?["name"]?.GetValue<string>();
+                    var name = Text(prm?["name"]);
                     var tool = Tools.FirstOrDefault(t => t.Name == name);
                     if (tool == null) return Err(id, -32602, "Unknown tool: " + name);
                     if (tool.Level > S.McpLevel) return Ok(id, Result("Инструмент выключен: в N-Island → Настройки → MCP разреши уровень «" + LevelName(tool.Level) + "»", true));
-                    var args = JsonDocument.Parse((prm?["arguments"] ?? new JsonObject()).ToJsonString()).RootElement;
+                    if (prm["arguments"] is not (null or JsonObject)) return Err(id, -32602, "arguments must be an object");
+                    using var doc = JsonDocument.Parse((prm["arguments"] ?? new JsonObject()).ToJsonString());
+                    var args = doc.RootElement;
                     try
                     {
+                        // обязательное не передали — так и говорим: раньше прогресс молча становился нулём
+                        foreach (var need in tool.Schema["required"].AsArray().Select(x => x.GetValue<string>()))
+                            if (Str(args, need) is not { } got || got.Trim() == "" && need != "value") throw new InvalidOperationException("Не передан параметр «" + need + "»");
                         var r = await tool.Run(args);
                         Note(name, true, r is string s0 ? Cut(s0, 80) : "");
                         return Ok(id, r is Image img
@@ -343,7 +407,20 @@ namespace NIsland.Services
         }
 
         static string Str(JsonElement a, string k, string def = null) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? (v.ValueKind == JsonValueKind.String ? v.GetString() : v.ToString()) : def;
-        static double Num(JsonElement a, string k, double def) => double.TryParse(Str(a, k), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : def;
+        /// <summary>Число; не передано — def, передано не число — ошибка (а не подмена значением по умолчанию).</summary>
+        static double Num(JsonElement a, string k, double def)
+        {
+            var s = Str(a, k);
+            if (string.IsNullOrWhiteSpace(s)) return def;
+            return double.TryParse(s.Trim().TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : throw new InvalidOperationException($"«{k}» — это число, а не «{Cut(s, 40)}»");
+        }
+
+        static bool Bool(string s, string k) => s.Trim().ToLowerInvariant() switch
+        {
+            "true" or "1" or "yes" or "on" or "да" => true, "false" or "0" or "no" or "off" or "нет" => false,
+            _ => throw new InvalidOperationException($"«{k}» — это true или false, а не «{Cut(s, 40)}»"),
+        };
+        static bool Flag(JsonElement a, string k) => Str(a, k) is { } s && s.Trim() != "" && Bool(s, k);
         static Task<T> Ui<T>(Func<T> f) => System.Windows.Application.Current.Dispatcher.InvokeAsync(f).Task;
         static Task Ui(Action f) => System.Windows.Application.Current.Dispatcher.InvokeAsync(f).Task;
 
@@ -365,6 +442,49 @@ namespace NIsland.Services
         static IEnumerable<PropertyInfo> EditableSettings() => typeof(Settings).GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.CanWrite && p.CanRead && (p.PropertyType == typeof(bool) || p.PropertyType == typeof(int) || p.PropertyType == typeof(string) || p.PropertyType == typeof(double))
                         && SettingPrefixes.Any(x => p.Name.StartsWith(x, StringComparison.Ordinal)) && !p.Name.Contains("Key") && !p.Name.Contains("Token") && !p.Name.Contains("Bounds"));
+
+        // границы — те же, что у ползунков в настройках: «ширина 99999» убрала бы остров с экрана
+        static readonly Dictionary<string, (int Min, int Max)> Ranges = new()
+        {
+            ["NotchWidth"] = (140, 320), ["ExpandedWidth"] = (560, 860), ["GlassTint"] = (0, 100), ["MascotSize"] = (70, 140), ["MascotSpeed"] = (50, 200), ["LiquidRefract"] = (0, 100), ["GlassVibrancy"] = (50, 220),
+            ["MaxRadius"] = (6, 40), ["NotchHeight"] = (24, 44), ["BlurRadius"] = (0, 60), ["LyricsFontSize"] = (10, 24), ["LyricsLeadMs"] = (0, 1000), ["LyricsLatencyMs"] = (-50, 600), ["LyricsAnimMs"] = (150, 1500),
+            ["LyricsActiveScale"] = (100, 130), ["LyricsLineGap"] = (0, 24), ["DeskLyricsSize"] = (16, 72), ["DeskLyricsOpacity"] = (20, 100), ["IslandOpacity"] = (20, 100), ["IdleOpacity"] = (10, 100), ["BgOpacity"] = (10, 100),
+            ["VizQuality"] = (1, 3), ["VizSens"] = (20, 400), ["VizSmooth"] = (0, 90), ["VizTrail"] = (0, 100), ["VizSpeed"] = (10, 400), ["VizDensity"] = (30, 300), ["VizGlow"] = (0, 100), ["VizBeatFx"] = (0, 200),
+            ["VizSat"] = (0, 150), ["VizBright"] = (40, 160), ["VizFps"] = (30, 60), ["VizAutoSec"] = (10, 300),
+        };
+
+        static IEnumerable<string> Choices(string name) => name switch
+        {
+            "VizStyle" or "VizWinStyle" => NIsland.Controls.Visualizer.Styles.Select(s => s.Key),
+            "VizPalette" or "VizWinPalette" => NIsland.Controls.Visualizer.Palettes.Select(p => p.Key),
+            "Mascot" => NIsland.Controls.Mascot.Skins.Select(m => m.Key).Prepend("none"),
+            "Mode" => Modes.All.Select(m => m.Key),
+            "OpenMode" => new[] { "hover", "click" }, "AnimSpeed" => new[] { "smooth", "normal", "fast" }, "WeatherView" => new[] { "hours", "days", "more" }, "VizBg" => new[] { "none", "dark", "art", "vignette" },
+            "LyricsStyle" => new[] { "apple", "classic", "neon", "minimal", "bounce" }, "LyricsColor" => new[] { "white", "accent", "art" }, "LyricsAlign" => new[] { "left", "center" },
+            "LyricsFont" => new[] { "default", "light", "serif", "mono", "script" }, _ => null,
+        };
+
+        /// <summary>Значение настройки от агента: неподходящее не сохраняем, а объясняем, какое нужно.</summary>
+        internal static object Checked(PropertyInfo prop, string raw)
+        {
+            raw = raw.Trim();
+            var name = prop.Name;
+            if (prop.PropertyType == typeof(bool)) return Bool(raw, name);
+            if (prop.PropertyType == typeof(int))
+            {
+                if (!int.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)) throw new InvalidOperationException($"«{name}» — это целое число");
+                if (Ranges.TryGetValue(name, out var r) && (n < r.Min || n > r.Max)) throw new InvalidOperationException($"«{name}» — от {r.Min} до {r.Max}");
+                return n;
+            }
+            if (prop.PropertyType == typeof(double)) return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) && double.IsFinite(x) ? x : throw new InvalidOperationException($"«{name}» — это число");
+            if (name is "Accent" or "VizColorA" or "VizColorB" || name.StartsWith("Mascot", StringComparison.Ordinal) && raw.StartsWith('#'))
+            {
+                var (hex, err) = Fields.Hex(raw);
+                return string.IsNullOrEmpty(hex) ? throw new InvalidOperationException(err ?? $"«{name}» — цвет вида #FF375F") : hex;
+            }
+            if (Choices(name)?.ToList() is { } list && !list.Contains(raw)) throw new InvalidOperationException($"«{name}» — одно из: " + string.Join(", ", list));
+            return raw.Length > 300 ? throw new InvalidOperationException("Слишком длинное значение") : raw;
+        }
 
         public static readonly List<Tool> Tools = new()
         {
@@ -393,7 +513,7 @@ namespace NIsland.Services
             {
                 var m = MediaService.I;
                 if (m.Lyrics == null) return "Текст не найден";
-                bool ts = Str(a, "timestamps") == "True" || Str(a, "timestamps") == "true";
+                bool ts = Flag(a, "timestamps");
                 return m.TrackLine + "\n\n" + string.Join("\n", m.Lyrics.Select(l => (ts && m.LyricsSynced ? $"[{(int)l.Time.TotalMinutes:00}:{l.Time.Seconds:00}] " : "") + l.Text));
             })),
             new("weather", "Погода", "Погода в городе пользователя: сейчас, советы и прогноз на несколько дней.", 0, Schema(), async _ =>
@@ -408,7 +528,7 @@ namespace NIsland.Services
             new("notes_get", "Заметки", "Текст заметок пользователя из острова.", 0, Schema(), async _ => await Ui(() => (object)(Store.Data.Notes ?? ""))),
             new("todos_list", "Задачи", "Список задач пользователя (id, текст, выполнена ли).", 0, Schema(), async _ => await Ui(() => (object)Store.Data.Todos.Select(t => new { id = t.Id, text = t.Text, done = t.Done }).ToList())),
             new("reminders_list", "Напоминания", "Ближайшие напоминания и события календаря острова.", 0, Schema(), async _ => await Ui(() => (object)Store.Data.Events.Where(e => e.At is DateTime d && d > DateTime.Now.AddHours(-1)).OrderBy(e => e.At).Take(30).Select(e => new { at = e.At?.ToString("yyyy-MM-dd HH:mm"), title = e.Title }).ToList())),
-            new("notifications_recent", "Последние уведомления", "Уведомления Windows, которые видел остров (приложение, заголовок, текст).", 0, Schema(("limit", "integer", "сколько (по умолчанию 15)", false)), async a => await Ui(() => (object)NotificationLog.Items.Take((int)Num(a, "limit", 15)).Select(n => new { app = n.App, title = n.Title, body = n.Body }).ToList())),
+            new("notifications_recent", "Последние уведомления", "Уведомления Windows, которые видел остров (приложение, заголовок, текст).", 0, Schema(("limit", "integer", "сколько (по умолчанию 15)", false)), async a => await Ui(() => (object)NotificationLog.Items.Take((int)Math.Clamp(Num(a, "limit", 15), 1, 100)).Select(n => new { app = n.App, title = n.Title, body = n.Body }).ToList())),
             new("settings_list", "Настройки острова", "Настройки вида и поведения острова, которые можно менять через settings_set: имя, тип, текущее значение.", 0, Schema(("filter", "string", "часть имени, например Viz или Mascot", false)), async a => await Ui(() =>
             {
                 var f = Str(a, "filter") ?? "";
@@ -429,7 +549,9 @@ namespace NIsland.Services
                 Schema(("path", "string", "полный путь к файлу", true)),
                 async a =>
                 {
-                    var p = Str(a, "path", "");
+                    var p = Str(a, "path", "").Trim().Trim('"');
+                    // обращение к сетевому пути отправило бы чужому серверу отпечаток пароля Windows
+                    if (p.Replace('/', '\\').StartsWith(@"\\")) throw new InvalidOperationException("Сетевые пути не проверяю — скопируй файл на этот ПК");
                     if (!System.IO.File.Exists(p)) throw new InvalidOperationException("Файл не найден: " + p);
                     var t = await Task.Run(() => Antivirus.ScanFile(p));
                     return new { path = t.Path, score = t.Score, verdict = t.Verdict, reasons = t.Reasons, sha256 = t.Sha256 };
@@ -441,11 +563,13 @@ namespace NIsland.Services
                 async a =>
                 {
                     var kind = Str(a, "kind", "agent");
+                    bool loud = Flag(a, "sound");
+                    double secs = Math.Clamp(Num(a, "seconds", 6), 2, 60);
                     var (glyph, tint) = Kinds.TryGetValue(kind, out var k) ? k : Kinds["agent"];
                     await Ui(() =>
                     {
-                        if (Str(a, "sound") is "true" or "True") Sound.Play(kind is "error" or "warning" ? SoundEvent.Alert : SoundEvent.Notification);
-                        App.Island?.ShowActivity(new Activity { Kind = "agent", Glyph = glyph, Tint = tint, Title = Str(a, "title", "Агент"), Sub = Str(a, "text", ""), Seconds = Math.Clamp(Num(a, "seconds", 6), 2, 60), Wide = true });
+                        if (loud) Sound.Play(kind is "error" or "warning" ? SoundEvent.Alert : SoundEvent.Notification);
+                        App.Island?.ShowActivity(new Activity { Kind = "agent", Glyph = glyph, Tint = tint, Title = Str(a, "title", "Агент"), Sub = Str(a, "text", ""), Seconds = secs, Wide = true });
                     });
                     return "Показано в острове";
                 }),
@@ -470,10 +594,12 @@ namespace NIsland.Services
                 Schema(("action", "string", "play | pause | toggle | next | prev | forward | back", true)),
                 async a =>
                 {
-                    var act = Str(a, "action", "toggle");
+                    var act = Str(a, "action", "toggle").Trim().ToLowerInvariant();
+                    if (act is not ("play" or "pause" or "toggle" or "next" or "prev" or "forward" or "back")) throw new InvalidOperationException("Нет такого действия. Есть: play, pause, toggle, next, prev, forward, back");
                     await Ui(() =>
                     {
                         var m = MediaService.I;
+                        if (!m.HasSession) throw new InvalidOperationException("Сейчас ничего не играет");
                         switch (act) { case "play": m.Play(); break; case "pause": m.Pause(); break; case "next": m.Next(); break; case "prev": m.Prev(); break; case "forward": m.SeekStep(1); break; case "back": m.SeekStep(-1); break; default: m.TogglePlay(); break; }
                     });
                     return "Готово: " + act;
@@ -482,12 +608,16 @@ namespace NIsland.Services
                 Schema(("percent", "number", "0–100", false), ("mute", "boolean", "true — без звука, false — со звуком", false)),
                 async a =>
                 {
-                    await Ui(() =>
+                    bool vol = !string.IsNullOrWhiteSpace(Str(a, "percent")), mute = !string.IsNullOrWhiteSpace(Str(a, "mute"));
+                    if (!vol && !mute) throw new InvalidOperationException("Передай percent (0–100) или mute");
+                    double pct = Math.Clamp(Num(a, "percent", 0), 0, 100);
+                    bool off = mute && Flag(a, "mute");
+                    return await Ui(() =>
                     {
-                        if (Str(a, "percent") != null) AudioService.I.SetVolume(Math.Clamp(Num(a, "percent", 50), 0, 100) / 100);
-                        if (Str(a, "mute") is { } mu && (mu is "true" or "True") != AudioService.I.Muted) AudioService.I.ToggleMute();
+                        if (vol) AudioService.I.SetVolume(pct / 100);
+                        if (mute && off != AudioService.I.Muted) AudioService.I.ToggleMute();
+                        return $"Громкость {(vol ? pct : AudioService.I.Volume * 100):0}%" + (AudioService.I.Muted ? ", звук выключен" : "");
                     });
-                    return "Готово";
                 }),
             new("set_mode", "Режим острова", "Режим: normal, dnd (не беспокоить), focus, minimal, night, game, present.", 1,
                 Schema(("mode", "string", "ключ режима", true)),
@@ -499,19 +629,23 @@ namespace NIsland.Services
                     return "Режим: " + mode;
                 }),
             new("note_add", "Добавить заметку", "Дописать строку в заметки острова.", 1, Schema(("text", "string", "текст", true)),
-                async a => { await Ui(() => { Store.Data.Notes = (Store.Data.Notes ?? "").TrimEnd() + (string.IsNullOrWhiteSpace(Store.Data.Notes) ? "" : "\n") + Str(a, "text", ""); Store.SaveData(); }); return "Добавлено"; }),
+                async a => { await Ui(() => Daily.AddNote(Str(a, "text", ""))); return "Добавлено"; }),
             new("todo_add", "Добавить задачу", "Новая задача в списке острова. Срок и повтор можно написать словами: «завтра в 9 отчёт», «каждый понедельник планёрка».", 1, Schema(("text", "string", "текст задачи", true)),
                 async a => { var id = await Ui(() => { return Daily.AddTodo(Str(a, "text", ""))?.Id ?? throw new InvalidOperationException("Пустой текст"); }); return "Задача добавлена, id " + id; }),
             new("todo_complete", "Отметить задачу", "Отметить задачу выполненной по id (из todos_list).", 1, Schema(("id", "string", "id задачи", true)),
-                async a => await Ui(() => { var t = Store.Data.Todos.FirstOrDefault(x => x.Id == Str(a, "id")); if (t == null) throw new InvalidOperationException("Нет такой задачи"); Daily.Complete(t, true); return "Готово: " + t.Text; })),
+                async a => await Ui(() => { var t = Store.Data.Todos.FirstOrDefault(x => x.Id == Str(a, "id")); if (t == null) throw new InvalidOperationException("Нет такой задачи. Список — todos_list"); if (t.Done) return "Уже выполнена: " + t.Text; Daily.Complete(t, true); return "Готово: " + t.Text; })),
             new("reminder_add", "Напоминание", "Напомнить пользователю: через N минут или в указанное время (HH:mm или yyyy-MM-dd HH:mm).", 1,
                 Schema(("text", "string", "о чём напомнить", true), ("minutes", "number", "через сколько минут", false), ("at", "string", "когда: HH:mm или yyyy-MM-dd HH:mm", false)),
                 async a =>
                 {
                     DateTime when;
-                    var at = Str(a, "at");
-                    if (at != null && DateTime.TryParse(at, out var d)) { when = at.Length <= 5 ? DateTime.Today + d.TimeOfDay : d; if (when < DateTime.Now) when = at.Length <= 5 ? when.AddDays(1) : throw new InvalidOperationException("Это время уже прошло"); }
-                    else when = DateTime.Now.AddMinutes(Math.Max(1, Num(a, "minutes", 10)));
+                    var at = Str(a, "at")?.Trim();
+                    DateTime d = default;
+                    // не поняли время — ошибка, а не молчаливое «через 10 минут»
+                    if (!string.IsNullOrEmpty(at) && !DateTime.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
+                        throw new InvalidOperationException("Не понял время «" + Cut(at, 40) + "»: нужно HH:mm или yyyy-MM-dd HH:mm");
+                    if (!string.IsNullOrEmpty(at)) { when = at.Length <= 5 ? DateTime.Today + d.TimeOfDay : d; if (when < DateTime.Now) when = at.Length <= 5 ? when.AddDays(1) : throw new InvalidOperationException("Это время уже прошло"); }
+                    else when = DateTime.Now.AddMinutes(Math.Clamp(Num(a, "minutes", 10), 1, 60 * 24 * 366));
                     await Ui(() => { Store.Data.Events.Add(new CalEvent { Date = when.Date, Time = when.ToString("HH:mm"), Title = Str(a, "text", "") }); Store.SaveData(); });
                     return "Напомню " + when.ToString("yyyy-MM-dd HH:mm");
                 }),
@@ -533,7 +667,7 @@ namespace NIsland.Services
                     var t = Str(a, "target", "").Trim();
                     // ссылки — уровень «Управление»; файлы и программы запускают код — только при уровне «Настройка острова»
                     bool web = Regex.IsMatch(t, @"^https?://", RegexOptions.IgnoreCase);
-                    if (!web && S.McpLevel < 2) return "Открывать файлы и программы можно только с уровнем доступа «" + LevelName(2) + "». Ссылки https:// — можно";
+                    if (!web && S.McpLevel < 2) throw new InvalidOperationException("Открывать файлы и программы можно только с уровнем доступа «" + LevelName(2) + "». Ссылки https:// — можно");
                     await Ui(() => { if (web) SystemService.OpenWeb(t); else SystemService.Run(t); });
                     return "Открыто: " + t;
                 }),
@@ -547,9 +681,20 @@ namespace NIsland.Services
                     return Task.FromResult<object>("Показано: " + w.Title);
                 }),
             new("screenshot", "Снимок экрана", "Снимок всех экранов (или активного окна) — картинкой.", 1, Schema(("window", "boolean", "только активное окно", false)),
-                async a => new Image(await Task.Run(() => PcControl.Screenshot(Str(a, "window") is "true" or "True" ? -1 : 0, true)))),
+                async a => new Image(await Task.Run(() => PcControl.Screenshot(Flag(a, "window") ? -1 : 0, true)))),
             new("island_expand", "Открыть страницу острова", "Развернуть остров на странице: media, ai, weather, todo, calendar, notes, timer, eq, hub и др.", 1, Schema(("page", "string", "ключ страницы", false)),
-                async a => { await Ui(() => App.Island?.Expand(Str(a, "page"), true)); return "Открыто"; }),
+                async a =>
+                {
+                    var page = Str(a, "page")?.Trim();
+                    if (page == "") page = null;
+                    await Ui(() =>
+                    {
+                        var keys = App.Island?.PageKeys.ToList();
+                        if (page != null && keys?.Contains(page) == false) throw new InvalidOperationException("Нет такой страницы. Есть: " + string.Join(", ", keys));
+                        App.Island?.Expand(page, true);
+                    });
+                    return "Открыто";
+                }),
 
             // ---------- настройка острова ----------
             new("settings_set", "Изменить настройку острова", "Поменять вид или поведение острова (имена и типы — из settings_list). Например: VizStyle=galaxy, Mascot=cat, Accent=#FF375F, LiquidGlass=true.", 2,
@@ -560,14 +705,27 @@ namespace NIsland.Services
                     var prop = EditableSettings().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
                     if (prop == null) throw new InvalidOperationException("Эту настройку менять нельзя или её нет. Список — settings_list");
                     var raw = Str(a, "value", "");
-                    object val = prop.PropertyType == typeof(bool) ? raw.Trim().ToLowerInvariant() is "true" or "1" or "yes" or "on"
-                               : prop.PropertyType == typeof(int) ? int.Parse(raw, CultureInfo.InvariantCulture)
-                               : prop.PropertyType == typeof(double) ? double.Parse(raw, CultureInfo.InvariantCulture) : raw;
+                    object val = Checked(prop, raw);
                     var old = await Ui(() => { var o = prop.GetValue(S); prop.SetValue(S, val); return o; });
                     if (prop.Name == "Accent") await Ui(() => App.ApplyAccent(null));
                     return $"{prop.Name}: {old} → {val}";
                 }),
         };
+
+        /// <summary>Проверка «как у агента»: настоящий HTTP-запрос с токеном на свой порт.</summary>
+        public static async Task<string> SelfCheck()
+        {
+            if (!Running) return Error ?? I18n.T("Сервер выключен");
+            using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };
+            using var req = new HttpRequestMessage(HttpMethod.Post, Url) { Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", Encoding.UTF8, "application/json") };
+            req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Token);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            using var r = await http.SendAsync(req);
+            var body = await r.Content.ReadAsStringAsync();
+            if (!r.IsSuccessStatusCode) return I18n.T("Ошибка: ") + (int)r.StatusCode + " " + Cut(body, 120);
+            int n = JsonNode.Parse(body)?["result"]?["tools"]?.AsArray().Count ?? 0;
+            return I18n.T("Работает ✓ Инструментов: ") + n + " · " + clock.ElapsedMilliseconds + " " + I18n.T("мс");
+        }
 
         // ------------------------------------------------------------------
         //  Мост stdio: NIsland.exe --mcp (для агентов, которые умеют только stdio)
@@ -578,12 +736,18 @@ namespace NIsland.Services
         {
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(5) };
             (int Port, string Token)? info = null;
             (int, string)? Info()
             {
                 try { using var d = JsonDocument.Parse(File.ReadAllText(InfoFile)); return (d.RootElement.GetProperty("port").GetInt32(), d.RootElement.GetProperty("token").GetString()); }
                 catch { return null; }
+            }
+            // остров уже отвечает на своём порту?
+            bool Alive()
+            {
+                try { using var c = new CancellationTokenSource(1500); using var r = http.Send(new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{Info()?.Item1 ?? 0}/health"), c.Token); return r.IsSuccessStatusCode; }
+                catch { return false; }
             }
             bool started = false;
             string line;
@@ -604,16 +768,17 @@ namespace NIsland.Services
                         if ((int)r.StatusCode == 401) { info = null; continue; }
                         resp = r.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     }
+                    // соединение было, но оборвалось или вышло время: действие могло выполниться — второй раз его не посылаем
+                    catch (Exception e) when (info != null && e is not HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError }) { info = null; break; }
                     catch
                     {
                         info = null;
-                        if (!started)
+                        if (!started && !Alive())
                         {
-                            // остров не запущен или MCP выключен — запускаем копию с включённым MCP и ждём
+                            // остров не запущен — запускаем и ждём. Если MCP выключен, остров попросит его включить: сам агент включить себе доступ не может
                             started = true;
                             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath, "--mcp-on") { UseShellExecute = true })?.Dispose(); } catch { }
-                            for (int i = 0; i < 20 && Info() == null; i++) Thread.Sleep(500);
-                            Thread.Sleep(800);
+                            for (int i = 0; i < 30 && !Alive(); i++) Thread.Sleep(500);
                         }
                     }
                 }

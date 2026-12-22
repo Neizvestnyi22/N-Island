@@ -45,14 +45,14 @@ namespace NIsland.Services
         internal void Demo(double at = 74)
         {
             _demo = true;
-            AppId = "Spotify.exe"; Title = _rawTitle = "Северный ветер"; Artist = _rawArtist = "Полярная станция"; Album = "Тихая вода";
+            AppId = "Spotify.exe"; Title = _rawTitle = I18n.T("Северный ветер"); Artist = _rawArtist = I18n.T("Полярная станция"); Album = I18n.T("Тихая вода");
             Art = Core.Scenery.Get("silk|#1B0F2E,#6B2D8C,#FF7A59,#FFE3C2", 300, 300);
             ArtColor = Color.FromRgb(0xE8, 0x6A, 0x7A);
             _appDuration = TimeSpan.FromSeconds(214); SetPos(at);
             IsPlaying = true;
             LyricsSynced = true;
             Lyrics = new[] { "За окном горит окно", "И дорога снится мне", "Северный ветер, спой со мной", "Мы вернёмся по весне", "Тихо светит маяк", "Лодка тает вдалеке" }
-                .Select((t, i) => new LyricLine(TimeSpan.FromSeconds(60 + i * 6), t)).ToList();
+                .Select((t, i) => new LyricLine(TimeSpan.FromSeconds(60 + i * 6), I18n.T(t))).ToList();
             LyricIndex = 2;
             Changed?.Invoke(); LyricsChanged?.Invoke(); PlaybackChanged?.Invoke();
         }

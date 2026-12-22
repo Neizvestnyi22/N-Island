@@ -162,6 +162,8 @@ namespace NIsland.Services
             ("wifiscan", "Сети Wi-Fi вокруг"), ("lan", "Устройства в сети"), ("http", "Проверить сайт: /http site.com"), ("ssl", "Сертификат сайта"),
             ("whois", "Кто владелец домена"), ("dig", "DNS-записи домена"), ("ipinfo", "Об IP-адресе"), ("link", "Проверить ссылку на фишинг"),
             ("trace", "Маршрут до сайта"), ("port", "Открыт ли порт: /port host 443"), ("unshort", "Раскрыть короткую ссылку"),
+            ("twins", "Похожие домены: /twins site.com"), ("mailcheck", "Проверить почтовый адрес"), ("wifiqr", "QR-код моей сети Wi-Fi"),
+            ("wifidrops", "Почему пропадал Wi-Fi"), ("todoist", "Задача в Todoist: /todoist текст"),
             ("conv", "Валюта: /conv 100 usd uah"), ("wiki", "Википедия: /wiki Киев"), ("clock", "Время в городах"), ("days", "Дней до даты: /days 31.12"),
             ("moon", "Фаза луны"), ("sun", "Восход и закат"), ("tomorrow", "Погода на завтра"), ("password", "Надёжный пароль"), ("uuid", "UUID"),
             ("hash", "SHA-256 и MD5 текста"), ("b64", "Base64: /b64 текст · /b64 -d …"), ("roll", "Кубик: /roll 100"), ("coin", "Монетка"),
@@ -325,15 +327,22 @@ namespace NIsland.Services
                 case "service":
                 {
                     if (!Regex.IsMatch(arg, @"^[\w\.\-]{1,80}$")) return ("Напиши так: /service spooler", null);
-                    var outp = await Task.Run(() => Maint.RunCmd("sc", "query \"" + arg + "\""));
-                    var st = Regex.Match(outp ?? "", @"STATE\s*:\s*\d+\s+(\w+)");
-                    return (st.Success ? $"⚙️ Служба <b>{H(arg)}</b>: {H(st.Groups[1].Value)}" : "Нет такой службы", null);
+                    var st = await Task.Run(() =>
+                    {
+                        using var mos = new System.Management.ManagementObjectSearcher($"SELECT DisplayName, State, StartMode FROM Win32_Service WHERE Name='{arg}'");
+                        foreach (System.Management.ManagementObject o in mos.Get()) return ((string)o["DisplayName"], (string)o["State"], (string)o["StartMode"]);
+                        return (null, null, null);
+                    });
+                    if (st.Item2 == null) return ("Нет такой службы", null);
+                    var state = st.Item2 switch { "Running" => "работает", "Stopped" => "остановлена", "Paused" => "на паузе", "Start Pending" => "запускается", "Stop Pending" => "останавливается", var x => x };
+                    var mode = st.Item3 switch { "Auto" => "сама при включении", "Manual" => "по запросу", "Disabled" => "запрещён", var x => x };
+                    return ($"⚙️ <b>{H(st.Item1 ?? arg)}</b>\nСостояние: {T(state)}\nЗапуск: {T(mode)}", null);
                 }
                 case "bathealth":
                 {
                     if (!SystemService.I.HasBattery) return ("🔌 У этого ПК нет батареи", null);
                     var b = await Maint.Battery();
-                    if (b.Design <= 0) return ("🔋 Windows не сообщает ёмкость батареи", null);
+                    if (b == null || b.Design <= 0) return ("🔋 Windows не сообщает ёмкость батареи", null);
                     return ($"🔋 <b>Здоровье батареи</b>: {b.Percent}%\n<code>{Bar(b.Percent / 100.0)}</code>\nЁмкость {b.Full / 1000.0:0.#} из {b.Design / 1000.0:0.#} Вт·ч" + (b.Cycles > 0 ? $" · циклов {b.Cycles}" : ""), null);
                 }
                 case "diskhealth":
@@ -352,15 +361,16 @@ namespace NIsland.Services
                 case "wifiscan":
                 {
                     var aps = await WifiTools.Nearby();
-                    if (aps.Count == 0) return ("📶 Сетей не видно (Wi-Fi выключен?)", null);
+                    if (aps.Count == 0) return (WifiTools.Denied ? "📶 Windows скрывает сети: разреши на ПК доступ к местоположению" : "📶 Сетей не видно (Wi-Fi выключен?)", null);
                     return ("📶 <b>Сети вокруг</b>\n" + string.Join("\n", aps.OrderByDescending(a => a.Signal).Take(12)
                         .Select(a => $"{WifiTools.Bars(a.Signal)} {(a.Current ? "<b>" : "")}{H(a.Ssid == "" ? "(скрытая)" : a.Ssid)}{(a.Current ? "</b>" : "")} · {a.Band} к{a.Channel}")), null);
                 }
                 case "lan":
                 {
                     if (Remote == null) await Message("🔎 Ищу устройства в сети… (до минуты)");
-                    var devs = await WifiTools.Devices();
-                    return ($"🏠 <b>Устройства в сети</b>: {devs.Count}\n" + string.Join("\n", devs.Take(25).Select(d => $"<code>{H(d.Ip)}</code> {H(d.Name != "" ? d.Name : d.Kind)}")), null);
+                    var devs = await LanWatch.Scan();
+                    return ($"🏠 <b>Устройства в сети</b>: {devs.Count}\n" + string.Join("\n", devs.Take(25).Select(f =>
+                        $"{(f.New ? "🆕 " : "")}<code>{H(f.Device.Ip)}</code> {H(f.Title != f.Device.Ip ? f.Title : T(f.Device.Kind))}")), null);
                 }
 
                 // ---------------- Сайты и сеть ----------------
@@ -399,8 +409,8 @@ namespace NIsland.Services
                 {
                     if (arg == "") return ("Напиши так: /link https://…", null);
                     var r = await Osint.CheckLink(arg.Trim());
-                    var icon = r.Risk >= 60 ? "🔴" : r.Risk >= 25 ? "🟡" : "🟢";
-                    return ($"{icon} <b>{H(T(r.Verdict))}</b> · риск {r.Risk}/100\n{H(r.Final)}\n" + string.Join("\n", r.Signals.Take(8).Select(s => (s.Bad ? "⚠️ " : "✓ ") + H(T(s.Text)))), null);
+                    var icon = r.Dangerous ? "🔴" : r.Suspicious ? "🟡" : "🟢";
+                    return ($"{icon} <b>{H(T(r.Verdict))}</b> · риск {r.Score}/10\n{H(r.Final)}\n" + string.Join("\n", r.Signals.Take(8).Select(s => (s.Bad ? "⚠️ " : "✓ ") + H(T(s.Text)))), null);
                 }
                 case "trace":
                 {
@@ -420,6 +430,50 @@ namespace NIsland.Services
                     using var cts = new CancellationTokenSource(4000);
                     try { await tcp.ConnectAsync(host, port, cts.Token); return ($"🟢 Порт {port} на {H(host)} открыт", null); }
                     catch { return ($"🔴 Порт {port} на {H(host)} закрыт или не отвечает", null); }
+                }
+                case "twins":
+                {
+                    var host = CleanHost(arg);
+                    if (host == null || !Osint.LooksLikeHost(host)) return ("Напиши так: /twins example.com", null);
+                    if (Remote == null) await Message("🕵 Проверяю похожие имена…");
+                    List<(string Host, string Why, string Ip)> list;
+                    try { list = await Osint.Lookalikes(host); }
+                    catch (Exception e) { return ("🕵 Не получилось: " + H(T(Integrations.Reason(e))), null); }
+                    if (list.Count == 0) return ($"🟢 Занятых имён, похожих на <b>{H(host)}</b>, не нашлось", null);
+                    return ($"🕵 <b>Похожие на {H(host)}</b>: {list.Count}\n" + string.Join("\n", list.Take(25).Select(x => $"<code>{H(x.Host)}</code> — {H(T(x.Why))}")) +
+                            "\n\nСамо по себе это не обман, но в письмах и сообщениях к таким адресам стоит присмотреться.", null);
+                }
+                case "mailcheck":
+                {
+                    if (!Regex.IsMatch(arg.Trim(), @"^[^@\s]+@[^@\s]+\.[^@\s]+$")) return ("Напиши так: /mailcheck name@example.com", null);
+                    try { return ($"✉️ <b>{H(arg.Trim())}</b>\n" + Kv(await Osint.EmailCheck(arg.Trim()), 20), null); }
+                    catch (Exception e) { return ("✉️ Не получилось: " + H(T(Integrations.Reason(e))), null); }
+                }
+                case "wifiqr":
+                {
+                    if ((no = Need("control")) != null) return (no, null);   // в коде — пароль сети
+                    var link = await WifiTools.Current();
+                    if (link == null) return ("📶 Wi-Fi не подключён", null);
+                    var (qr, ssid, error) = await WifiTools.GuestQr(link.Profile);
+                    if (error != null) return ("📶 " + H(T(error)), null);
+                    var png = await Task.Run(() => Qr.Png(qr));
+                    await Upload("sendPhoto", "photo", Bytes(png, "image/png"), "wifi.png", $"📶 <b>{H(ssid)}</b>\nНаведи камеру другого телефона — он подключится сам. Внутри кода пароль сети: не пересылай кому попало.");
+                    return null;
+                }
+                case "wifidrops":
+                {
+                    var all = await WifiTools.Journal(7);
+                    var bad = all.Where(e => e.Kind != WifiEventKind.Connected).OrderByDescending(e => e.At).ToList();
+                    if (bad.Count == 0) return (all.Count == 0 ? "📶 За неделю Wi-Fi не подключался и не отключался" : "📶 За неделю ни одного обрыва ✓", null);
+                    return ($"📶 <b>Обрывы Wi-Fi за неделю</b>: {bad.Count}\n" + string.Join("\n", bad.Take(12).Select(e => $"<code>{e.At:dd.MM HH:mm}</code> {H(e.Ssid)}{(e.Reason != "" ? " — " + H(Cut(e.Reason, 110)) : "")}")), null);
+                }
+                case "todoist":
+                {
+                    var hub = Integrations.All.OfType<TodoistHub>().FirstOrDefault();
+                    if (hub is not { Enabled: true }) return ("✅ Todoist не подключён. Включить можно на ПК: N-Island → Настройки → Интеграции", null);
+                    if (arg == "") return ("Напиши так: /todoist купить хлеб завтра в 18:00", null);
+                    try { return ("✅ " + H(T(await hub.Add(arg))), null); }
+                    catch (Exception e) { return ("✅ Не получилось: " + H(T(Integrations.Reason(e))), null); }
                 }
                 case "unshort":
                 {
@@ -697,7 +751,7 @@ namespace NIsland.Services
 
         static string ListeningPorts()
         {
-            var outp = Maint.RunCmd("netstat", "-ano -p tcp") ?? "";
+            var outp = Maint.RunCmd("netstat", "-ano") ?? "";
             var names = new Dictionary<int, string>();
             string Name(int pid)
             {
@@ -705,9 +759,9 @@ namespace NIsland.Services
                 try { using var p = System.Diagnostics.Process.GetProcessById(pid); n = p.ProcessName; } catch { n = "pid " + pid; }
                 return names[pid] = n;
             }
-            var rows = outp.Split('\n').Select(l => Regex.Match(l, @"^\s*TCP\s+(\S+):(\d+)\s+\S+\s+LISTENING\s+(\d+)", RegexOptions.IgnoreCase)).Where(x => x.Success)
+            var rows = outp.Split('\n').Select(l => Regex.Match(l, @"^\s*TCP\s+(\S+):(\d+)\s+(?:0\.0\.0\.0|\[::\]):0\s+\S+\s+(\d+)")).Where(x => x.Success)
                 .Select(x => (Addr: x.Groups[1].Value, Port: int.Parse(x.Groups[2].Value), Pid: int.Parse(x.Groups[3].Value)))
-                .GroupBy(r => r.Port).Select(g => g.First()).OrderBy(r => r.Port).Take(40).ToList();
+                .GroupBy(r => r.Port).Select(g => g.OrderBy(r => r.Addr is "127.0.0.1" or "[::1]").First()).OrderBy(r => r.Port).Take(40).ToList();
             if (rows.Count == 0) return "🔌 Открытых портов нет";
             return "🔌 <b>Открытые порты</b> <i>(🌐 — доступен из сети)</i>\n" +
                    string.Join("\n", rows.Select(r => $"{(r.Addr is "127.0.0.1" or "[::1]" ? "🏠" : "🌐")} <code>{r.Port}</code> {H(Name(r.Pid))}"));

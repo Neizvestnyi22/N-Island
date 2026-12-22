@@ -180,7 +180,7 @@ namespace NIsland.Services
                     res = "✅ Добавлено";
                     break;
                 case "notes":
-                    await Ui(() => { var n = Store.Data.Notes ?? ""; Store.Data.Notes = (n.TrimEnd() + (n.Trim() == "" ? "" : "\n") + text).Trim(); Store.SaveData(); });
+                    await Ui(() => Daily.AddNote(text));
                     res = "📝 Дописано в заметки";
                     break;
                 case "clipboard":
@@ -389,12 +389,12 @@ try{var c=JSON.parse(localStorage.getItem('cd'));if(c&&c[0]>Date.now())set(new D
                 }
                 case "lan":
                 {
-                    var devs = WC<List<LanDevice>>("lan");
-                    if (devs == null && AutoStart(kind)) Bg(kind, async () => { WCSet("lan", await WifiTools.Devices()); return null; }, true);
+                    var devs = WC<List<LanWatch.Found>>("lan");
+                    if (devs == null && AutoStart(kind)) Bg(kind, async () => { WCSet("lan", await LanWatch.Scan()); return null; }, true);
                     d = Card(kind, "🏠 Устройства в сети", devs == null ? null : T("найдено: ") + devs.Count + " · " + WCAt("lan").ToString("HH:mm"));
                     if (Busy(kind)) CRows(d).Add(new object[] { "t", T("⏳ Ищу устройства… до минуты") });
                     foreach (var dv in (devs ?? new()).Take(10))
-                        CRows(d).Add(new object[] { "k", Cut(string.IsNullOrEmpty(dv.Name) ? dv.Kind ?? "?" : dv.Name, 24), dv.Ip + (dv.Ms > 0 ? $" · {dv.Ms:0} {T("мс")}" : "") });
+                        CRows(d).Add(new object[] { "k", (dv.New ? "🆕 " : "") + Cut(dv.Title == dv.Device.Ip ? T(dv.Device.Kind) : dv.Title, 24), dv.Device.Ip + (dv.Device.Ms > 0 ? $" · {dv.Device.Ms:0} {T("мс")}" : "") });
                     Btns(d, Bt("🔍 Искать снова", "scan"));
                     return d;
                 }
@@ -498,7 +498,7 @@ try{var c=JSON.parse(localStorage.getItem('cd'));if(c&&c[0]>Date.now())set(new D
                 case ("hotspot", "on" or "off"):
                     Bg("hotspot", async () => T(await WifiTools2.SetHotspot(head == "on")));
                     return null;
-                case ("lan", "scan"): Bg("lan", async () => { WCSet("lan", await WifiTools.Devices()); return null; }); return null;
+                case ("lan", "scan"): Bg("lan", async () => { WCSet("lan", await LanWatch.Scan()); return null; }); return null;
                 case ("crypto", "ref"):
                     lock (_wTried) _wTried.Remove("crypto");
                     WCSet("crypto", WC<List<string[]>>("crypto"));

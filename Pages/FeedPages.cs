@@ -133,7 +133,7 @@ namespace NIsland.Pages
                 : UI.Icon(link ? "\uE71B" : "\uE8D2", 12, UI.Dim);
             mark.Width = 18;
             var pin = UI.IconBtn(it.Pinned ? "\uE77A" : "\uE718", () => { it.Pinned = !it.Pinned; Store.SaveData(); Render(); }, 11, 24, it.Pinned ? "Открепить" : "Закрепить");
-            var row = UI.HoverRow(UI.Grid("a,*,a").Add(mark, UI.Text(one, 12.5, it.Pinned).At(0, 1).M(8, 0, 0, 0), UI.Text(Ago.Of(it.Time), 10.5, false, UI.Faint).At(0, 2).M(8, 0, 4, 0)),
+            var row = UI.HoverRow(UI.Grid("a,*,a").Add(mark, UI.Text(one, 12.5, it.Pinned).Own().At(0, 1).M(8, 0, 0, 0), UI.Text(Ago.Of(it.Time), 10.5, false, UI.Faint).At(0, 2).M(8, 0, 4, 0)),
                 it.Pinned ? pin : null,
                 link ? UI.IconBtn("\uE8A7", () => SystemService.OpenWeb(text), 11, 24, "Открыть в браузере") : null,
                 it.Pinned ? null : pin,

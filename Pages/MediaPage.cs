@@ -902,8 +902,11 @@ namespace NIsland.Pages
             _langPick.Visibility = Visibility.Visible;
         }
 
+        int _pickReq;
+
         async void LoadCandidates(string query)
         {
+            int id = ++_pickReq;   // ответ на прежний запрос не должен затереть новый
             _pickList.Children.Clear();
             _pickList.Children.Add(UI.Text("Ищу варианты в LRCLIB, NetEase и Kugou…", 11.5, false, UI.Dim));
             List<LyricsCandidate> list;
@@ -913,8 +916,8 @@ namespace NIsland.Pages
                 list = await LyricsService.Candidates(M.Title, M.Artist, M.CanSeek ? M.Duration : TimeSpan.Zero,
                     string.IsNullOrWhiteSpace(query) || query == M.TrackLine ? null : query.Trim(), M.FromBrowser);
             }
-            catch (Exception e) { _pickList.Children.Clear(); _pickList.Children.Add(UI.Text("Ошибка: " + e.Message, 11.5, false, UI.Dim)); return; }
-            if (forTrack != M.TrackKeyForUi) return;   // пока искали, трек сменился
+            catch (Exception e) { if (id != _pickReq) return; _pickList.Children.Clear(); _pickList.Children.Add(UI.Text("Ошибка: " + e.Message, 11.5, false, UI.Dim)); return; }
+            if (id != _pickReq || forTrack != M.TrackKeyForUi) return;   // пока искали, трек сменился
             _pickList.Children.Clear();
             if (list.Count == 0) _pickList.Children.Add(UI.Text("Ничего не нашлось — попробуй другой запрос", 11.5, false, UI.Dim));
             foreach (var c in list)

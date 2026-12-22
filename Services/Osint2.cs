@@ -27,28 +27,6 @@ namespace NIsland.Services
         //  Файл: что это на самом деле
         // ------------------------------------------------------------------
 
-        static readonly (byte[] Magic, int At, string Type, string[] Ext)[] Signatures =
-        {
-            (new byte[] { 0x4D, 0x5A }, 0, "программа Windows (EXE/DLL)", new[] { "exe", "dll", "sys", "scr", "com", "cpl", "ocx", "msi" }),
-            (new byte[] { 0x25, 0x50, 0x44, 0x46 }, 0, "PDF-документ", new[] { "pdf" }),
-            (new byte[] { 0x50, 0x4B, 0x03, 0x04 }, 0, "ZIP-архив (или документ Office, APK, JAR)", new[] { "zip", "docx", "xlsx", "pptx", "apk", "jar", "odt", "epub", "xpi", "vsix", "nupkg", "3mf" }),
-            (new byte[] { 0x52, 0x61, 0x72, 0x21 }, 0, "RAR-архив", new[] { "rar" }),
-            (new byte[] { 0x37, 0x7A, 0xBC, 0xAF }, 0, "7-Zip-архив", new[] { "7z" }),
-            (new byte[] { 0xFF, 0xD8, 0xFF }, 0, "картинка JPEG", new[] { "jpg", "jpeg", "jfif" }),
-            (new byte[] { 0x89, 0x50, 0x4E, 0x47 }, 0, "картинка PNG", new[] { "png" }),
-            (new byte[] { 0x47, 0x49, 0x46, 0x38 }, 0, "картинка GIF", new[] { "gif" }),
-            (new byte[] { 0x49, 0x44, 0x33 }, 0, "аудио MP3", new[] { "mp3" }),
-            (new byte[] { 0x66, 0x74, 0x79, 0x70 }, 4, "видео/аудио MP4", new[] { "mp4", "m4a", "mov", "heic", "m4v", "3gp" }),
-            (new byte[] { 0xD0, 0xCF, 0x11, 0xE0 }, 0, "старый документ Office (DOC/XLS) или MSI", new[] { "doc", "xls", "ppt", "msi", "msg" }),
-            (new byte[] { 0x7F, 0x45, 0x4C, 0x46 }, 0, "программа Linux (ELF)", new[] { "" }),
-            (new byte[] { 0x4C, 0x00, 0x00, 0x00 }, 0, "ярлык Windows (LNK)", new[] { "lnk" }),
-            (new byte[] { 0x1F, 0x8B }, 0, "архив GZIP", new[] { "gz", "tgz" }),
-            (new byte[] { 0x52, 0x49, 0x46, 0x46 }, 0, "RIFF (WAV, AVI, WEBP)", new[] { "wav", "avi", "webp" }),
-            (new byte[] { 0x7B, 0x5C, 0x72, 0x74 }, 0, "документ RTF", new[] { "rtf", "doc" }),
-        };
-
-        static readonly string[] Dangerous = { "exe", "scr", "com", "bat", "cmd", "pif", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ps1", "hta", "msi", "lnk", "cpl", "jar", "dll", "reg", "iso", "img", "vhd" };
-
         [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
         static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref WINTRUST_DATA data);
 
@@ -97,7 +75,7 @@ namespace NIsland.Services
                 if (!CryptCATAdminAcquireContext2(out var admin, IntPtr.Zero, alg, IntPtr.Zero, 0)) continue;
                 try
                 {
-                    using var fs = File.OpenRead(path);
+                    using var fs = OpenShared(path);
                     var h = fs.SafeFileHandle.DangerousGetHandle();
                     int size = 0;
                     CryptCATAdminCalcHashFromFileHandle2(admin, h, ref size, null, 0);
@@ -130,27 +108,17 @@ namespace NIsland.Services
             items.Add(("Размер", Maint.Size(info.Length)));
             items.Add(("Изменён", info.LastWriteTime.ToString("d MMMM yyyy, HH:mm", Core.Fmt.Ru)));
 
-            var head = new byte[16];
-            using (var fs = File.OpenRead(path)) fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
-            var real = Signatures.FirstOrDefault(s => head.Length >= s.At + s.Magic.Length && s.Magic.Select((b, i) => head[s.At + i] == b).All(x => x));
-            items.Add(("Что внутри на самом деле", real.Type ?? "не распознано (текст или редкий формат)"));
-            if (real.Type != null && !real.Ext.Contains(ext) && !(real.Ext.Contains("") && ext == ""))
-            {
-                bool exeInside = real.Type.StartsWith("программа");
-                sig.Add((true, exeInside ? $"Внутри — программа, а расширение «.{ext}». Так маскируют вирусы под документы и картинки. Не запускай!"
-                                         : $"Расширение «.{ext}» не совпадает с содержимым ({real.Type}) — файл переименован."));
-            }
-            else if (real.Type != null) sig.Add((false, "Расширение совпадает с содержимым"));
-
-            var parts = name.Split('.');
-            if (parts.Length >= 3 && Dangerous.Contains(ext) && parts[^2].ToLowerInvariant() is "pdf" or "doc" or "docx" or "xls" or "xlsx" or "jpg" or "jpeg" or "png" or "txt" or "mp4" or "mp3" or "zip" or "rar")
-                sig.Add((true, $"Двойное расширение «.{parts[^2]}.{ext}» — классическая уловка: Windows прячет последнее расширение, и программа выглядит как документ."));
-            if (name.Any(c => c == '‮' || c == '‭'))
+            var real = CheckType(path, ext, items, sig);
+            if (DoubleExt(name) is { } two)
+                sig.Add((true, $"Двойное расширение «{two}» — классическая уловка: Windows прячет последнее расширение, и программа выглядит как документ."));
+            if (name.Any(c => c is '\u202E' or '\u202D' or '\u2066' or '\u2067'))
                 sig.Add((true, "В имени спрятан символ разворота текста (RTL) — настоящее расширение показано задом наперёд."));
+            if (name.Contains("      ")) sig.Add((true, "В имени длинный ряд пробелов — так расширение уводят за край окна."));
+            LookInside(path, ext, real, items, sig);
             if (Dangerous.Contains(ext)) sig.Add((false, $"Тип «.{ext}» может выполнять команды — запускай, только если доверяешь источнику."));
 
             // цифровая подпись
-            if (ext is "exe" or "dll" or "msi" or "sys" or "ps1" or "cab" or "cat" or "appx" or "msix" || (real.Type?.StartsWith("программа") ?? false))
+            if (ext is "exe" or "dll" or "msi" or "sys" or "ps1" or "cab" or "cat" or "appx" or "msix" || real?.Type.StartsWith("программа Windows") == true)
             {
                 int hr = VerifySignature(path);
                 if (hr == unchecked((int)0x800B0100) && InSystemCatalog(path))
@@ -192,10 +160,10 @@ namespace NIsland.Services
                 if (Get("HostUrl") is { Length: > 0 } host) items.Add(("Скачан по адресу", host));
                 if (Get("ReferrerUrl") is { Length: > 0 } refr) items.Add(("Со страницы", refr));
             }
-            catch { items.Add(("Откуда", "нет отметки о скачивании (создан на этом ПК, распакован или скопирован)")); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { items.Add(("Откуда", "нет отметки о скачивании (создан на этом ПК, распакован или скопирован)")); }
 
             string hash = null;
-            try { hash = Sha256(path); items.Add(("SHA-256", hash)); } catch { }
+            try { hash = Sha256(path); items.Add(("SHA-256", hash)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             return new FileReport(items, sig, hash);
         }
 
@@ -232,11 +200,17 @@ namespace NIsland.Services
             if (rd != null && fd != null && Registrable(rd) != Registrable(fd))
                 sig.Add((false, $"Отправлено через сервис {rd} (рассылки так делают нормально, но проверь, что ты ждёшь письмо от {fd})."));
 
-            // проверки подлинности
-            var auth = string.Join(" ", All("Authentication-Results").Concat(All("ARC-Authentication-Results")));
+            // чужой адрес прямо в имени: «support@bank.ua <x@evil.top>» — телефон покажет только имя
+            var shown = Regex.Match(Decode(from ?? ""), @"^(.*)<[^<>]*>\s*$").Groups[1].Value;
+            if (Regex.Match(shown, @"[\w.+\-]+@([\w\-]+(?:\.[\w\-]+)+)") is { Success: true } inName && fd != null && Registrable(inName.Groups[1].Value.ToLowerInvariant()) != Registrable(fd))
+                sig.Add((true, $"В имени отправителя написан чужой адрес ({inName.Value}), а письмо — с {fd}."));
+            if (fd != null && Imitation(fd) is { } fake) sig.Add((true, T("Адрес отправителя") + ": " + T(fake.Text)));
+
+            // проверки подлинности: верим верхнему заголовку — его поставил твой почтовый сервер, остальные мог написать кто угодно
+            var auth = All("Authentication-Results").FirstOrDefault() ?? All("ARC-Authentication-Results").FirstOrDefault() ?? "";
             foreach (var k in new[] { "spf", "dkim", "dmarc" })
             {
-                var m = Regex.Match(auth, k + @"=(\w+)", RegexOptions.IgnoreCase);
+                var m = Regex.Match(auth, @"\b" + k + @"\s*=\s*(\w+)", RegexOptions.IgnoreCase);
                 if (!m.Success) continue;
                 var v = m.Groups[1].Value.ToLowerInvariant();
                 items.Add((k.ToUpperInvariant(), v));
@@ -252,40 +226,61 @@ namespace NIsland.Services
             foreach (var r in received)
             {
                 var fromHost = Regex.Match(r, @"from\s+(\S+)").Groups[1].Value;
-                var ip = Regex.Match(r, @"\[(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]{6,})\]", RegexOptions.IgnoreCase).Groups[1].Value;
+                var ip = Regex.Match(r, @"\[(?:IPv6:)?(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]{6,}(?:%\w+)?)\]", RegexOptions.IgnoreCase).Groups[1].Value;
                 var by = Regex.Match(r, @"by\s+(\S+)").Groups[1].Value.TrimEnd(';', ',');
                 if (fromHost.Trim('[', ']') == ip) fromHost = "";
                 int semi = r.LastIndexOf(';');
                 DateTime? at = null;
                 if (semi > 0 && DateTime.TryParse(Regex.Replace(r[(semi + 1)..], @"\s*\(.*\)\s*$", "").Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var dt)) at = dt;
                 first ??= at; if (at != null) last = at;
-                if (origin == null && ip != "" && !ip.StartsWith("10.") && !ip.StartsWith("192.168.") && !ip.StartsWith("127.") && !Regex.IsMatch(ip, @"^172\.(1[6-9]|2\d|3[01])\.")) origin = ip;
+                if (origin == null && IPAddress.TryParse(ip, out var addr) && !IsPrivate(addr)) origin = ip;
                 hops.Add($"{(fromHost != "" ? fromHost + " " : "")}{(ip != "" ? "[" + ip + "]" : fromHost == "" ? "?" : "")} → {(by != "" ? by : "?")}{(at != null ? " · " + at.Value.ToLocalTime().ToString("HH:mm:ss") : "")}");
             }
             if (hops.Count > 0) items.Add(("Путь письма", string.Join("\n", hops)));
+            if (Regex.Match(H("X-Originating-IP") ?? "", @"[0-9a-fA-F.:]{7,}") is { Success: true } xo && IPAddress.TryParse(xo.Value, out var xa) && !IsPrivate(xa)) origin = xo.Value;
             if (origin != null) items.Add(("IP отправителя", origin + " — проверь его в разделе «IP-адрес»"));
             if (first != null && last != null) items.Add(("Шло", Math.Max(0, (last.Value - first.Value).TotalSeconds) < 120 ? $"{Math.Max(0, (last.Value - first.Value).TotalSeconds):0} с" : $"{(last.Value - first.Value).TotalMinutes:0} мин"));
             if (H("X-Mailer") is { } mailer) items.Add(("Почтовая программа", mailer));
             return (items, sig);
         }
 
-        /// <summary>Заголовки в кодировке «=?UTF-8?B?…?=» → обычный текст.</summary>
+        static readonly Regex EncodedWord = new(@"=\?([^?\s]+)\?([BbQq])\?([^?]*)\?=(?:\s+(?==\?[^?\s]+\?[BbQq]\?))?");
+
+        /// <summary>
+        /// Заголовки в кодировке «=?UTF-8?B?…?=» → обычный текст. Длинный заголовок режут на куски, причём и посреди буквы, —
+        /// поэтому соседние куски одной кодировки сначала склеиваем, и только потом читаем.
+        /// </summary>
         public static string Decode(string s)
         {
-            if (s == null) return null;
-            return Regex.Replace(s, @"=\?([^?]+)\?([BbQq])\?([^?]*)\?=", m =>
+            if (string.IsNullOrEmpty(s)) return s;
+            var sb = new StringBuilder();
+            var bytes = new List<byte>();
+            string charset = null;
+            int pos = 0;
+            void Flush()
             {
-                try
-                {
-                    var enc = Encoding.GetEncoding(m.Groups[1].Value);
-                    var data = m.Groups[2].Value.ToUpperInvariant() == "B"
-                        ? Convert.FromBase64String(m.Groups[3].Value)
-                        : QDecode(m.Groups[3].Value);
-                    return enc.GetString(data);
-                }
-                catch { return m.Value; }
-            }).Replace("?= =?", "");
+                if (bytes.Count == 0) return;
+                Encoding enc;
+                try { enc = Encoding.GetEncoding(charset); } catch (ArgumentException) { enc = Encoding.UTF8; }
+                sb.Append(enc.GetString(bytes.ToArray()));
+                bytes.Clear();
+            }
+            foreach (Match m in EncodedWord.Matches(s))
+            {
+                if (m.Index > pos) { Flush(); sb.Append(s, pos, m.Index - pos); }
+                pos = m.Index + m.Length;
+                var cs = m.Groups[1].Value.Split('*')[0];   // «utf-8*ru» — язык после звёздочки
+                byte[] data;
+                try { data = m.Groups[2].Value is "B" or "b" ? Convert.FromBase64String(Pad(m.Groups[3].Value)) : QDecode(m.Groups[3].Value); }
+                catch (FormatException) { Flush(); sb.Append(m.Value); continue; }
+                if (!cs.Equals(charset, StringComparison.OrdinalIgnoreCase)) { Flush(); charset = cs; }
+                bytes.AddRange(data);
+            }
+            Flush();
+            return sb.Append(s, pos, s.Length - pos).ToString();
         }
+
+        static string Pad(string b64) { b64 = b64.TrimEnd('='); return b64 + new string('=', (4 - b64.Length % 4) % 4); }
 
         static byte[] QDecode(string s)
         {
@@ -317,20 +312,32 @@ namespace NIsland.Services
             var res = new List<(string, string)>();
             var m = Regex.Match(email, @"^[^@\s]+@([^@\s]+\.[^@\s]{2,})$");
             if (!m.Success) { res.Add(("Адрес", "написан с ошибкой — должно быть имя@домен.зона")); return res; }
-            var dom = m.Groups[1].Value.ToLowerInvariant();
+            var dom = HostOf(m.Groups[1].Value);
+            var reg = Registrable(dom);
             res.Add(("Домен", dom));
-            res.Add(("Одноразовая почта", Disposable.Contains(dom) || Disposable.Contains(Registrable(dom)) ? "ДА — такие ящики живут минуты, ими пользуются для спама и обмана" : "не похоже"));
-            async Task<List<string>> Q(string name, string type)
+            async Task<List<string>> Q(string name, string type) => (await DnsQuery(name, type)).Data;
+            async Task<bool> OneTime()
             {
-                using var doc = await Json($"https://cloudflare-dns.com/dns-query?name={Uri.EscapeDataString(name)}&type={type}", r => r.Headers.Accept.ParseAdd("application/dns-json"));
-                return doc.RootElement.TryGetProperty("Answer", out var a) ? a.EnumerateArray().Select(x => S(x, "data").Trim('"')).ToList() : new();
+                if (Disposable.Contains(dom) || Disposable.Contains(reg)) return true;
+                // новые одноразовые домены появляются каждый день — спросим открытый список; уходит только домен, без имени ящика
+                try { using var doc = await Json("https://open.kickbox.com/v1/disposable/" + Uri.EscapeDataString(dom)); return doc.RootElement.TryGetProperty("disposable", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.True; }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { return false; }
             }
-            var mx = await Q(dom, "MX");
-            res.Add(("Принимает почту (MX)", mx.Count > 0 ? "да: " + string.Join(", ", mx.Take(3).Select(x => x.Split(' ').Last().TrimEnd('.'))) : "НЕТ — на этот адрес письма не дойдут"));
-            var spf = (await Q(dom, "TXT")).FirstOrDefault(t => t.StartsWith("v=spf1"));
-            res.Add(("SPF (кто может слать от имени домена)", spf ?? "нет — от имени домена легко подделать письмо"));
-            var dmarc = (await Q("_dmarc." + dom, "TXT")).FirstOrDefault(t => t.StartsWith("v=DMARC"));
-            res.Add(("DMARC (что делать с подделками)", dmarc == null ? "нет" : dmarc.Contains("p=reject") ? "отклонять ✓" : dmarc.Contains("p=quarantine") ? "в спам ✓" : "только наблюдать (p=none)"));
+            var once = OneTime();
+            var (mxT, aT, txtT, dmT) = (Q(dom, "MX"), Q(dom, "A"), Q(dom, "TXT"), Q("_dmarc." + dom, "TXT"));
+            await Task.WhenAll(once, mxT, aT, txtT, dmT);
+            res.Add(("Одноразовая почта", once.Result ? "ДА — такие ящики живут минуты, ими пользуются для спама и обмана" : "не похоже"));
+            // «0 .» — домен прямо говорит: почту не принимаю (RFC 7505); без MX письмо пробуют доставить на сам сервер домена
+            var mx = mxT.Result.Select(x => (Order: int.TryParse(x.Split(' ')[0], out var n) ? n : 0, Host: x.Split(' ').Last().TrimEnd('.'))).Where(x => x.Host != "").OrderBy(x => x.Order).ToList();
+            res.Add(("Принимает почту (MX)", mx.Count > 0 ? T("да") + ": " + string.Join(", ", mx.Take(3).Select(x => x.Host))
+                : mxT.Result.Count > 0 ? "НЕТ — домен прямо указал, что почту не принимает" : aT.Result.Count > 0 ? "возможно: отдельного почтового сервера нет, письма идут на сам сайт" : "НЕТ — на этот адрес письма не дойдут"));
+            var spf = txtT.Result.FirstOrDefault(t => t.StartsWith("v=spf1", StringComparison.OrdinalIgnoreCase));
+            res.Add(("SPF (кто может слать от имени домена)", spf == null ? "нет — от имени домена легко подделать письмо" : Regex.IsMatch(spf, @"(^|\s)\+?all\b") ? T("разрешено всем — от имени домена легко подделать письмо") + $" ({spf})" : spf));
+            var dmarc = dmT.Result.FirstOrDefault(t => t.StartsWith("v=DMARC", StringComparison.OrdinalIgnoreCase));
+            if (dmarc == null && reg != dom) dmarc = (await Q("_dmarc." + reg, "TXT")).FirstOrDefault(t => t.StartsWith("v=DMARC", StringComparison.OrdinalIgnoreCase));
+            var policy = dmarc == null ? "" : Regex.Match(dmarc, @"(?:^|;)\s*p\s*=\s*(\w+)", RegexOptions.IgnoreCase).Groups[1].Value.ToLowerInvariant();
+            res.Add(("DMARC (что делать с подделками)", dmarc == null ? "нет" : policy == "reject" ? "отклонять ✓" : policy == "quarantine" ? "в спам ✓" : "только наблюдать (p=none)"));
+            if (Imitation(dom) is { } fake) res.Add(("Похоже на подделку", T(fake.Text)));
             if (await DomainAge(dom) is double days) res.Add(("Возраст домена", days < 60 ? $"{days:0} дн. — ОЧЕНЬ НОВЫЙ, будь осторожен" : days < 365 ? $"{days:0} дн." : $"{days / 365:0.#} лет"));
             return res;
         }
@@ -358,8 +365,10 @@ namespace NIsland.Services
             var url = Url(input);
             var res = new List<(string, string)>();
             using var resp = await Http.GetAsync(url);
-            var html = await resp.Content.ReadAsStringAsync();
+            var html = CustomHub.Decode(await resp.Content.ReadAsByteArrayAsync(), resp.Content.Headers.ContentType?.CharSet);
             if (html.Length > 600_000) html = html[..600_000];
+            // ищем по тегам и скриптам: статья со словом «Webflow» — ещё не сайт на Webflow
+            var markup = string.Join("\n", Regex.Matches(html, @"<script\b[^>]*>[\s\S]*?</script>|<[^>]+>", RegexOptions.IgnoreCase).Select(x => x.Value));
             string Hd(string k) => resp.Headers.TryGetValues(k, out var v) ? string.Join(", ", v) : resp.Content.Headers.TryGetValues(k, out var c) ? string.Join(", ", c) : null;
             res.Add(("Адрес после переходов", resp.RequestMessage?.RequestUri?.ToString() ?? url));
             res.Add(("Ответ", (int)resp.StatusCode + " " + resp.ReasonPhrase));
@@ -376,7 +385,7 @@ namespace NIsland.Services
             if (cdn.Count > 0) res.Add(("CDN / хостинг", string.Join(", ", cdn)));
             var gen = Regex.Match(html, @"<meta[^>]+name=[""']generator[""'][^>]+content=[""']([^""']+)", RegexOptions.IgnoreCase);
             if (gen.Success) res.Add(("Генератор", WebUtility.HtmlDecode(gen.Groups[1].Value)));
-            var found = Tech.Where(t => Regex.IsMatch(html, t.Pattern, RegexOptions.IgnoreCase)).Select(t => t.Name).Distinct().ToList();
+            var found = Tech.Where(t => Regex.IsMatch(markup, t.Pattern, RegexOptions.IgnoreCase)).Select(t => t.Name).Distinct().ToList();
             res.Add(("Технологии", found.Count > 0 ? string.Join(", ", found) : "ничего известного не нашёл"));
             var title = Regex.Match(html, @"<title[^>]*>([^<]{1,200})", RegexOptions.IgnoreCase);
             if (title.Success) res.Add(("Заголовок", WebUtility.HtmlDecode(title.Groups[1].Value.Trim())));
@@ -388,10 +397,10 @@ namespace NIsland.Services
                 {
                     using var r = await Http.GetAsync(new Uri(baseUri, path));
                     if (!r.IsSuccessStatusCode) return null;
-                    var t = await r.Content.ReadAsStringAsync();
+                    var t = CustomHub.Decode(await r.Content.ReadAsByteArrayAsync(), r.Content.Headers.ContentType?.CharSet);
                     return t.TrimStart().StartsWith("<") ? null : t;   // страница-заглушка вместо файла
                 }
-                catch { return null; }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { return null; }
             }
             var robots = await Small("/robots.txt");
             if (robots != null)
@@ -427,6 +436,7 @@ namespace NIsland.Services
             if (host == "") host = WifiTools.Gateway()?.ToString() ?? "";
             if (host == "") throw new InvalidOperationException("укажи адрес");
             var addrs = await Dns.GetHostAddressesAsync(host);
+            if (addrs.Length == 0) throw new InvalidOperationException("у этого домена нет адреса");
             var ip = addrs.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? addrs.First();
             int done = 0;
             var tasks = CommonPorts.Select(async p =>
@@ -435,8 +445,9 @@ namespace NIsland.Services
                 bool open;
                 try
                 {
-                    var c = tcp.ConnectAsync(ip, p.Port);
-                    open = await Task.WhenAny(c, Task.Delay(1800)) == c && tcp.Connected;
+                    using var limit = new System.Threading.CancellationTokenSource(1800);
+                    await tcp.ConnectAsync(ip, p.Port, limit.Token);
+                    open = tcp.Connected;
                 }
                 catch { open = false; }
                 progress?.Invoke($"Проверяю порты… {System.Threading.Interlocked.Increment(ref done) * 100 / CommonPorts.Length}%");
@@ -481,14 +492,35 @@ namespace NIsland.Services
         {
             var found = new List<string>();
             var sb = new StringBuilder();
-            int zw = 0, bidi = 0, nbsp = 0;
-            foreach (var c in text ?? "")
+            var secret = new StringBuilder();
+            int zw = 0, bidi = 0, nbsp = 0, tags = 0;
+            text ??= "";
+            for (int i = 0; i < text.Length; i++)
             {
-                if (c is '​' or '‌' or '‍' or '⁠' or '﻿' or '­') { zw++; continue; }
-                if (c is >= '‪' and <= '‮' or >= '⁦' and <= '⁩') { bidi++; continue; }
-                if (c is ' ' or ' ' or ' ') { nbsp++; sb.Append(' '); continue; }
+                char c = text[i];
+                if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                {
+                    int cp = char.ConvertToUtf32(c, text[i + 1]);
+                    // «знаки-метки» U+E0000…: их не видно, но в них прячут целые фразы — например, команды для ИИ. У флагов Англии и Шотландии они законны
+                    if (cp is >= 0xE0000 and <= 0xE007F or >= 0xE0100 and <= 0xE01EF && !(tags == 0 && IsFlag(sb)))
+                    {
+                        tags++;
+                        if (cp is >= 0xE0020 and <= 0xE007E) secret.Append((char)(cp - 0xE0000));
+                        i++;
+                        continue;
+                    }
+                    sb.Append(c).Append(text[++i]);
+                    continue;
+                }
+                // склейка эмодзи (семья, профессии, флаги) — не трюк: без неё смайлик распадётся на части
+                if (c == '\u200D' && i > 0 && i + 1 < text.Length && (char.IsLowSurrogate(text[i - 1]) || text[i - 1] == '\uFE0F') && (char.IsHighSurrogate(text[i + 1]) || text[i + 1] is >= '\u2600' and <= '\u27BF')) { sb.Append(c); continue; }
+                if (c is '\u200B' or '\u200C' or '\u200D' or >= '\u2060' and <= '\u2064' or '\uFEFF' or '\u00AD' or '\u180E' or '\u034F' or '\u115F' or '\u1160' or '\u3164' or '\uFFA0') { zw++; continue; }
+                if (c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or '\u200E' or '\u200F' or '\u061C') { bidi++; continue; }
+                if (c is '\u00A0' or '\u202F' or '\u2007' or '\u2009') { nbsp++; sb.Append(' '); continue; }
                 sb.Append(c);
             }
+            static bool IsFlag(StringBuilder s) { for (int k = s.Length - 1; k > 0; k--) { if (s[k] == '\uDFF4' && s[k - 1] == '\uD83C') return true; if (s[k] != '\uDB40' && !(s[k] >= '\uDC20' && s[k] <= '\uDC7F')) return false; } return false; }
+            if (tags > 0) found.Add(secret.Length > 0 ? $"Спрятанный текст (невидимые знаки-метки): «{Short(secret.ToString(), 160)}»" : $"Невидимых знаков-меток: {tags}");
             if (zw > 0) found.Add($"Невидимых символов нулевой ширины: {zw} — ими помечают текст или обходят фильтры");
             if (bidi > 0) found.Add($"Символов разворота текста: {bidi} — ими маскируют расширения файлов и адреса");
             if (nbsp > 0) found.Add($"Неразрывных пробелов: {nbsp} (обычно безвредно)");
@@ -496,6 +528,7 @@ namespace NIsland.Services
             {
                 bool lat = w.Value.Any(ch => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z');
                 bool cyr = w.Value.Any(ch => ch is >= 'а' and <= 'я' or >= 'А' and <= 'Я' or 'ё' or 'Ё' or 'і' or 'ї' or 'є' or 'ґ' or 'І' or 'Ї' or 'Є' or 'Ґ');
+                if (!cyr) cyr = lat && w.Value.Any(ch => ch is >= '\u0370' and <= '\u03FF' or >= '\u0400' and <= '\u04FF');
                 if (lat && cyr) found.Add($"«{w.Value}» — латиница и кириллица в одном слове (подмена букв)");
                 if (found.Count > 25) break;
             }

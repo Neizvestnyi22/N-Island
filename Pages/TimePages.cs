@@ -105,7 +105,7 @@ namespace NIsland.Pages
             var list = PcWatch.AlarmList().ToList();
             if (list.Count == 0) _alarms.Children.Add(UI.Text("Каждый день в это время. Ноутбук должен быть включён.", 11.5, false, UI.Dim).Wrap());
             foreach (var a in list)
-                _alarms.Children.Add(UI.HoverRow(UI.Grid("a,*").Add(UI.Text(a.Item1, 15, true), UI.Text(a.Item2, 12, false, UI.Dim).At(0, 1).M(10, 0, 4, 0)), null,
+                _alarms.Children.Add(UI.HoverRow(UI.Grid("a,*").Add(UI.Text(a.Item1, 15, true), UI.Text(a.Item2, 12, false, UI.Dim).Own().At(0, 1).M(10, 0, 4, 0)), null,
                     UI.IconBtn("\uE74D", () => { PcWatch.SetAlarms(PcWatch.AlarmList().Where(x => x != a)); Alarms(); }, 11, 24, "Удалить")));
         }
 

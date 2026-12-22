@@ -199,7 +199,8 @@ namespace NIsland.Services
                     await Action("upload_photo");
                     try
                     {
-                        var png = await Big.GetByteArrayAsync("https://api.qrserver.com/v1/create-qr-code/?size=480x480&margin=12&data=" + Uri.EscapeDataString(Cut(arg, 900)));
+                        // код рисуется на ПК: текст никуда не уходит, кроме этого чата
+                        var png = await Task.Run(() => Qr.Png(Cut(arg, 900)));
                         await Upload("sendPhoto", "photo", Bytes(png, "image/png"), "qr.png", "🔳 " + H(Cut(arg, 200)));
                         return null;
                     }

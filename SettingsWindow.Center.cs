@@ -249,7 +249,12 @@ namespace NIsland
                     var r = await work();
                     if (r != null) { if (status != null) status.Text = r; else App.Island?.Toast("", r, null); }
                 }
-                catch (Exception e) { if (status != null) status.Text = "Не получилось: " + e.Message; Log.Info("center: " + e.Message); }
+                catch (Exception e)
+                {
+                    var why = I18n.T(Integrations.Reason(e));
+                    if (status != null) status.Text = I18n.T("Не получилось: ") + why; else App.Island?.Toast("\uE7BA", I18n.T("Не получилось"), why);
+                    Log.Info("center: " + e.Message);
+                }
                 finally { b.Content = old; b.IsEnabled = true; }
             }, accent, tip);
             b.Margin = new Thickness(0, 0, 8, 0);
@@ -1031,7 +1036,7 @@ namespace NIsland
             }
             search.TextChanged += (_, __) => Render();
             Render();
-            _ = Tweaks.InstalledApps().ContinueWith(t => Dispatcher.Invoke(() => { all = t.Result; Render(); }));
+            _ = Tweaks.InstalledApps().ContinueWith(t => Dispatcher.Invoke(() => { if (t.IsFaulted) Log.Error(t.Exception); all = t.IsFaulted ? new() : t.Result; Render(); }));
             page.Children.Add(Group("Установленные программы",
                 Item("Поиск", "Самые большие — сверху. Удаление идёт через родной деинсталлятор программы, как в параметрах Windows.", null, search),
                 list));

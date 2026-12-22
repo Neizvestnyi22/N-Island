@@ -36,7 +36,8 @@ namespace NIsland
                     busy = true;
                     cb.IsEnabled = false;
                     status.Text = (want ? "Применяю: " : "Возвращаю: ") + it.Title + (it.Admin ? " — подтверди запрос Windows" : "");
-                    status.Text = want ? await Privacy.Protect(new[] { it }) : await Privacy.Restore(new[] { it });
+                    try { status.Text = want ? await Privacy.Protect(new[] { it }) : await Privacy.Restore(new[] { it }); }
+                    catch (Exception e) { Log.Error(e); status.Text = I18n.T("Ошибка: ") + e.Message; }
                     bool now = Privacy.IsProtected(it);
                     if (cb.IsChecked != now) cb.IsChecked = now;   // отказ в правах — переключатель возвращается назад
                     cb.IsEnabled = true;
@@ -371,7 +372,7 @@ namespace NIsland
             {
                 runs.Children.Clear();
                 foreach (var l in t.Result.Take(25))
-                    runs.Children.Add(Line("", l.Name, $"запусков: {l.Count}" + (l.Focus.TotalMinutes >= 1 ? $" · в фокусе {Fmt.Time(l.Focus)}" : "") + " · " + l.Path,
+                    runs.Children.Add(Line("", l.Name, I18n.T("запусков") + $": {l.Count}" + (l.Focus.TotalMinutes >= 1 ? " · " + I18n.T("в фокусе") + " " + Fmt.Time(l.Focus) : "") + " · " + l.Path,
                         l.Last is DateTime d ? Rel(d) : ""));
                 if (t.Result.Count == 0) runs.Children.Add(Loading("Windows не ведёт историю запусков (выключено «Отслеживание запуска приложений»)"));
             }));

@@ -69,10 +69,19 @@ namespace NIsland.Services
                 if (file is { } f) await sendFile(f.Name, f.Data, f.Caption);
                 else if (!string.IsNullOrWhiteSpace(html)) await sendText(html);
             }
-            var ctx = await TelegramHub.RunRemote(text, it.Name, Flags(it), Push, it.Flag("aitext"));
-            foreach (var f in ctx.Files) await sendFile(f.Name, f.Data, f.Caption);
-            foreach (var html in ctx.Out) await sendText(html);
-            it.Status = "Команда выполнена " + DateTime.Now.ToString("HH:mm");
+            try
+            {
+                var ctx = await TelegramHub.RunRemote(text, it.Name, Flags(it), Push, it.Flag("aitext"));
+                foreach (var f in ctx.Files) await sendFile(f.Name, f.Data, f.Caption);
+                foreach (var html in ctx.Out) await sendText(html);
+                it.Status = "Команда выполнена " + DateTime.Now.ToString("HH:mm");
+            }
+            catch (Exception e)
+            {
+                // ответ не ушёл — остальные команды из этой же пачки всё равно выполняем
+                it.Status = "Ответ не отправлен: " + Integrations.Reason(e);
+                Log.Info($"hub {it.Key} reply: {e.Message}");
+            }
         }
 
         /// <summary>Разрезать длинный текст под лимит мессенджера.</summary>
@@ -345,12 +354,12 @@ namespace NIsland.Services
         public override string[] CanSend => Integrations.EventKinds.Select(e => e.Key).ToArray();
         public override int PollSeconds => MessengerRemote.On(this) ? 4 : 0;
 
-        string Base => V("server").TrimEnd('/');
+        // токен не должен уходить открытым текстом — только https
+        string Base => Integrations.BaseUrl(V("server"), "https://matrix.org") is var b && b.StartsWith("https://") ? b : throw new InvalidOperationException("Адрес сервера должен начинаться с https://");
         void Auth(HttpRequestMessage r) => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", V("token"));
 
         public override async Task<string> Test()
         {
-            if (!V("server").StartsWith("https://")) throw new InvalidOperationException("Адрес сервера должен начинаться с https://");
             await Send(new HubEvent("test", "N-Island подключён ✓", MessengerRemote.On(this) ? "Пульт ПК включён — напиши !help" : "Проверка связи"));
             return MessengerRemote.On(this) ? "Работает ✓ Управлять может только " + V("owner") : "Работает ✓ Сообщение отправлено в комнату";
         }
@@ -360,7 +369,7 @@ namespace NIsland.Services
 
         async Task SendContent(object content)
         {
-            var url = $"{Base}/_matrix/client/v3/rooms/{Esc(V("room"))}/send/m.room.message/nisland{DateTime.UtcNow.Ticks}";
+            var url = $"{Base}/_matrix/client/v3/rooms/{Esc(V("room"))}/send/m.room.message/nisland{Guid.NewGuid():N}";
             var req = new HttpRequestMessage(HttpMethod.Put, url) { Content = new StringContent(JsonSerializer.Serialize(content), Encoding.UTF8, "application/json") };
             Auth(req);
             using var _ = await Integrations.Json(req);
@@ -394,7 +403,10 @@ namespace NIsland.Services
         {
             if (!MessengerRemote.On(this)) return;
             var filter = Esc(JsonSerializer.Serialize(new { room = new { rooms = new[] { V("room") }, timeline = new { limit = 20, types = new[] { "m.room.message" } } }, presence = new { types = Array.Empty<string>() }, account_data = new { types = Array.Empty<string>() } }));
-            var since = St("since");
+            // метка «докуда прочитано» действует только для своего аккаунта: сменили сервер или токен — начинаем заново
+            var acc = Integrations.Md5(Base + "|" + V("token"))[..10];
+            var since = St("sinceFor") is { } was && was != acc ? null : St("since");
+            SetSt("sinceFor", acc);
             using var doc = await Integrations.GetJson($"{Base}/_matrix/client/v3/sync?timeout=0&filter={filter}" + (since != null ? "&since=" + Esc(since) : ""), Auth);
             bool late = MessengerRemote.Late(this);
             var next = Integrations.S(doc.RootElement, "next_batch");

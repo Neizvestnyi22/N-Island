@@ -65,6 +65,20 @@ namespace NIsland
             return grid;
         }
 
+        /// <summary>Windows 11 прячет сети от программ, пока не разрешено местоположение, — говорим прямо и открываем нужную страницу.</summary>
+        static UIElement AskLocation() => UI.Col(
+            Info("Windows не показывает сети: для этого нужен доступ к местоположению. Включи «Службы определения местоположения» и «Разрешить классическим приложениям доступ».", "#FF9F0A"),
+            UI.Pill("Открыть настройки", () => SystemService.Run("ms-settings:privacy-location")).HA(HorizontalAlignment.Left).M(14, 0, 14, 8));
+
+        /// <summary>QR-код сохранённой сети: код рисуется здесь же, пароль никуда не уходит.</summary>
+        static async Task<string> ShowWifiQr(string profile)
+        {
+            var (qr, ssid, error) = await WifiTools.GuestQr(profile);
+            if (error != null) return error;
+            QrWindow.Show(qr, ssid, I18n.T("Наведи камеру телефона — он подключится сам, пароль вводить не нужно"));
+            return null;
+        }
+
         UIElement WifiSec()
         {
             var page = new StackPanel();
@@ -102,6 +116,11 @@ namespace NIsland
                 channels.Children.Add(ChannelBars(table, "2,4 ГГц"));
                 channels.Children.Add(UI.Text("5 ГГц", 12, true, UI.Dim).M(14, 6, 0, 0));
                 channels.Children.Add(ChannelBars(table, "5 ГГц"));
+                if (table.Any(c => c.Band == "6 ГГц"))
+                {
+                    channels.Children.Add(UI.Text("6 ГГц", 12, true, UI.Dim).M(14, 6, 0, 0));
+                    channels.Children.Add(ChannelBars(table, "6 ГГц"));
+                }
                 channels.Children.Add(Info("● — твой канал, ★ — самый свободный из рекомендуемых. На 2,4 ГГц выбирай только 1, 6 или 11 — остальные перекрываются. На 5 ГГц каналы 52–144 — «радарные» (DFS), там бывают короткие обрывы."));
             }
             page.Children.Add(Group("Проверка сети и советы",
@@ -115,6 +134,7 @@ namespace NIsland
                     channels.Children.Clear();
                     channels.Children.Add(Loading("Сканирую эфир…"));
                     var aps = await WifiTools.Nearby();
+                    if (aps.Count == 0 && WifiTools.Denied) { channels.Children.Clear(); channels.Children.Add(AskLocation()); return null; }
                     RenderChannels(WifiTools.ChannelTable(aps, await WifiTools.Current()));
                     return null;
                 })), channels));
@@ -131,11 +151,12 @@ namespace NIsland
             {
                 var l = await WifiTools.Current();
                 link.Children.Clear();
+                if (l == null && WifiTools.Denied) { link.Children.Add(AskLocation()); return; }
                 if (l == null) { link.Children.Add(Info(WifiTools.HasAdapter ? "Wi-Fi не подключён" : "Wi-Fi адаптер не найден")); return; }
                 link.Children.Add(Table(new[]
                 {
                     ("Сеть", l.Ssid), ("Сигнал", $"{l.Signal}% · {l.Rssi} dBm · {I18n.T(WifiTools.SignalWord(l.Rssi))}"),
-                    ("Диапазон и канал", $"{l.Band} · {I18n.T("канал")} {l.Channel}"), ("Стандарт", l.Standard),
+                    ("Диапазон и канал", $"{l.Band} · {I18n.T("канал")} {l.Channel} · {I18n.T("ширина")} {l.Width} {I18n.T("МГц")}"), ("Стандарт", l.Standard),
                     ("Скорость соединения", $"↓ {l.RxMbps:0} · ↑ {l.TxMbps:0} " + I18n.T("Мбит/с")), ("Защита", I18n.T(l.Security)),
                     ("Точка доступа (BSSID)", l.Bssid), ("Шлюз (роутер)", WifiTools.Gateway()?.ToString() ?? "—"), ("Адаптер", l.Adapter),
                 }));
@@ -153,8 +174,8 @@ namespace NIsland
                      Stepper(nameof(Settings.WifiSignalAlert), 0, 80, 10, v => v == 0 ? I18n.T("выкл") : "< " + v + "%")),
                 Item("Настройки роутера", "Открыть страницу роутера в браузере (адрес шлюза) — там меняется пароль, канал, имя сети.", Safety.Safe,
                      UI.Pill("Открыть", WifiTools.OpenRouter)),
-                Item("Поделиться сетью по QR-коду", "Windows 11 показывает пароль и QR-код в свойствах сети — наведи камеру телефона, и он подключится.", Safety.Safe,
-                     UI.Pill("Открыть", () => SystemService.Run("ms-settings:network-wifi"))),
+                Item("Поделиться сетью по QR-коду", "Гость наводит камеру телефона — и он в сети, диктовать пароль не нужно. Код рисуется на этом компьютере и никуда не отправляется.", Safety.Safe,
+                     Act("Показать QR", async () => await WifiTools.Current() is { } l ? await ShowWifiQr(l.Profile) : "Wi-Fi не подключён", null, true)),
                 Item("Мобильный хот-спот", "Раздать интернет с ноутбука на телефон или другой ноутбук.", Safety.Safe,
                      UI.Pill("Открыть", () => SystemService.Run("ms-settings:network-mobilehotspot")))));
             page.Children.Add(status);
@@ -174,7 +195,7 @@ namespace NIsland
                          quality.Children.Add(Info(q.Advice));
                          quality.Children.Add(Table(new[]
                          {
-                             ("До роутера", $"{q.GwMs:0} мс · разброс {q.GwJitter:0} мс · потери {q.GwLoss:0}%"),
+                             ("До роутера", q.GwLoss < 0 ? "не отвечает на проверку — так настроен" : $"{q.GwMs:0} мс · разброс {q.GwJitter:0} мс · потери {q.GwLoss:0}%"),
                              ("До интернета (1.1.1.1)", $"{q.NetMs:0} мс · разброс {q.NetJitter:0} мс · потери {q.NetLoss:0}%"),
                              ("DNS", q.DnsMs >= 0 ? $"{q.DnsMs:0} мс" : "не ответил"),
                          }));
@@ -193,15 +214,17 @@ namespace NIsland
                 nets.Children.Clear();
                 var (now, best) = WifiTools.ChannelAdvice(aps, l);
                 if (now != "") nets.Children.Add(Info(now + ". " + best, "#9FD0FF"));
+                if (aps.Count == 0 && WifiTools.Denied) { nets.Children.Add(AskLocation()); return null; }
                 if (aps.Count == 0) nets.Children.Add(Info("Сетей не видно. Если Wi-Fi включён — разреши доступ к местоположению: Параметры → Конфиденциальность → Расположение."));
-                int b24 = aps.Count(a => a.Channel <= 14), b5 = aps.Count(a => a.Channel > 14);
+                int b24 = aps.Count(a => a.Band.StartsWith("2")), b5 = aps.Count - b24;
                 if (aps.Count > 0) nets.Children.Add(Info($"Видно точек доступа: {aps.Count} (2,4 ГГц — {b24}, 5/6 ГГц — {b5})"));
                 foreach (var a in aps.Take(40))
                 {
                     bool weak = a.Security is "Открытая" or "WEP";
                     nets.Children.Add(UI.Grid("*,a").M(14, 5, 14, 5).Add(
                         UI.Col(new TextBlock { Text = (a.Current ? "● " : "") + a.Ssid, FontSize = 13, FontWeight = FontWeights.SemiBold, Tag = "no-translate" },
-                               UI.Text($"{a.Band} · {I18n.T("канал")} {a.Channel} · {a.Standard} · {I18n.T(a.Security)} · {a.Bssid}", 11, false, weak ? UI.Hex("#FF9F0A") : UI.Dim)),
+                               UI.Text($"{a.Band} · {I18n.T("канал")} {a.Channel} · {a.Width} {I18n.T("МГц")} · {a.Standard} · {I18n.T(a.Security)}" + (a.Stations >= 0 ? $" · {I18n.T("устройств")}: {a.Stations}" : "") +
+                                       (a.Busy >= 0 ? $" · {I18n.T("эфир занят")}: {a.Busy}%" : "") + $" · {a.Bssid}", 11, false, weak ? UI.Hex("#FF9F0A") : UI.Dim)),
                         UI.Text($"{WifiTools.Bars(a.Signal)}  {a.Signal}% · {a.Rssi} dBm", 12, true).At(0, 1)));
                 }
                 return null;
@@ -220,17 +243,68 @@ namespace NIsland
                          devs.Children.Clear();
                          var p = Loading("Ищу устройства…");
                          devs.Children.Add(p);
-                         var list = await WifiTools.Devices(s => Dispatcher.BeginInvoke(new Action(() => p.Text = I18n.T(s))));
+                         var list = await LanWatch.Scan(s => Dispatcher.BeginInvoke(new Action(() => p.Text = I18n.T(s))));
                          devs.Children.Clear();
                          devs.Children.Add(Info($"Устройств в сети: {list.Count}"));
-                         foreach (var d in list)
-                             devs.Children.Add(UI.Grid("*,a").M(14, 5, 14, 5).Add(
-                                 UI.Col(new TextBlock { Text = string.IsNullOrEmpty(d.Name) ? d.Ip : d.Name, FontSize = 13, FontWeight = FontWeights.SemiBold, Tag = "no-translate" },
-                                        UI.Text(string.Join(" · ", new[] { I18n.T(d.Kind), d.Ip, d.Mac }.Where(s => !string.IsNullOrEmpty(s)).Distinct()), 11, false, UI.Dim)),
-                                 UI.Text(d.Ms >= 0 ? $"{d.Ms:0} мс" : "", 12, false, UI.Dim).At(0, 1)));
+                         var makers = new Dictionary<LanWatch.Found, Action>();
+                         foreach (var f in list)
+                         {
+                             var d = f.Device;
+                             var title = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Tag = "no-translate" };
+                             var sub = UI.Text("", 11, false, UI.Dim);
+                             sub.Tag = "no-translate";
+                             void Fill()
+                             {
+                                 title.Text = f.Title;
+                                 sub.Text = string.Join(" · ", new[] { f.New ? I18n.T("новое") : null, I18n.T(d.Kind), f.Title == d.Ip ? null : d.Ip, f.Seen?.Vendor == f.Title ? null : f.Seen?.Vendor, d.Mac,
+                                                                       f.Seen == null || f.New ? null : I18n.T("впервые") + " " + f.Seen.First.ToString("dd.MM.yyyy") }.Where(s => !string.IsNullOrEmpty(s)));
+                             }
+                             Fill();
+                             makers[f] = Fill;
+                             if (f.New) sub.Foreground = UI.Hex("#FF9F0A");
+                             var name = new Grid();
+                             name.Children.Add(title);
+                             var edit = f.Seen == null ? null : UI.IconBtn("\uE70F", () =>
+                             {
+                                 if (name.Children[0] is TextBox) return;
+                                 TextBox box = null;
+                                 box = Field(f.Seen.Name ?? "", 220, v => { if (name.Children[0] != box) return; LanWatch.Rename(f.Seen, v); name.Children.Clear(); name.Children.Add(title); Fill(); }, "например, телефон мамы");
+                                 box.HorizontalAlignment = HorizontalAlignment.Left;
+                                 name.Children.Clear();
+                                 name.Children.Add(box);
+                                 box.Focus();
+                             }, 11, 24, "Своё имя");
+                             devs.Children.Add(UI.Grid("*,a,a").M(14, 5, 14, 5).Add(UI.Col(name, sub), UI.Text(d.Ms >= 0 ? $"{d.Ms:0} мс" : "", 12, false, UI.Dim).VA(VerticalAlignment.Center).M(8, 0, 6, 0).At(0, 1), edit?.At(0, 2)));
+                         }
+                         _ = LanWatch.Vendors(list, f => Dispatcher.BeginInvoke(makers[f]));
                          return null;
                      })),
+                Item("Сообщать о новом устройстве", "Время от времени осматривает домашнюю сеть и предупреждает на острове и в Telegram, если подключился кто-то незнакомый. Работает только в сети, где ты уже искал устройства.", Safety.Safe,
+                     Stepper(nameof(Settings.LanAlertMinutes), 0, 120, 15, v => v == 0 ? I18n.T("выкл") : I18n.T("раз в") + " " + v + " " + I18n.T("мин"))),
                 devs));
+
+            // журнал обрывов
+            var drops = new StackPanel();
+            page.Children.Add(Group("Почему пропадал Wi-Fi",
+                Item("Журнал за неделю", "Windows сама записывает, когда пропала связь и почему: слабый сигнал, роутер отключил, не подошёл пароль. Здесь это по-человечески.", Safety.Safe,
+                     Act("Показать", async () =>
+                     {
+                         drops.Children.Clear();
+                         drops.Children.Add(Loading("Читаю журнал…"));
+                         var all = await WifiTools.Journal(7);
+                         drops.Children.Clear();
+                         var bad = all.Where(e => e.Kind != WifiEventKind.Connected).OrderByDescending(e => e.At).ToList();
+                         if (all.Count == 0) { drops.Children.Add(Info("Записей нет — за неделю Wi-Fi не подключался и не отключался")); return null; }
+                         drops.Children.Add(Info(bad.Count == 0 ? "За неделю ни одного обрыва ✓" : $"Отключений: {bad.Count(e => e.Kind == WifiEventKind.Disconnected)}, неудачных подключений: {bad.Count(e => e.Kind == WifiEventKind.Failed)}",
+                             bad.Count == 0 ? "#30D158" : "#9FD0FF"));
+                         foreach (var e in bad.Take(20))
+                             drops.Children.Add(UI.Grid("a,*").M(14, 4, 14, 4).Add(
+                                 UI.Text(e.At.ToString("dd.MM HH:mm"), 11.5, false, UI.Dim).M(0, 1, 12, 0),
+                                 UI.Col(new TextBlock { Text = e.Ssid, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Tag = "no-translate" },
+                                        new TextBlock { Text = e.Reason, FontSize = 11.5, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Tag = "no-translate" }).At(0, 1)));
+                         return null;
+                     })),
+                drops));
 
             // сохранённые сети: пароль, забыть
             var saved = new StackPanel();
@@ -244,7 +318,7 @@ namespace NIsland
                     var pass = UI.Text("", 12.5, true);
                     pass.Tag = "no-translate";
                     UIElement row = null;
-                    row = UI.Grid("*,a,a,a").M(14, 5, 14, 5).Add(new TextBlock { Text = n, FontSize = 13, Tag = "no-translate", VerticalAlignment = VerticalAlignment.Center },
+                    row = UI.Grid("*,a,a,a,a").M(14, 5, 14, 5).Add(new TextBlock { Text = n, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13, Tag = "no-translate", VerticalAlignment = VerticalAlignment.Center },
                         pass.M(10, 0, 10, 0).At(0, 1),
                         UI.Pill("Пароль", async () =>
                         {
@@ -257,7 +331,8 @@ namespace NIsland
                             var r = await WifiTools.Forget(n);
                             App.Island?.Toast("", "Wi-Fi", r);
                             if (r.Contains("забыта") && row != null) saved.Children.Remove(row);
-                        }, false, "Windows перестанет подключаться к этой сети и удалит её пароль").M(6, 0, 0, 0).At(0, 3));
+                        }, false, "Windows перестанет подключаться к этой сети и удалит её пароль").M(6, 0, 0, 0).At(0, 4),
+                        Act("QR", () => ShowWifiQr(n)).M(6, 0, 0, 0).At(0, 3));
                     saved.Children.Add(row);
                 }
                 if (t.Result.Count == 0) saved.Children.Add(Loading("Сохранённых сетей нет"));
@@ -291,7 +366,7 @@ namespace NIsland
                 linkRes.Children.Add(Loading("Проверяю ссылку…"));
                 var r = await Osint.CheckLink(linkBox.Text);
                 linkRes.Children.Clear();
-                linkRes.Children.Add(Info(r.Verdict, r.Risk >= 6 ? "#FF453A" : r.Risk >= 3 ? "#FF9F0A" : "#30D158"));
+                linkRes.Children.Add(Info(r.Verdict, r.Dangerous ? "#FF453A" : r.Suspicious ? "#FF9F0A" : "#30D158"));
                 linkRes.Children.Add(Table(new[] { ("Ведёт на", r.Final) }.Concat(r.Chain.Count > 2 ? new[] { ("Цепочка", string.Join("\n→ ", r.Chain)) } : Array.Empty<(string, string)>())));
                 foreach (var (bad, text) in r.Signals)
                     linkRes.Children.Add(Info((bad ? "⚠ " : "✓ ") + text, bad ? "#FF9F0A" : null).M(14, 1, 14, 1));
@@ -329,6 +404,19 @@ namespace NIsland
                 var subs = await Osint.Subdomains(d);
                 return Table(new[] { ("Найдено", subs.Count.ToString()), ("Поддомены", string.Join("\n", subs.Take(120))) });
             })).M(0, 0, 6, 6));
+            domButtons.Children.Add(Act("Двойники", async () =>
+            {
+                Action<string> step = null;
+                return await Show("Проверяю похожие имена", async d =>
+                {
+                    if (domRes.Children.Count > 0 && domRes.Children[0] is TextBlock t) step = s => Dispatcher.BeginInvoke(new Action(() => t.Text = I18n.T(s)));
+                    var list = await Osint.Lookalikes(d, step);
+                    if (list.Count == 0) return Info("Занятых похожих имён не нашлось ✓", "#30D158");
+                    var sp = UI.Col(Info($"Занятых похожих имён: {list.Count}. Само по себе это не обман — у сайта бывают свои запасные адреса, — но в письмах и сообщениях к ним стоит присмотреться.", "#9FD0FF"));
+                    sp.Children.Add(Table(list.Take(60).Select(x => (x.Host, x.Why))));
+                    return sp;
+                })();
+            }).M(0, 0, 6, 6));
             domButtons.Children.Add(Act("Веб-архив", Show("Смотрю веб-архив", async d =>
             {
                 var a = await Osint.Wayback(d);

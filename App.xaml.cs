@@ -128,13 +128,14 @@ namespace NIsland
             Safe("eqcheck", () => _ = Equalizer.CheckForUpdateLater());
             Safe("mcp", () =>
             {
-                if (Array.IndexOf(e.Args, "--mcp-on") >= 0) Store.Settings.McpOn = true;
                 McpServer.Apply();
+                if (Array.IndexOf(e.Args, "--mcp-on") >= 0) AskMcp();
             });
             Safe("agents", () =>
             {
                 Agents.EventArrived += ev => Current?.Dispatcher.BeginInvoke(new Action(() => OnAgentEvent(ev)));
                 Agents.Listen();
+                System.Threading.Tasks.Task.Run(Agents.RepairHooks);
             });
             Safe("ai", () =>
             {
@@ -222,6 +223,17 @@ namespace NIsland
             Integrations.Publish("alert", (t.Score >= 70 ? "Опасный файл: " : "Подозрительный файл: ") + name, string.Join("; ", t.Reasons.Take(2)) + " · " + t.Path, toTg ? tg : null);
         }
 
+        /// <summary>Мост агента не достучался до сервера. Выключенный MCP включает только человек: просим, а не включаем сами.</summary>
+        static void AskMcp()
+        {
+            if (Store.Settings.McpOn) { if (!McpServer.Running) McpServer.Apply(); return; }
+            Island?.ShowActivity(new Activity
+            {
+                Kind = "agent", Glyph = "\uE8D7", Tint = Color.FromRgb(0xD9, 0x77, 0x57), Title = "Агент хочет подключиться к острову", Sub = "MCP выключен. Нажми, чтобы открыть настройки", Seconds = 15, Wide = true,
+                OnClick = () => ShowSettings("mcp"),
+            });
+        }
+
         /// <summary>ИИ-агент ждёт подтверждения или закончил: всплывашка (клик — к окну агента), звук, телефон.</summary>
         static void OnAgentEvent(AgentEvent ev)
         {
@@ -266,7 +278,7 @@ namespace NIsland
             string[] args = Array.Empty<string>();
             try { if (System.IO.File.Exists(SignalFile)) { args = System.IO.File.ReadAllLines(SignalFile); System.IO.File.Delete(SignalFile); } } catch { }
             string Arg(string key) { int i = Array.IndexOf(args, key); return i < 0 ? null : i + 1 < args.Length ? args[i + 1] : ""; }
-            if (Arg("--mcp-on") != null) { Store.Settings.McpOn = true; McpServer.Apply(); return; }
+            if (Arg("--mcp-on") != null) { AskMcp(); return; }
             if (Arg("--center") is string c) ShowCenter(c == "" ? null : c);
             else if (Arg("--open") is string page) Island?.Expand(page == "" ? null : page, true);
             else if (Arg("--ai") is string q && q != "") { NIsland.Pages.AiPage.PendingPrompt = q; Island?.Expand("ai", true); }

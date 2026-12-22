@@ -206,6 +206,9 @@ namespace NIsland.Pages
             return sp;
         }
 
+        /// <summary>Текст, который вписал человек (задача, событие, привычка): переводчик интерфейса его не трогает.</summary>
+        public static T Own<T>(this T e) where T : FrameworkElement { e.Tag = "no-translate"; return e; }
+
         public static TextBox Box(string hint, double width = double.NaN)
         {
             return new TextBox { Style = St("DarkBox"), Tag = hint, Width = width };

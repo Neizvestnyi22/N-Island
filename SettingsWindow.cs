@@ -43,7 +43,9 @@ namespace NIsland
             S.PropertyChanged += h;
             Closed += (_, __) => { _gone = true; S.PropertyChanged -= h; };
             // поле ввода фиксирует значение при потере фокуса — уводим фокус перед закрытием, чтобы ничего не потерялось
-            Closing += (_, __) => { if (Keyboard.FocusedElement is TextBox tb) tb.GetBindingExpression(TextBox.TextProperty)?.UpdateSource(); };
+            Closing += (_, __) => CommitField();
+            // кнопки намеренно не забирают фокус, поэтому сами поля о клике мимо не узнают — сообщаем им
+            PreviewMouseLeftButtonDown += (_, e) => CommitField(e.OriginalSource as DependencyObject);
             Title = center ? "N-Island — центр управления ноутбуком" : "N-Island — настройки";
             Width = center ? 960 : 860;
             Height = center ? 700 : 650;
@@ -204,6 +206,7 @@ namespace NIsland
 
         public void Open(string key, bool stay = false)
         {
+            CommitField();   // недописанное поле прежней страницы сохраняется, а не пропадает
             double at = stay ? _scroll.VerticalOffset : 0;
             var s = _sections.FirstOrDefault(x => x.Key == key) ?? (key == "about" ? (Section)_navItems["about"].Tag : _sections[0]);
             _current = s.Key;
@@ -293,6 +296,40 @@ namespace NIsland
             return c;
         }
 
+        /// <summary>Поле, в котором печатали, теряет фокус — и этим сохраняет значение. clicked — куда нажали: в само поле и в прокрутку не считается.</summary>
+        internal void CommitField(DependencyObject clicked = null)
+        {
+            if (FocusManager.GetFocusedElement(this) is not FrameworkElement at || at is not (TextBox or PasswordBox) || at == _search) return;
+            for (var d = clicked; d != null; d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+                if (d == at || d is System.Windows.Controls.Primitives.ScrollBar) return;
+            FocusManager.SetFocusedElement(this, this);
+        }
+
+        /// <summary>Поле с проверкой: понятное значение сохраняется в едином виде, непонятное возвращается к прежнему — с объяснением почему.</summary>
+        internal static TextBox Checked(string prop, double width, Func<string, (string Value, string Error)> fix, string hint = "", Action after = null)
+        {
+            var p = P(prop);
+            string Now() => (string)p.GetValue(S) ?? "";
+            TextBox t = null;
+            t = Field(Now(), width, v =>
+            {
+                if (v.Trim() == Now().Trim()) return;
+                var (ok, error) = fix(v);
+                if (error != null)
+                {
+                    t.Text = Now();
+                    App.Island?.Toast("\uE7BA", "Не сохранено", error);
+                    return;
+                }
+                t.Text = ok;
+                if (ok == Now()) return;
+                p.SetValue(S, ok);
+                after?.Invoke();
+            }, hint);
+            Follow(t, prop, () => { if (!t.IsKeyboardFocused) t.Text = Now(); });
+            return t;
+        }
+
         static TextBox Input(string prop, double width = 180, Action after = null)
         {
             var t = UI.Box("", width);
@@ -324,6 +361,14 @@ namespace NIsland
                 t.KeyDown += (_, e) => { if (e.Key == Key.Enter) commit(t.Text); };
             }
             return t;
+        }
+
+        /// <summary>Город вписали — сразу говорим, что нашлось: опечатку видно здесь, а не завтра по чужой погоде.</summary>
+        static async System.Threading.Tasks.Task CityCheck()
+        {
+            var w = await WeatherService.Get(true);
+            if (w != null && WeatherService.LastError == null) App.Island?.Toast("\uE753", w.City, Wx.T(w.Temp) + " · " + I18n.T(WeatherService.Describe(w.Code).Text));
+            else App.Island?.Toast("\uE7BA", "Погода не загрузилась", WeatherService.LastError ?? "Проверь название города");
         }
 
         static UIElement Wide(string title, string desc, UIElement control)
@@ -482,11 +527,7 @@ namespace NIsland
                     Row("Движения", "«Пружинные» — с отскоком и появлением по очереди; «Спокойные» — без отскоков", Seg(nameof(Settings.Motion), ("full", "Пружинные"), ("calm", "Спокойные"), ("off", "Нет")))),
                 Group("Цвет",
                     Row("Акцент", null, colors),
-                    Row("Свой акцент", "HEX, например #FF6B35", Field(S.Accent, 110, v =>
-                    {
-                        v = "#" + v.Trim().TrimStart('#');
-                        if (System.Text.RegularExpressions.Regex.IsMatch(v, "^#[0-9A-Fa-f]{6}$")) S.Accent = v.ToUpperInvariant();
-                    }, "#0A84FF")),
+                    Row("Свой акцент", "HEX, например #FF6B35", Checked(nameof(Settings.Accent), 110, Fields.Hex, "#0A84FF")),
                     Row("Цвет обложки", "Подсветка плеера и полосок под цвет альбома", Toggle(nameof(Settings.ArtColors)))),
                 Label("Тема окон"),
                 ThemePicker(),
@@ -864,7 +905,7 @@ namespace NIsland
 
         UIElement WeatherSec() => Panel(
             Group("Погода",
-                Row("Город", $"Пусто — по часовому поясу ({WeatherService.DefaultCity()})", Input(nameof(Settings.WeatherCity))),
+                Row("Город", $"Пусто — по часовому поясу ({WeatherService.DefaultCity()})", Checked(nameof(Settings.WeatherCity), 180, v => (v.Trim(), null), "", () => _ = CityCheck())),
                 Row("Погода в чёлке", "Температура справа в свёрнутой чёлке", Toggle(nameof(Settings.WeatherInNotch))),
                 Row("Предупреждать о дожде", "За 15–45 минут до дождя или снега — всплывашка «возьми зонт» (по прогнозу осадков на каждые 15 минут)", Toggle(nameof(Settings.WeatherRainAlert))),
                 Row("Утренняя сводка", "Первый раз после 7 утра: погода на день и совет, что надеть", Toggle(nameof(Settings.WeatherMorning))),
@@ -878,7 +919,7 @@ namespace NIsland
                 Row("Ветер", null, Seg(nameof(Settings.WindUnit), ("ms", "м/с"), ("kmh", "км/ч"), ("mph", "mph"))),
                 Row("Давление", null, Seg(nameof(Settings.PressureUnit), ("mm", "мм рт. ст."), ("hpa", "гПа")))),
             Group("Мировые часы",
-                Row("Города", "Формат: Europe/Moscow|Москва;Asia/Tokyo|Токио", Input(nameof(Settings.WorldClocks), 300))),
+                Row("Города", "Формат: Europe/Moscow|Москва;Asia/Tokyo|Токио", Checked(nameof(Settings.WorldClocks), 300, Fields.Zones))),
             Note("Погода, осадки по 15 минутам и качество воздуха — open-meteo.com, без ключей и регистрации."));
 
         UIElement TimerSec() => Panel(
@@ -928,7 +969,7 @@ namespace NIsland
                         RenderOrder();
                     }
                     order.Children.Add(UI.Grid("*,a,a").M(14, 2, 10, 2).Add(
-                        UI.Text((i + 1) + ". " + title + (on ? "" : "  (выключена)"), 12.5, on, on ? Brushes.White : UI.Faint),
+                        UI.Text((i + 1) + ". " + I18n.T(title) + (on ? "" : "  (" + I18n.T("выключена") + ")"), 12.5, on, on ? Brushes.White : UI.Faint),
                         UI.IconBtn("", () => Move(-1), 10, 24, "Выше").At(0, 1),
                         UI.IconBtn("", () => Move(1), 10, 24, "Ниже").At(0, 2)));
                 }
@@ -939,11 +980,11 @@ namespace NIsland
                 Group("Свой стиль",
                     Row("Использовать свой стиль", S.Preset == "custom" ? "Включён ✓" : "Сейчас: " + Presets.Current.Name,
                         UI.Pill("Включить", () => { S.Preset = "custom"; Open("custom"); }, S.Preset != "custom")),
-                    Row("Цвет 1", "HEX, например #121220", Input(nameof(Settings.CustomBg1), 120, Mine)),
-                    Row("Цвет 2", "Градиент ко второму цвету", Input(nameof(Settings.CustomBg2), 120, Mine)),
+                    Row("Цвет 1", "HEX, например #121220", Checked(nameof(Settings.CustomBg1), 120, Fields.Hex, "", Mine)),
+                    Row("Цвет 2", "Градиент ко второму цвету", Checked(nameof(Settings.CustomBg2), 120, Fields.Hex, "", Mine)),
                     Row("Живой фон", "Рисунок из этих цветов и акцента", Seg(nameof(Settings.CustomScene), new (object, string)[] { ("", "Нет") }.Concat(Scenery.Shapes.Select(x => ((object)x.Key, x.Name))).ToArray())),
                     Row("Ободок", "Яркость светлой кромки", Stepper(nameof(Settings.CustomRim), 0, 100, 5, v => v + "%", Mine)),
-                    Row("Цвет ободка", null, Input(nameof(Settings.CustomRimColor), 120, Mine)),
+                    Row("Цвет ободка", null, Checked(nameof(Settings.CustomRimColor), 120, Fields.Hex, "", Mine)),
                     Row("Блик", "Светлый отблеск сверху", Stepper(nameof(Settings.CustomSheen), 0, 60, 2, v => v + "%", Mine)),
                     Row("Стекло и в свёрнутой чёлке", null, Toggle(nameof(Settings.CustomGlassCollapsed)))),
                 Group("Форма",
@@ -982,8 +1023,8 @@ namespace NIsland
                  "автозагрузка (как в Диспетчере задач), процессы, схемы питания, износ батареи, диски и их здоровье, Wi-Fi и сведения о системе."),
             Group("Инструменты",
                 Row("Криптовалюты", "id монет CoinGecko через запятую", Input(nameof(Settings.Crypto), 300)),
-                Row("Страна для праздников", "Код страны (UA, RU, KZ…). Пусто — из настроек Windows", Input(nameof(Settings.HolidayCountry), 80)),
-                Wide("Лента новостей", "Адрес RSS-ленты для инструмента «Новости»", Input(nameof(Settings.NewsFeed), 420))),
+                Row("Страна для праздников", "Код страны (UA, RU, KZ…). Пусто — из настроек Windows", Checked(nameof(Settings.HolidayCountry), 80, Fields.Country)),
+                Wide("Лента новостей", "Адрес RSS-ленты для инструмента «Новости». Пусто — новости на языке приложения", Checked(nameof(Settings.NewsFeed), 420, Fields.Url))),
             Group("Центр управления ноутбуком",
                 Row("Открыть центр", "Очистка со строгой проверкой, защита от слежки, питание, сеть, программы, исправления. Ctrl+Alt+L",
                     UI.Pill("Открыть", () => App.ShowCenter(), true))),

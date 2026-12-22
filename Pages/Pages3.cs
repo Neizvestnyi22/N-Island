@@ -90,9 +90,9 @@ namespace NIsland.Pages
             _input.TextWrapping = TextWrapping.Wrap;
             _input.PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { e.Handled = true; Send(_input.Text); }
+                if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { e.Handled = true; Send(_input.Text, true); }
             };
-            _send = UI.IconBtn("", () => { if (_cts != null) _cts.Cancel(); else Send(_input.Text); }, 14, 32, "Отправить / остановить");
+            _send = UI.IconBtn("", () => { if (_cts != null) _cts.Cancel(); else Send(_input.Text, true); }, 14, 32, "Отправить / остановить");
             _prov = UI.Pill("", CycleProvider, false, "Нейросеть — клик переключает, настройки → ИИ");
             _persona = UI.Pill("", CyclePersona, false, "Роль ассистента");
             foreach (var b in new[] { _prov, _persona }) { b.Padding = new Thickness(9, 3, 9, 3); b.FontSize = 10.5; b.Margin = new Thickness(0, 0, 4, 0); }
@@ -240,7 +240,8 @@ namespace NIsland.Pages
             Send(LangPrompt(a.Prompt).Replace("{clip}", clip));
         }
 
-        async void Send(string text)
+        /// <param name="typed">Текст из поля: если ответа не будет, вопрос вернётся в поле, а не потеряется.</param>
+        async void Send(string text, bool typed = false)
         {
             text = text?.Trim();
             if (string.IsNullOrEmpty(text) || _cts != null) return;
@@ -249,7 +250,8 @@ namespace NIsland.Pages
             if (!Ai.Ready(p, out var why)) { App.Island.Toast("", "ИИ не настроен", why); return; }
             _input.Text = "";
             if (History.Count == 0) _chat.Children.Clear();
-            Ai.AddToChat(new AiMessage("user", text), notify: false);
+            var mine = new AiMessage("user", text);
+            Ai.AddToChat(mine, notify: false);
             AddBubble("user", text.Length > 600 ? text[..600] + "…" : text);
             _live = AddBubble("assistant", "…");
             _scroll.ScrollToEnd();
@@ -269,13 +271,28 @@ namespace NIsland.Pages
                 answer = Ai.StripThink(answer);
                 if (string.IsNullOrWhiteSpace(answer)) answer = "(пустой ответ)";
             }
-            catch (OperationCanceledException) { answer = (_live.Text == "…" ? "" : _live.Text) + " ⏹"; }
+            catch (OperationCanceledException)
+            {
+                var part = _live.Text is "…" or "🤔 …" ? "" : _live.Text;
+                failed = part == "";   // остановили до первого слова — ответа не было
+                answer = failed ? "⏹ " + I18n.T("Остановлено") : part + " ⏹";
+            }
             catch (Exception e) { answer = "⚠ " + e.Message; failed = true; }
             _flush.Stop();
             Flush();
+            _cts = null;
+            _orb.Energy = 0;
+            _send.Content = "\uE724";
+            bool alive;
+            lock (History) alive = History.Contains(mine);
+            if (!alive) { Rebuild(); return; }   // пока шёл ответ, начали новый чат — старому ответу там не место
             _live.Text = answer;
             // ошибку в историю не кладём: иначе модель получит её как свой ответ, а вопрос можно задать заново
-            if (failed) { lock (History) if (History.Count > 0 && History[^1].Role == "user") History.RemoveAt(History.Count - 1); }
+            if (failed)
+            {
+                lock (History) History.Remove(mine);
+                if (typed && _input.Text == "") { _input.Text = text; _input.CaretIndex = text.Length; }
+            }
             else Ai.AddToChat(new AiMessage("assistant", answer), notify: false);
             if (!failed && Ai.LastAnswered != null && Ai.LastAnswered != p.Name)
             {
@@ -283,9 +300,6 @@ namespace NIsland.Pages
                 _live.ToolTip = I18n.T("Ответил: ") + Ai.LastAnswered;
                 App.Island.Toast("", "Ответил запасной ИИ", Ai.LastAnswered);
             }
-            _cts = null;
-            _orb.Energy = 0;
-            _send.Content = "";
             _scroll.ScrollToEnd();
         }
 
@@ -548,7 +562,8 @@ namespace NIsland.Pages
     {
         readonly TextBox _in = UI.Box("Текст, адрес сайта или запрос — пусто = взять из буфера обмена");
         readonly TextBox _out = Txt.Selectable(I18n.T("Выбери инструмент — результат появится здесь."), 12.5);
-        readonly Image _qr = new() { Width = 96, Height = 96, Visibility = Visibility.Collapsed, Margin = new Thickness(8, 0, 0, 0) };
+        string _qrText;
+        readonly Image _qr = new() { Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "Открыть крупно", Width = 96, Height = 96, Visibility = Visibility.Collapsed, Margin = new Thickness(8, 0, 0, 0) };
         int _req;
 
         readonly WrapPanel _tiles = new();
@@ -563,6 +578,7 @@ namespace NIsland.Pages
 
         public ToolsPage()
         {
+            _qr.MouseLeftButtonUp += (_, __) => { if (_qrText != null) QrWindow.Show(_qrText, "QR", _qrText.Length > 120 ? _qrText[..120] + "…" : _qrText); };
             _out.Foreground = UI.Dim;
             void T(string cat, string g, string n, Func<string, Task<string>> f, string tip) => _all.Add(new Tool(cat, g, n, f, tip));
             Task<string> R(string s) => Task.FromResult(s);
@@ -624,12 +640,26 @@ namespace NIsland.Pages
             _in.KeyDown += (_, e) =>
             {
                 if (e.Key != Key.Enter) return;
-                var t = _all.FirstOrDefault(x => x.Cat == _cat);
+                e.Handled = true;
+                var t = _all.FirstOrDefault(x => x.Cat == _cat && x.Name == Guess());
                 if (t != null) Run(t.Name, t.Run);
             };
             var top = UI.Grid("a,*").Add(catBox, _in.At(0, 1).M(8, 0, 0, 0));
             Content = UI.Grid(null, "a,a,*").M(8, 0, 8, 0).Add(top, _tiles.At(1, 0).M(0, 4, 0, 4), result.At(2, 0));
             RenderTiles();
+        }
+
+        // чем последним пользовались в разделе: Enter повторяет это же с новым текстом
+        readonly Dictionary<string, string> _last = new();
+        static readonly HashSet<string> NoText = new() { "Скорость", "Мой IP", "Крипта", "Курсы", "Новости", "Факт", "Праздники", "Воздух", "Солнце", "Луна", "Пароль", "UUID", "Пипетка" };
+
+        /// <summary>Что запустить по Enter: инструмент, которому подходит вписанный текст, а не просто первый в разделе.</summary>
+        string Guess()
+        {
+            var t = _in.Text.Trim();
+            if (_cat == "conv") return t.StartsWith('#') || t.StartsWith("rgb", StringComparison.OrdinalIgnoreCase) ? "Цвет" : t == "" || long.TryParse(t, out _) ? "Unix-время" : Currency.Parse(t) != null ? "Валюта" : "Единицы";
+            if (t != "" && _last.TryGetValue(_cat, out var name)) return name;
+            return _cat switch { "net" => t == "" ? "Скорость" : System.Net.IPAddress.TryParse(t, out _) ? "IP-инфо" : "Сайт", "info" => t == "" ? "Новости" : "Вики", _ => "QR-код" };
         }
 
         void RenderTiles()
@@ -657,14 +687,16 @@ namespace NIsland.Pages
         async Task<string> Qr(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return "Введи текст или скопируй ссылку";
-            _qr.Source = await ApiTools.Qr(text);
+            _qr.Source = await Task.Run(() => NIsland.Services.Qr.Image(text, 480));
+            _qrText = text;
             _qr.Visibility = Visibility.Visible;
-            return "QR-код для: " + (text.Length > 120 ? text[..120] + "…" : text) + "\nНаведи камеру телефона.";
+            return "QR-код для: " + (text.Length > 120 ? text[..120] + "…" : text) + "\nНаведи камеру телефона. Нажми на код, чтобы открыть его крупно.";
         }
 
         async void Run(string name, Func<string, Task<string>> f)
         {
             int id = ++_req;
+            if (!NoText.Contains(name) && _in.Text.Trim() != "") _last[_cat] = name;
             if (name != "QR-код") { _qr.Visibility = Visibility.Collapsed; _qr.Source = null; }
             _out.Foreground = UI.Dim;
             _out.Text = I18n.T(name) + I18n.T(": выполняю…");

@@ -70,20 +70,27 @@ namespace NIsland.Services
             try
             {
                 var m = Tethering();
-                if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(pass))
+                var cfg = m.GetCurrentAccessPointConfiguration();
+                // те же имя и пароль заново не записываем: Windows при этом перезапускает точку и отключает всех
+                if (!string.IsNullOrWhiteSpace(name) && name.Trim() != cfg.Ssid || !string.IsNullOrWhiteSpace(pass) && pass.Trim() != cfg.Passphrase)
                 {
-                    var cfg = m.GetCurrentAccessPointConfiguration();
+                    if (Encoding.UTF8.GetByteCount(name?.Trim() ?? "") > 32) return "Имя сети слишком длинное: до 32 латинских букв или 16 русских";
                     if (!string.IsNullOrWhiteSpace(name)) cfg.Ssid = name.Trim();
                     if (!string.IsNullOrWhiteSpace(pass))
                     {
-                        if (pass.Trim().Length < 8) return "Пароль — минимум 8 символов";
+                        if (pass.Trim().Length is < 8 or > 63 || pass.Trim().Any(c => c is < ' ' or > '~')) return "Пароль — от 8 до 63 символов: латинские буквы, цифры и знаки";
                         cfg.Passphrase = pass.Trim();
                     }
                     await m.ConfigureAccessPointAsync(cfg);
                 }
                 var r = on ? await m.StartTetheringAsync() : await m.StopTetheringAsync();
                 return r.Status == global::Windows.Networking.NetworkOperators.TetheringOperationStatus.Success ? null
-                    : "Windows не включила точку доступа: " + r.Status + (string.IsNullOrEmpty(r.AdditionalErrorMessage) ? "" : " · " + r.AdditionalErrorMessage);
+                    : (on ? "Windows не включила точку доступа: " : "Windows не выключила точку доступа: ") + (r.Status switch
+                    {
+                        global::Windows.Networking.NetworkOperators.TetheringOperationStatus.WiFiDeviceOff => "Wi-Fi выключен",
+                        global::Windows.Networking.NetworkOperators.TetheringOperationStatus.OperationInProgress => "она ещё переключается — подожди пару секунд",
+                        _ => r.Status.ToString(),
+                    }) + (string.IsNullOrEmpty(r.AdditionalErrorMessage) ? "" : " · " + r.AdditionalErrorMessage);
             }
             catch (Exception e) { return e.Message; }
         }
@@ -156,6 +163,8 @@ namespace NIsland.Services
 
         public static async Task<List<(int Hop, string Ip, string Host, double Ms)>> Trace(string target, Action<string> progress = null)
         {
+            target = Osint.HostOf(target);
+            if (target == "") throw new InvalidOperationException("Напиши адрес сайта, например google.com");
             IPAddress ip;
             if (!IPAddress.TryParse(target, out ip))
                 ip = (await Dns.GetHostAddressesAsync(target)).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
@@ -173,8 +182,7 @@ namespace NIsland.Services
                 double t = sw.Elapsed.TotalMilliseconds;
                 if (r.Status is IPStatus.TtlExpired or IPStatus.Success)
                 {
-                    string host = "";
-                    try { var he = await Task.WhenAny(Dns.GetHostEntryAsync(r.Address), Task.Delay(700)); if (he is Task<IPHostEntry> h && h.IsCompletedSuccessfully) host = h.Result.HostName; } catch { }
+                    var host = await Osint.HostName(r.Address.ToString(), 700);
                     hops.Add((ttl, r.Address.ToString(), host, r.Status == IPStatus.Success ? r.RoundtripTime : t));
                     if (r.Status == IPStatus.Success) break;
                 }
@@ -193,22 +201,20 @@ namespace NIsland.Services
             progress("Сбрасываю кэш DNS…");
             log.Add(Maint.FlushDns() ? "✓ Кэш DNS сброшен" : "✕ Кэш DNS не сбросился");
             progress("Прошу у роутера новый адрес…");
-            var renew = await Task.Run(() => Maint.RunCmd("ipconfig", "/renew"));
-            log.Add(renew.Contains("IPv4") || renew.Length > 0 ? "✓ Адрес от роутера обновлён" : "• Адрес не обновился (это нормально для проводной сети)");
-            if (WifiTools.HasAdapter)
+            await Task.Run(() => Maint.RunCmd("ipconfig", "/renew"));
+            // ответ ipconfig зависит от языка Windows — смотрим на сам адрес: 169.254.… значит, роутер его не выдал
+            var ip = WifiTools.Nic()?.GetIPProperties().UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork)?.Address.ToString();
+            log.Add(ip != null && !ip.StartsWith("169.254.") ? "✓ " + I18n.T("Адрес от роутера: ") + ip : "✕ Роутер не выдал адрес");
+            if (await WifiTools.Current() != null)
             {
                 progress("Переподключаю Wi-Fi…");
-                log.Add("✓ " + (await WifiTools.Reconnect() ?? "Wi-Fi переподключён"));
+                var r = await WifiTools.Reconnect();
+                log.Add((r.EndsWith("✓") ? "✓ " : "✕ ") + r.TrimEnd('✓', ' '));
             }
             progress("Проверяю интернет…");
             await Task.Delay(3000);
-            try
-            {
-                using var p = new Ping();
-                var r = await p.SendPingAsync("1.1.1.1", 2000);
-                log.Add(r.Status == IPStatus.Success ? $"✓ Интернет работает ({r.RoundtripTime} мс)" : "✕ Интернет всё ещё не отвечает — перезагрузи роутер (выключи на 30 секунд)");
-            }
-            catch { log.Add("✕ Интернет всё ещё не отвечает — перезагрузи роутер (выключи на 30 секунд)"); }
+            double ms = await TcpMs("1.1.1.1");
+            log.Add(ms >= 0 ? $"✓ Интернет работает ({ms:0} мс)" : "✕ Интернет всё ещё не отвечает — перезагрузи роутер (выключи на 30 секунд)");
             return log;
         }
 
@@ -264,9 +270,20 @@ namespace NIsland.Services
             var packet = new byte[102];
             for (int i = 0; i < 6; i++) packet[i] = 0xFF;
             for (int i = 1; i <= 16; i++) Array.Copy(bytes, 0, packet, i * 6, 6);
-            using var udp = new UdpClient { EnableBroadcast = true };
-            foreach (var port in new[] { 9, 7 })
-                await udp.SendAsync(packet, packet.Length, new IPEndPoint(IPAddress.Broadcast, port));
+            // общий адрес 255.255.255.255 Windows шлёт только через один адаптер — обходим все и добавляем адрес своей подсети
+            int sent = 0;
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback))
+                foreach (var a in nic.GetIPProperties().UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork))
+                    try
+                    {
+                        using var udp = new UdpClient(new IPEndPoint(a.Address, 0)) { EnableBroadcast = true };
+                        byte[] own = a.Address.GetAddressBytes(), mask = a.IPv4Mask.GetAddressBytes();
+                        var subnet = new IPAddress(own.Select((x, i) => (byte)(x | ~mask[i])).ToArray());
+                        foreach (var to in new[] { subnet, IPAddress.Broadcast })
+                            foreach (var port in new[] { 9, 7 }) sent += await udp.SendAsync(packet, packet.Length, new IPEndPoint(to, port)) > 0 ? 1 : 0;
+                    }
+                    catch (SocketException) { }
+            if (sent == 0) return "Сигнал не ушёл: нет подключения к сети";
             return null;
         }
 
@@ -299,6 +316,8 @@ namespace NIsland.Services
 
         static readonly string[] DefaultNames = { "tp-link_", "tplink", "dlink", "d-link", "asus", "keenetic-", "netgear", "linksys", "mercusys", "tenda_", "huawei-", "zte_", "xiaomi_", "redmi_", "mikrotik", "default", "wireless" };
 
+        static bool Weak(WifiAp a) => a.Security is "Открытая" or "WEP";
+
         public static List<(int Level, string Title, string Advice)> Security(List<WifiAp> aps)
         {
             var res = new List<(int, string, string)>();
@@ -306,26 +325,31 @@ namespace NIsland.Services
             if (cur != null)
             {
                 var twins = aps.Where(a => a.Ssid == cur.Ssid && a.Bssid != cur.Bssid).ToList();
-                var bad = twins.Where(t => t.Security != cur.Security).ToList();
-                if (bad.Count > 0)
-                    res.Add((2, $"Подозрительный двойник «{cur.Ssid}»", $"Рядом есть сеть с тем же именем, но другой защитой ({string.Join(", ", bad.Select(b => b.Security).Distinct())}). Так выглядит «злой двойник», который перехватывает пароли. Не подключайся к ней."));
+                // WPA2 на одной частоте и WPA2/WPA3 на другой — обычный роутер. Подозрительна чужая коробка, которая пускает без пароля
+                bool fake = !Weak(cur) && twins.Any(t => Weak(t) && !WifiTools.SameRouter(t.Bssid, cur.Bssid));
+                if (fake)
+                    res.Add((2, $"Подозрительный двойник «{cur.Ssid}»", "Рядом есть сеть с тем же именем, но без пароля. Так выглядит «злой двойник», который перехватывает данные. Не подключайся к ней."));
                 else if (twins.Count > 0)
-                    res.Add((0, $"Сеть «{cur.Ssid}» раздают {twins.Count + 1} точки", "Это обычная mesh-система или усилитель — всё в порядке."));
-                if (cur.Security.Contains("Open") || cur.Security.Contains("Открыт") || cur.Security == "")
+                    res.Add((0, $"Точек доступа у сети «{cur.Ssid}»: {twins.Count + 1}", "Это разные диапазоны роутера, mesh-система или усилитель — всё в порядке."));
+                if (cur.Security == "Открытая")
                     res.Add((2, "Ты в открытой сети без пароля", "Всё, что передаётся без https, видят соседи. Включи VPN или поставь пароль на роутер."));
-                else if (cur.Security.Contains("WEP"))
+                else if (cur.Security == "WEP")
                     res.Add((2, "Защита WEP — взламывается за минуты", "Включи в роутере WPA2 или WPA3."));
+                else if (cur.Security == "WPA")
+                    res.Add((1, "Защита WPA устарела", "Её шифр давно считается слабым. Включи в роутере WPA2 или WPA3."));
                 else if (cur.Security.Contains("WPA3"))
                     res.Add((0, "Защита WPA3 — лучшая из доступных", null));
                 if (cur.Wps) res.Add((1, "На роутере включён WPS", "Кнопка/ПИН WPS — лазейка для подбора пароля. Выключи WPS в настройках роутера."));
                 if (DefaultNames.Any(n => cur.Ssid.ToLowerInvariant().StartsWith(n)))
                     res.Add((1, "Имя сети — заводское", "По заводскому имени видно модель роутера, а у некоторых моделей и пароль по умолчанию. Переименуй сеть и смени пароль роутера."));
             }
-            int open = aps.Count(a => !a.Current && (a.Security.Contains("Open") || a.Security.Contains("Открыт")));
+            int open = aps.Count(a => !a.Current && (a.Security == "Открытая"));
             if (open > 0) res.Add((1, $"Открытых сетей рядом: {open}", "Не подключайся к ним без VPN."));
-            var hiddenTwins = aps.GroupBy(a => a.Ssid).Where(g => g.Key != "" && g.Select(x => x.Security).Distinct().Count() > 1 && (cur == null || g.Key != cur.Ssid)).Select(g => g.Key).ToList();
-            foreach (var t in hiddenTwins.Take(3)) res.Add((1, $"Двойник у сети «{t}»", "У сети с этим именем разная защита на разных точках — возможна подделка."));
-            if (res.Count == 0) res.Add((0, "Подозрительного рядом не видно ✓", null));
+            var fakes = aps.Where(a => a.Ssid != WifiTools.Hidden && a.Ssid != cur?.Ssid).GroupBy(a => a.Ssid)
+                .Where(g => g.Any(Weak) && g.Any(x => !Weak(x) && g.Any(y => Weak(y) && !WifiTools.SameRouter(x.Bssid, y.Bssid)))).Select(g => g.Key);
+            foreach (var t in fakes.Take(3)) res.Add((1, $"Двойник у сети «{t}»", "Одна точка с этим именем просит пароль, а другая — нет: возможна подделка."));
+            if (aps.Count == 0) res.Add((1, WifiTools.Denied ? "Windows скрывает данные Wi-Fi" : "Сетей не видно", WifiTools.Denied ? "Включи доступ к местоположению: Параметры → Конфиденциальность → Расположение." : "Проверь, включён ли Wi-Fi."));
+            else if (res.Count == 0) res.Add((0, "Подозрительного рядом не видно ✓", null));
             return res;
         }
 
@@ -342,18 +366,18 @@ namespace NIsland.Services
             ("Азия · Токио", "dynamodb.ap-northeast-1.amazonaws.com"), ("Южная Америка · Сан-Паулу", "dynamodb.sa-east-1.amazonaws.com"),
         };
 
-        /// <summary>Время TCP-соединения (ICMP многие облака не пропускают) — лучшая из трёх попыток.</summary>
-        public static async Task<double> TcpMs(string host, int port = 443)
+        /// <summary>Время TCP-соединения (ICMP многие облака не пропускают) — лучшая из нескольких попыток.</summary>
+        public static async Task<double> TcpMs(string host, int port = 443, int tries = 3)
         {
             double best = -1;
             IPAddress ip;
             try { ip = (await Dns.GetHostAddressesAsync(host)).First(a => a.AddressFamily == AddressFamily.InterNetwork); } catch { return -1; }
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < tries; i++)
             {
                 using var c = new TcpClient();
                 var sw = Stopwatch.StartNew();
-                var t = c.ConnectAsync(ip, port);
-                if (await Task.WhenAny(t, Task.Delay(2500)) != t || t.IsFaulted) continue;
+                using var limit = new System.Threading.CancellationTokenSource(2500);
+                try { await c.ConnectAsync(ip, port, limit.Token); } catch { continue; }
                 double ms = sw.Elapsed.TotalMilliseconds;
                 best = best < 0 ? ms : Math.Min(best, ms);
             }

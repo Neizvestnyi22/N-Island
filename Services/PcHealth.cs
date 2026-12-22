@@ -143,24 +143,27 @@ namespace NIsland.Services
             catch { return (list, "winget не установлен — поставь «Установщик приложений» из Microsoft Store"); }
             if (text.Contains("agreement", StringComparison.OrdinalIgnoreCase) || text.Contains("соглашени"))
                 return (list, "Открой winget один раз в терминале и прими условия источника — потом список появится здесь");
-            var lines = text.Replace("\r", "").Split('\n').Select(l => Regex.Replace(l, @"^[\s\-\\|/]+(?=\S)", "")).ToList();
-            int head = lines.FindIndex(l => Regex.IsMatch(l, @"\bId\b") && (l.Contains("Version") || l.Contains("Верси")));
-            if (head < 0) return (list, null);
-            var h = lines[head];
-            int cId = h.IndexOf("Id", StringComparison.Ordinal);
-            int cVer = Regex.Match(h, @"Version|Верси[яи]").Index;
-            int cAvail = Regex.Match(h, @"Available|Доступн").Index;
-            int cSrc = Regex.Match(h, @"Source|Источник").Index;
-            for (int i = head + 2; i < lines.Count; i++)
+            return (WingetTable(text), null);
+        });
+
+        /// <summary>Таблица winget: столбцы ищем по строке из дефисов — заголовки переведены («Ид», «Версия», «Verfügbar»), а порядок всегда один.</summary>
+        internal static List<WingetUpgrade> WingetTable(string text)
+        {
+            var list = new List<WingetUpgrade>();
+            var lines = text.Split('\n').Select(l => { l = l.TrimEnd('\r', ' '); return l[(l.LastIndexOf('\r') + 1)..]; }).ToList();   // до \r — кадры «крутилки»
+            int[] c = null;
+            for (int i = 0; i < lines.Count; i++)
             {
                 var l = lines[i];
-                if (l.Length < cAvail || !Regex.IsMatch(l, @"\d")) continue;
-                string Cut(int a, int b) => a < l.Length ? l.Substring(a, Math.Max(0, Math.Min(b < 0 ? l.Length : b, l.Length) - a)).Trim() : "";
-                var item = new WingetUpgrade(Cut(0, cId), Cut(cId, cVer), Cut(cVer, cAvail), Cut(cAvail, cSrc > 0 ? cSrc : -1));
-                if (item.Id != "" && item.Available != "") list.Add(item);
+                if (i > 0 && Regex.IsMatch(l, "^-{10,}$")) { c = Regex.Matches(lines[i - 1], @"\S+").Select(m => m.Index).ToArray(); if (c.Length < 4) c = null; continue; }
+                if (l.Trim() == "") c = null;
+                if (c == null || l.Length <= c[3]) continue;
+                string Part(int k) => l[c[k]..(k + 1 < c.Length ? Math.Min(c[k + 1], l.Length) : l.Length)].Trim();
+                var item = new WingetUpgrade(Part(0), Part(1), Part(2), Part(3));
+                if (Regex.IsMatch(item.Id, @"^[\w.+\-…]+$") && item.Available != "") list.Add(item);
             }
-            return (list, null);
-        });
+            return list;
+        }
 
         // ------------------------------------------------------------------
         //  Процессор: частота и троттлинг

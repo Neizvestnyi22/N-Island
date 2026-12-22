@@ -106,7 +106,7 @@ namespace NIsland.Pages
             if (_link == null)
             {
                 ShowBars(0, Colors.White);
-                _ssid.Text = WifiTools.HasAdapter ? "Wi-Fi не подключён" : "Нет Wi-Fi адаптера";
+                _ssid.Text = !WifiTools.HasAdapter ? "Нет Wi-Fi адаптера" : WifiTools.Denied ? "Windows скрывает сеть: разреши местоположение" : "Wi-Fi не подключён";
                 _sig.Text = _band.Text = _speed.Text = "";
                 return;
             }
@@ -149,6 +149,13 @@ namespace NIsland.Pages
         {
             if (_busy) return;
             _busy = true;
+            try { await RunQuality(); }
+            catch (Exception e) { Log.Info("wifi quality: " + e.Message); _body.Children.Clear(); _body.Children.Add(UI.Text(I18n.T("Не получилось"), 12, false, UI.Dim)); }
+            finally { _busy = false; }
+        }
+
+        async System.Threading.Tasks.Task RunQuality()
+        {
             _body.Children.Clear();
             var status = UI.Text(I18n.T("Проверяю…"), 12, false, UI.Dim);
             _body.Children.Add(status);
@@ -157,11 +164,10 @@ namespace NIsland.Pages
             _body.Children.Add(UI.Text(q.Verdict, 13, true));
             _body.Children.Add(new TextBlock
             {
-                Text = $"{I18n.T("Роутер")}: {q.GwMs:0} {I18n.T("мс")}, {I18n.T("потери")} {q.GwLoss:0}% · {I18n.T("Интернет")}: {q.NetMs:0} {I18n.T("мс")}, {I18n.T("потери")} {q.NetLoss:0}%" +
+                Text = (q.GwLoss < 0 ? "" : $"{I18n.T("Роутер")}: {q.GwMs:0} {I18n.T("мс")}, {I18n.T("потери")} {q.GwLoss:0}% · ") + $"{I18n.T("Интернет")}: {q.NetMs:0} {I18n.T("мс")}, {I18n.T("потери")} {q.NetLoss:0}%" +
                        (q.DnsMs >= 0 ? $" · DNS {q.DnsMs:0} {I18n.T("мс")}" : ""),
                 FontSize = 11, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap,
             });
-            _busy = false;
         }
 
         async void Reconnect()
@@ -211,17 +217,18 @@ namespace NIsland.Pages
             List.Children.Clear();
             var status = UI.Text(I18n.T("Ищу устройства в сети…"), 12, false, UI.Dim);
             List.Children.Add(status);
-            List<LanDevice> list;
-            try { list = await WifiTools.Devices(s => Dispatcher.BeginInvoke(new Action(() => status.Text = I18n.T(s)))); }
+            List<LanWatch.Found> list;
+            try { list = await LanWatch.Scan(s => Dispatcher.BeginInvoke(new Action(() => status.Text = I18n.T(s)))); }
             catch (Exception e) { Log.Info("wifi devices: " + e.Message); list = new(); }
             finally { _loadingList = false; }
             if (_tab != "devices") return;
             List.Children.Clear();
             List.Children.Add(UI.Text(I18n.T("Устройств в сети") + ": " + list.Count, 11, true, UI.Dim).M(0, 0, 0, 3));
-            foreach (var d in list)
+            foreach (var f in list)
             {
-                var title = new TextBlock { Text = string.IsNullOrEmpty(d.Name) ? d.Ip : d.Name, FontSize = 12, FontWeight = FontWeights.SemiBold, Tag = "no-translate" };
-                var sub = UI.Text(string.Join(" · ", new[] { I18n.T(d.Kind), d.Name != "" ? d.Ip : null, d.Mac }.Where(s => !string.IsNullOrEmpty(s))), 10.5, false, UI.Dim);
+                var d = f.Device;
+                var title = new TextBlock { Text = f.Title, FontSize = 12, FontWeight = FontWeights.SemiBold, Tag = "no-translate" };
+                var sub = UI.Text(string.Join(" · ", new[] { f.New ? I18n.T("новое") : null, I18n.T(d.Kind), f.Title != d.Ip ? d.Ip : null, f.Seen?.Vendor == f.Title ? null : f.Seen?.Vendor, d.Mac }.Where(s => !string.IsNullOrEmpty(s))), 10.5, false, f.New ? UI.Hex("#FF9F0A") : UI.Dim);
                 List.Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(9), Padding = new Thickness(9, 3, 8, 3), Margin = new Thickness(0, 0, 4, 3), Background = UI.Res("CardBrush"),

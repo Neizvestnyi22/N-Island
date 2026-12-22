@@ -127,7 +127,7 @@ namespace NIsland
                             var id = u.Id;
                             wgBox.Children.Add(UI.Grid("*,a,a").M(14, 3, 14, 3).Add(
                                 UI.Col(new TextBlock { Text = u.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Tag = "no-translate" }, UI.Text($"{u.Current} → {u.Available}", 11, false, UI.Dim)),
-                                UI.Pill("Обновить", () => Agents.OpenTerminal($"winget upgrade --id {id} --exact")).At(0, 2)));
+                                id.EndsWith('…') ? null : UI.Pill("Обновить", () => Agents.OpenTerminal($"winget upgrade --id {id} --exact")).At(0, 2)));
                         }
                         return null;
                     }), UI.Pill("Обновить всё", () => Agents.OpenTerminal("winget upgrade --all"), false, "Откроет терминал: видно, что обновляется").M(6, 0, 0, 0))),

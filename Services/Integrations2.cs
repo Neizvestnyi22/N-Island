@@ -52,6 +52,8 @@ namespace NIsland.Services
                 return new Ttn(p[0], Regex.Replace(phone ?? "", @"\D", ""), string.Join(" ", p.Skip(labelFrom)));
             }).Take(30);
 
+        const string Track = "https://novaposhta.ua/tracking/?cargo_number=";
+
         static string Money(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v.ToString("0.##", CultureInfo.InvariantCulture) + " ₴" : null;
 
         public override async Task Poll()
@@ -65,11 +67,15 @@ namespace NIsland.Services
             });
             if (doc.RootElement.TryGetProperty("success", out var ok) && ok.ValueKind == JsonValueKind.False && doc.RootElement.TryGetProperty("errors", out var errs) && errs.GetArrayLength() > 0)
                 throw new InvalidOperationException(string.Join("; ", errs.EnumerateArray().Select(e => e.ToString())));
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) throw new KeyNotFoundException();
+            // убранные посылки забываем
+            foreach (var k in Cfg.State.Keys.Where(k => k.StartsWith("st:") && list.All(x => x.Number != k[3..])).ToList()) SetSt(k, null);
             var rows = new List<HubRow>();
             int waiting = 0;
-            foreach (var d in doc.RootElement.GetProperty("data").EnumerateArray())
+            foreach (var d in data.EnumerateArray())
             {
                 var num = Integrations.S(d, "Number");
+                if (num.Length < 4) continue;
                 var t = list.FirstOrDefault(x => x.Number == num);
                 var status = Integrations.S(d, "Status");
                 int.TryParse(Integrations.S(d, "StatusCode"), out var code);
@@ -80,11 +86,11 @@ namespace NIsland.Services
                 var parts = new List<string>();
                 if (S("WarehouseRecipient") is { Length: > 0 } wh) parts.Add(wh);
                 else if (S("CityRecipient") is { Length: > 0 } city) parts.Add(city);
-                if (!received && S("ScheduledDeliveryDate") is { Length: > 0 } eta) parts.Add("очікується " + ShortDate(eta));
+                if (!received && S("ScheduledDeliveryDate") is { Length: > 0 } eta) parts.Add(T("ожидается") + " " + ShortDate(eta));
                 var pay = new[] { S("PayerType") == "Recipient" ? Money(S("DocumentCost")) : null, Money(S("AfterpaymentOnGoodsCost")) }.Where(x => x != null).ToList();
-                if (pay.Count > 0 && !received) parts.Add("до сплати " + string.Join(" + ", pay));
-                if (arrived && S("DatePayedKeeping") is { Length: > 0 } keep) parts.Add("безкоштовно до " + ShortDate(keep));
-                if (received && S("RecipientDateTime") is { Length: > 0 } got) parts.Add("отримано " + ShortDate(got));
+                if (pay.Count > 0 && !received) parts.Add(T("к оплате") + " " + string.Join(" + ", pay));
+                if (arrived && S("DatePayedKeeping") is { Length: > 0 } keep) parts.Add(T("бесплатно до") + " " + ShortDate(keep));
+                if (received && S("RecipientDateTime") is { Length: > 0 } got) parts.Add(T("получено") + " " + ShortDate(got));
                 if (S("CargoDescriptionString") is { Length: > 0 } cargo && t?.Label == "") parts.Add(cargo);
 
                 // полученные несколько дней назад прячем, чтобы список не разрастался
@@ -94,23 +100,23 @@ namespace NIsland.Services
                 rows.Add(new HubRow
                 {
                     Title = (arrived ? "📦 " : received ? "✓ " : refused ? "↩ " : "🚚 ") + (string.IsNullOrEmpty(t?.Label) ? num : t.Label + " · " + num[^4..]) + " — " + status,
-                    Sub = string.Join(" · ", parts), Url = "https://novaposhta.ua/tracking/?cargo_number=" + num,
+                    Sub = string.Join(" · ", parts), Url = Track + num,
                     ActionText = "Убрать", Action = () => { Remove(number); return Task.FromResult("Убрано из списка"); },
                 });
 
                 var key = "st:" + num;
                 var prev = St(key);
-                if (prev != null && prev != code + "|" + status)
+                if (prev != null && status != "" && prev != code + "|" + status)
                 {
-                    var title = (string.IsNullOrEmpty(t?.Label) ? "Нова пошта · " + num : t.Label) + (arrived ? " — прибула!" : "");
-                    Notify(title, status + (parts.Count > 0 ? " · " + string.Join(" · ", parts.Take(3)) : ""), "https://novaposhta.ua/tracking/?cargo_number=" + num);
+                    var title = (string.IsNullOrEmpty(t?.Label) ? "Нова пошта · " + num : t.Label) + (arrived ? " — " + T("прибыла!") : "");
+                    Notify(title, status + (parts.Count > 0 ? " · " + string.Join(" · ", parts.Take(3)) : ""), Track + num);
                     if (arrived) System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => Sound.Play(SoundEvent.Reminder)));
                     Integrations.Publish("parcel", title, status + (parts.Count > 0 ? "\n" + string.Join("\n", parts) : ""));
                 }
-                if (prev != code + "|" + status) SetSt(key, code + "|" + status);
+                if (status != "") SetSt(key, code + "|" + status);
             }
             Rows = rows;
-            Status = waiting > 0 ? $"Чекає в відділенні: {waiting}" : "Оновлено " + DateTime.Now.ToString("HH:mm");
+            Status = waiting > 0 ? $"Ждут в отделении: {waiting}" : "Обновлено " + Clock;
         }
 
         static string ShortDate(string s) =>
@@ -121,7 +127,8 @@ namespace NIsland.Services
         {
             var keep = (V("ttn") ?? "").Split('\n').Where(l => !l.TrimStart().StartsWith(number)).ToList();
             Integrations.SetValue(this, "ttn", string.Join("\n", keep).Trim());
-            Rows.RemoveAll(r => r.Url?.EndsWith(number) == true);
+            Rows = Rows.Where(r => r.Url != Track + number).ToList();
+            SetSt("st:" + number, null);
             Integrations.RaiseChanged();
         }
 
@@ -133,19 +140,25 @@ namespace NIsland.Services
             _ = Integrations.PollOne(this);
         }
 
-        static readonly Regex TtnRx = new(@"^\s*(20|59|1)\d{12,13}\s*$");
+        static readonly HashSet<string> Offered = new();
+
+        /// <summary>Номер накладной — ровно 14 цифр. Дата «20261222153000» и отметка времени на него похожи, но это не он.</summary>
+        internal static bool IsTtn(string s, bool strict) =>
+            Regex.IsMatch(s, strict ? @"^(20|59)\d{12}$" : @"^((20|59)\d{12}|1\d{13})$") && !DateTime.TryParseExact(s, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
         /// <summary>Скопировали номер ТТН — предлагаем отслеживать (один раз на номер).</summary>
         public static void OnCopied(string text)
         {
-            if (text == null || !TtnRx.IsMatch(text)) return;
+            if (text == null || text.Length > 24) return;
             if (Integrations.Get("novaposhta") is not NovaPoshtaHub np || (np.Enabled && !np.Flag("clipboard"))) return;
-            var num = text.Trim();
+            if (!np.Enabled && Currency.LocalCode != "UAH") return;   // тем, кто не в Украине, не предлагаем
+            var num = Regex.Replace(text, @"[\s\u00A0]", "");
+            if (!IsTtn(num, !np.Enabled) || !Offered.Add(num)) return;
             if (np.Items().Any(t => t.Number == num)) return;
             App.Island?.ShowActivity(new Activity
             {
-                Kind = "hub", Glyph = np.Glyph, Tint = ColorUtil.Parse(np.Color, System.Windows.Media.Colors.Red), Title = "Відстежувати посилку?", Sub = "ТТН " + num,
-                Seconds = 8, Wide = true, ActionText = "Відстежувати", Action = () => { np.Add(num); App.Island?.Toast(np.Glyph, "Посилка додана", "ТТН " + num); },
+                Kind = "hub", Glyph = np.Glyph, Tint = ColorUtil.Parse(np.Color, System.Windows.Media.Colors.Red), Title = "Отслеживать посылку?", Sub = "ТТН " + num,
+                Seconds = 8, Wide = true, ActionText = "Отслеживать", Action = () => { np.Add(num); App.Island?.Toast(np.Glyph, "Посылка добавлена", "ТТН " + num); },
             });
         }
     }

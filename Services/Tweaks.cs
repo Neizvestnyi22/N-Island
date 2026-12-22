@@ -238,17 +238,10 @@ namespace NIsland.Services
         // ------------------------------------------------------------------
         //  Wi-Fi
         // ------------------------------------------------------------------
-        public static Task<List<string>> WifiProfiles() => Task.Run(() =>
-            Regex.Matches(Maint.RunCmd("netsh", "wlan show profiles"), @":\s*(.+?)\s*$", RegexOptions.Multiline)
-                 .Select(m => m.Groups[1].Value).Where(n => n.Length > 0 && !n.Contains("<")).Distinct().ToList());
+        public static Task<List<string>> WifiProfiles() => WifiTools.Profiles();
 
         /// <summary>Пароль сохранённой сети этого компьютера.</summary>
-        public static Task<string> WifiPassword(string profile) => Task.Run(() =>
-        {
-            var o = Maint.RunCmd("netsh", $"wlan show profile name=\"{profile.Replace("\"", "")}\" key=clear");
-            var m = Regex.Match(o, @"(Key Content|Содержимое ключа)\s*:\s*(.+)$", RegexOptions.Multiline);
-            return m.Success ? m.Groups[2].Value.Trim() : null;
-        });
+        public static async Task<string> WifiPassword(string profile) => (await WifiTools.Profile(profile))?.Password;
 
         // ------------------------------------------------------------------
         //  Установленные программы

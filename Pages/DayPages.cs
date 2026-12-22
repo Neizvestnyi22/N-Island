@@ -108,7 +108,7 @@ namespace NIsland.Pages
             var sub = (day is DateTime d ? Fmt.Cap(When.Name(d, false)) + " · " : "") + I18n.T(ev.TimeLabel) + (ev.Repeat == null ? "" : " · " + When.RepeatName(ev.Repeat));
             return UI.HoverRow(UI.Grid("a,*").Add(
                 new Border { Width = 3, CornerRadius = new CornerRadius(1.5), Background = UI.Res("AccentBrush"), Margin = new Thickness(0, 2, 0, 2) },
-                UI.Col(UI.Text(ev.Title, 12.5, true), UI.Text(sub, 11, false, UI.Dim)).At(0, 1).M(8, 0, 4, 0)),
+                UI.Col(UI.Text(ev.Title, 12.5, true).Own(), UI.Text(sub, 11, false, UI.Dim)).At(0, 1).M(8, 0, 4, 0)),
                 UI.IconBtn("\uE711", () => { Store.Data.Events.Remove(ev); Store.SaveData(); }, 9, 22, "Удалить"));
         }
 
@@ -138,7 +138,11 @@ namespace NIsland.Pages
         {
             _bar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
             _input.KeyDown += (_, e) => { if (e.Key == Key.Enter) Add(); };
-            _input.TextChanged += (_, __) => _hint.Text = When.Parse(_input.Text, DateTime.Now).Label;
+            _input.TextChanged += (_, __) =>
+            {
+                _hint.Text = When.Parse(_input.Text, DateTime.Now).Label;
+                _foot.Show(Store.Data.Todos.Count > 0 || _hint.Text != "");   // в пустом списке подсказка о сроке тоже нужна
+            };
             var filter = UI.Tabs(new[] { ("all", "Все"), ("today", "Сегодня"), ("flag", "Важные") }, _filter, k => { _filter = k; Render(); Motion.Cascade(_list, 10, 0); });
             var top = UI.Grid("*,a,a").Add(_input, UI.IconBtn("\uE710", Add, 13, 30, "Добавить").At(0, 1).M(4, 0, 6, 0), filter.At(0, 2));
             var scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 4) };
@@ -185,7 +189,7 @@ namespace NIsland.Pages
         FrameworkElement Row(TodoItem t)
         {
             var chk = new CheckBox { Style = UI.St("RoundCheck"), IsChecked = t.Done, VerticalAlignment = VerticalAlignment.Center };
-            var text = UI.Text(t.Text, 13, false, t.Done ? UI.Faint : Brushes.White);
+            var text = UI.Text(t.Text, 13, false, t.Done ? UI.Faint : Brushes.White).Own();
             if (t.Done) text.TextDecorations = TextDecorations.Strikethrough;
             // отметка успевает «выпрыгнуть», и только потом список перестраивается
             chk.Click += (_, __) => { bool on = chk.IsChecked == true; UI.After(on ? 260 : 0, () => Daily.Complete(t, on)); };
@@ -231,7 +235,12 @@ namespace NIsland.Pages
         {
             var w = When.Parse(_input.Text, DateTime.Now);
             var name = w.Text.Trim();
-            if (name == "") return;
+            if (name == "")
+            {
+                if (w.HasTime) App.Island.Toast("\uE7BA", "Напиши название привычки", "Например: Зарядка 8:00");
+                return;
+            }
+            if (Store.Data.Habits.Any(h => string.Equals(h.Name, name, StringComparison.OrdinalIgnoreCase))) { App.Island.Toast("\uE7BA", "Такая привычка уже есть", name); return; }
             var low = name.ToLowerInvariant();
             Store.Data.Habits.Add(new Habit
             {
@@ -278,7 +287,7 @@ namespace NIsland.Pages
             int run = Daily.Streak(h);
             return UI.HoverRow(UI.Grid("a,*,a,a").Add(
                 new TextBlock { Text = h.Icon, FontSize = 17, FontFamily = new FontFamily("Segoe UI Emoji"), VerticalAlignment = VerticalAlignment.Center, Width = 26 },
-                UI.Col(UI.Text(h.Name, 13, true), h.Remind == null ? null : UI.Text("⏰ " + h.Remind, 10.5, false, UI.Dim)).VA(VerticalAlignment.Center).At(0, 1).M(4, 0, 6, 0),
+                UI.Col(UI.Text(h.Name, 13, true).Own(), h.Remind == null ? null : UI.Text("⏰ " + h.Remind, 10.5, false, UI.Dim)).VA(VerticalAlignment.Center).At(0, 1).M(4, 0, 6, 0),
                 UI.Text(run > 0 ? $"🔥 {run}" : "", 12, true, UI.Hex("#FF9F0A")).At(0, 2).M(0, 0, 10, 0),
                 week.At(0, 3)), null,
                 UI.IconBtn("\uE74D", () => { Store.Data.Habits.Remove(h); Daily.Notify(); }, 11, 24, "Удалить привычку"));
@@ -382,7 +391,7 @@ namespace NIsland.Pages
 
         static List<string> More => Store.Data.NotesMore;
         static int Count => 1 + More.Count;
-        static string Get(int i) => i == 0 ? Store.Data.Notes : More[i - 1];
+        static string Get(int i) => (i == 0 ? Store.Data.Notes : More[i - 1]) ?? "";
         static void Put(int i, string v) { if (i == 0) Store.Data.Notes = v; else More[i - 1] = v; }
 
         public NotesPage()
@@ -404,6 +413,14 @@ namespace NIsland.Pages
                 UI.IconBtn("\uE8C8", () => { if (_box.Text != "") { ClipboardService.I.CopyBack(_box.Text); App.Island.Toast("\uE8C8", "Заметка скопирована", null); } }, 12, 26, "Копировать всё").At(0, 3),
                 UI.IconBtn("\uE74D", Remove, 12, 26, "Удалить лист").At(0, 4));
             Content = UI.Grid(null, "a,*,a").M(8, 0, 8, 0).Add(_tabs.M(0, 0, 0, 6), _box.At(1, 0), foot.At(2, 0).M(4, 2, 0, 0));
+            // заметку дописали из бота, поиска или MCP, а лист открыт: без этого следующая буква стёрла бы дописанное
+            Daily.NoteAdded += () => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!Visible || _at != 0) return;
+                int caret = _box.CaretIndex;
+                Open(0);
+                _box.CaretIndex = Math.Min(caret, _box.Text.Length);
+            }));
         }
 
         public override void OnShown() => Open(Math.Min(_at, Count - 1));
@@ -412,7 +429,13 @@ namespace NIsland.Pages
         {
             _at = i;
             _loading = true;
-            if (_box.Text != Get(i)) _box.Text = Get(i);
+            if (_box.Text != Get(i))
+            {
+                _box.Text = Get(i);
+                // отмена (Ctrl+Z) — только внутри листа: иначе она вернула бы текст соседнего и записала его сюда
+                _box.IsUndoEnabled = false;
+                _box.IsUndoEnabled = true;
+            }
             _loading = false;
             Info();
             Tabs();

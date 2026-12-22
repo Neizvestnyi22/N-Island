@@ -12,7 +12,9 @@ using NIsland.Core;
 
 namespace NIsland.Services
 {
-    public record AgentKind(string Key, string Name, string Command, string Install, string Site, string OneShot);
+    /// <param name="OneShot">Ключ «выполнить и выйти».</param>
+    /// <param name="Ask">Ключ «открыть окно и сразу дать задание»; null — задание идёт просто первым словом.</param>
+    public record AgentKind(string Key, string Name, string Command, string Install, string Site, string OneShot, string Ask = null);
     public record AgentFound(AgentKind Kind, string Path, string Version);
     public record AgentProcess(int Pid, string Agent, string CommandLine, DateTime Started);
     public record AgentEvent(DateTime At, string Agent, string Kind, string Message, string Folder);
@@ -27,11 +29,11 @@ namespace NIsland.Services
         {
             new("claude", "Claude Code", "claude", "irm https://claude.ai/install.ps1 | iex", "https://claude.com/claude-code", "-p"),
             new("codex", "Codex CLI", "codex", "npm i -g @openai/codex", "https://github.com/openai/codex", "exec"),
-            new("gemini", "Gemini CLI", "gemini", "npm i -g @google/gemini-cli", "https://github.com/google-gemini/gemini-cli", "-p"),
-            new("qwen", "Qwen Code", "qwen", "npm i -g @qwen-code/qwen-code", "https://github.com/QwenLM/qwen-code", "-p"),
-            new("opencode", "OpenCode", "opencode", "npm i -g opencode-ai", "https://opencode.ai", "run"),
-            new("copilot", "GitHub Copilot CLI", "copilot", "npm i -g @github/copilot", "https://github.com/github/copilot-cli", "-p"),
-            new("aider", "Aider", "aider", "python -m pip install aider-install && aider-install", "https://aider.chat", "--message"),
+            new("gemini", "Gemini CLI", "gemini", "npm i -g @google/gemini-cli", "https://github.com/google-gemini/gemini-cli", "-p", "-i"),
+            new("qwen", "Qwen Code", "qwen", "npm i -g @qwen-code/qwen-code", "https://github.com/QwenLM/qwen-code", "-p", "-i"),
+            new("opencode", "OpenCode", "opencode", "npm i -g opencode-ai", "https://opencode.ai", "run", "--prompt"),
+            new("copilot", "GitHub Copilot CLI", "copilot", "npm i -g @github/copilot", "https://github.com/github/copilot-cli", "-p", "-i"),
+            new("aider", "Aider", "aider", "python -m pip install aider-install && aider-install", "https://aider.chat", "--message", "--message"),
             new("cursor", "Cursor Agent", "cursor-agent", null, "https://cursor.com/cli", "-p"),
         };
 
@@ -46,13 +48,15 @@ namespace NIsland.Services
 
         static string Which(string cmd)
         {
-            var exts = new[] { ".exe", ".cmd", ".bat", ".ps1", "" };
-            var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
+            var exts = new[] { ".exe", ".cmd", ".bat" };   // .ps1 и файлы без расширения (обёртки npm для Linux) напрямую не запускаются
+            // PATH из реестра — свежий: агента могли поставить, пока остров уже работал
+            var dirs = new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine }
+                .SelectMany(t => { try { return (Environment.GetEnvironmentVariable("PATH", t) ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); } catch { return Array.Empty<string>(); } })
                 .Concat(new[] { Path.Combine(Home, ".local", "bin"), Path.Combine(Home, "AppData", "Roaming", "npm"), Path.Combine(Home, ".claude", "local") });
             foreach (var d in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
                 foreach (var e in exts)
                 {
-                    try { var p = Path.Combine(d.Trim('"'), cmd + e); if (File.Exists(p)) return p; } catch { }
+                    try { var p = Path.Combine(d.Trim('"'), cmd + e); if (File.Exists(p) && !p.Contains("copilot-shim")) return p; } catch { }
                 }
             return cmd == "claude" ? ClaudeFromDesktopApp() : null;
         }
@@ -94,20 +98,30 @@ namespace NIsland.Services
 
         public static Task<List<AgentFound>> Detect() => Task.Run(() =>
         {
-            var list = new List<AgentFound>();
-            foreach (var k in Known)
+            // «--version» у программ на node отвечает по секунде-две: спрашиваем всех сразу
+            return Known.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(k =>
             {
                 var path = Which(k.Command);
-                if (path == null) continue;
+                if (path == null) return null;
                 var ver = Run(path, "--version")?.Split('\n').FirstOrDefault()?.Trim();
-                list.Add(new AgentFound(k, path, string.IsNullOrEmpty(ver) ? "?" : ver.Length > 60 ? ver[..60] : ver));
-            }
-            return list;
+                return new AgentFound(k, path, string.IsNullOrEmpty(ver) ? "?" : ver.Length > 60 ? ver[..60] : ver);
+            }).Where(a => a != null).ToList();
         });
 
         // ------------------------------------------------------------------
         //  Запущенные сессии
         // ------------------------------------------------------------------
+
+        /// <summary>Чей это процесс. Плагины и MCP-серверы тоже идут под node и часто упоминают агента в пути — это не сессии, их закрывать нельзя.</summary>
+        internal static string AgentOf(string name, string low) => name switch
+        {
+            "claude.exe" => low.Contains("--ant-") ? null : "Claude Code", "codex.exe" => "Codex CLI", "cursor-agent.exe" => "Cursor Agent", "opencode.exe" => "OpenCode",
+            _ => low.Contains("--agent ") ? null
+               : Pkg(low, "@anthropic-ai/claude-code") ? "Claude Code" : Pkg(low, "@openai/codex") ? "Codex CLI" : Pkg(low, "@google/gemini-cli") ? "Gemini CLI"
+               : Pkg(low, "@qwen-code/qwen-code") ? "Qwen Code" : Pkg(low, "@github/copilot") ? "GitHub Copilot CLI"
+               : System.Text.RegularExpressions.Regex.IsMatch(low, @"[\\/ ]aider(\.exe|\.py|-script\.py)?([\s""]|$)") ? "Aider" : null,
+        };
+        static bool Pkg(string low, string name) => low.Replace('\\', '/').Contains("node_modules/" + name + "/");
 
         public static Task<List<AgentProcess>> Running() => Task.Run(() =>
         {
@@ -121,19 +135,11 @@ namespace NIsland.Services
                     var name = (o["Name"] as string ?? "").ToLowerInvariant();
                     var cmd = o["CommandLine"] as string ?? "";
                     var low = cmd.ToLowerInvariant();
-                    string agent = name switch
-                    {
-                        "claude.exe" => "Claude Code", "codex.exe" => "Codex CLI", "cursor-agent.exe" => "Cursor Agent", "opencode.exe" => "OpenCode",
-                        _ => low.Contains("@anthropic-ai/claude-code") || low.Contains("claude-code") ? "Claude Code"
-                           : low.Contains("@openai/codex") ? "Codex CLI"
-                           : low.Contains("gemini-cli") || low.Contains("@google/gemini") ? "Gemini CLI"
-                           : low.Contains("qwen-code") ? "Qwen Code"
-                           : low.Contains("@github/copilot") ? "GitHub Copilot CLI"
-                           : low.Contains("aider") ? "Aider" : null,
-                    };
+                    string agent = AgentOf(name, low);
                     if (agent == null) continue;
+
                     // служебные копии (MCP-серверы, хуки) и процессы приложения Claude для ПК (Electron) — не сессии агента
-                    if (low.Contains(" mcp ") || low.Contains("--agent ") || low.Contains("--type=") || (low.Contains("\\windowsapps\\claude_") && !low.Contains("claude-code"))) continue;
+                    if (low.Contains(" mcp ") || low.Contains(" mcp-server") || low.Contains("--type=") || (low.Contains("\\windowsapps\\claude_") && !low.Contains("claude-code"))) continue;
                     if (low.Contains("\\claude-code\\") && name == "claude.exe") agent = "Claude Code (в приложении Claude)";
                     DateTime started = DateTime.MinValue;
                     try { started = System.Management.ManagementDateTimeConverter.ToDateTime(o["CreationDate"] as string); } catch { }
@@ -145,9 +151,17 @@ namespace NIsland.Services
             return res.GroupBy(r => r.Agent + r.Started.ToString("HHmmss")).Select(g => g.First()).OrderByDescending(r => r.Started).ToList();
         });
 
-        public static string Stop(int pid)
+        /// <summary>Завершить сессию. Номер процесса Windows отдаёт повторно — сверяем время запуска, чтобы не закрыть чужую программу.</summary>
+        public static string Stop(AgentProcess a)
         {
-            try { using var p = Process.GetProcessById(pid); p.Kill(true); return null; }
+            try
+            {
+                using var p = Process.GetProcessById(a.Pid);
+                if (a.Started > DateTime.MinValue && Math.Abs((p.StartTime - a.Started).TotalSeconds) > 2) return "Этот агент уже закончил работу";
+                p.Kill(true);
+                return null;
+            }
+            catch (ArgumentException) { return null; }   // уже завершился сам
             catch (Exception e) { return e.Message; }
         }
 
@@ -162,32 +176,43 @@ namespace NIsland.Services
         /// Задание агенту попадает в командную строку cmd (claude.cmd, codex.cmd из npm): кавычка в тексте закрывала строку,
         /// и «& команда» после неё выполнялась. Убираем кавычки, % (подстановка переменных), переводы строк и хвостовой «\».
         /// </summary>
-        static string SafePrompt(string s) =>
-            (s ?? "").Replace('"', '\'').Replace('%', '％').Replace('\r', ' ').Replace('\n', ' ').Replace('^', 'ˆ').TrimEnd('\\').Trim();
+        internal static string SafePrompt(string s)
+        {
+            s = (s ?? "").Replace('"', '\'').Replace('%', '％').Replace('\r', ' ').Replace('\n', ' ').Replace('^', 'ˆ').TrimEnd('\\').Trim();
+            return s.StartsWith('-') ? " " + s : s;   // «- почини тесты» агент принял бы за ключ запуска
+        }
 
         /// <summary>Открыть агента в терминале в папке проекта (с заданием или без).</summary>
         public static string Launch(AgentFound a, string folder, string prompt)
         {
-            if (!Directory.Exists(folder)) return "Папка не найдена: " + folder;
+            folder = Fields.Folder(folder).Value;
+            if (string.IsNullOrEmpty(folder)) return "Выбери папку проекта";
             Remember(folder);
             // полный путь: агента может не быть в PATH (например, Claude Code внутри приложения Claude)
-            var cmd = Quote(a.Path) + (string.IsNullOrWhiteSpace(prompt) ? "" : " " + Quote(SafePrompt(prompt)));
+            var cmd = Command(a, prompt);
+            try { Process.Start(Terminal(cmd, folder, a.Kind.Name, Which("wt")))?.Dispose(); return null; }
+            catch (Exception e) { return e.Message; }
+        }
+
+        /// <summary>Строка запуска агента для cmd: с заданием или просто открыть.</summary>
+        internal static string Command(AgentFound a, string prompt)
+        {
+            var cmd = Quote(a.Path) + (string.IsNullOrWhiteSpace(prompt) ? "" : (a.Kind.Ask == null ? " " : " " + a.Kind.Ask + " ") + Quote(SafePrompt(prompt)));
             // обёртка npm (claude.cmd) зовёт «node», а cmd ищет его сначала в текущей папке: node.exe из чужого проекта запустился бы вместо настоящего
             if (a.Path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || a.Path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
                 cmd = "set NoDefaultCurrentDirectoryInExePath=1&" + cmd;
+            return cmd;
+        }
+
+        /// <summary>Окно терминала с командой: Windows Terminal, если есть, иначе обычная консоль.</summary>
+        internal static ProcessStartInfo Terminal(string cmd, string folder, string name, string wt)
+        {
             var shell = NIsland.Core.Sys.Exe("cmd.exe");
-            try
-            {
-                var wt = Which("wt");
-                // Windows Terminal делит команду по «;» даже внутри кавычек: «исправь; calc» открыло бы вторую вкладку с calc
-                if (wt != null) cmd = WtEsc(cmd);
-                var psi = wt != null
-                    ? new ProcessStartInfo(wt, $"-d {Quote(WtEsc(folder))} --title {Quote(WtEsc(a.Kind.Name + " · " + Path.GetFileName(folder.TrimEnd('\\'))))} {shell} /s /k \"{cmd}\"") { UseShellExecute = true }
-                    : new ProcessStartInfo(shell, $"/s /k \"{cmd}\"") { UseShellExecute = true, WorkingDirectory = folder };
-                Process.Start(psi)?.Dispose();
-                return null;
-            }
-            catch (Exception e) { return e.Message; }
+            // Windows Terminal делит команду по «;» даже внутри кавычек: «исправь; calc» открыло бы вторую вкладку с calc
+            if (wt != null) cmd = WtEsc(cmd);
+            return wt != null
+                ? new ProcessStartInfo(wt, $"-d {Quote(WtEsc(folder))} --title {Quote(WtEsc(name + " · " + Path.GetFileName(folder.TrimEnd('\\'))))} {shell} /s /k \"{cmd}\"") { UseShellExecute = true }
+                : new ProcessStartInfo(shell, $"/s /k \"{cmd}\"") { UseShellExecute = true, WorkingDirectory = folder };
         }
 
         /// <summary>Открыть терминал с командой установки или обновления (пользователь видит, что выполняется).</summary>
@@ -218,25 +243,40 @@ namespace NIsland.Services
         /// </summary>
         public static async Task<string> Headless(AgentFound a, string folder, string prompt, TimeSpan timeout, CancellationToken ct = default)
         {
-            if (!Directory.Exists(folder)) return "Папка не найдена: " + folder;
+            folder = Fields.Folder(folder).Value;
+            if (string.IsNullOrEmpty(folder)) return "Выбери папку проекта";
             if (a.Kind.OneShot == null) return a.Kind.Name + " не умеет выполнять задание без окна";
             Remember(folder);
             var file = a.Path;
             bool script = file.EndsWith(".cmd") || file.EndsWith(".bat");
-            var args = a.Kind.OneShot + " " + Quote(SafePrompt(prompt));
-            var psi = new ProcessStartInfo(script ? NIsland.Core.Sys.Exe("cmd.exe") : file, script ? $"/d /c \"\"{file}\" {args}\"" : args)
+            var psi = new ProcessStartInfo(script ? NIsland.Core.Sys.Exe("cmd.exe") : file)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
                 WorkingDirectory = folder, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
+            if (script) psi.Arguments = $"/d /c \"\"{file}\" {a.Kind.OneShot} {Quote(SafePrompt(prompt))}\"";
+            else
+            {
+                // настоящая программа, без cmd: задание уходит слово в слово, с кавычками, процентами и переносами строк
+                psi.ArgumentList.Add(a.Kind.OneShot);
+                psi.ArgumentList.Add(prompt.StartsWith('-') ? " " + prompt : prompt);
+            }
             // cmd ищет программы сначала в текущей папке: node.exe, подложенный в чужой проект, запустился бы вместо настоящего
             psi.Environment["NoDefaultCurrentDirectoryInExePath"] = "1";
             using var p = Process.Start(psi);
             p.StandardInput.Close();
             var o = p.StandardOutput.ReadToEndAsync();
             var e = p.StandardError.ReadToEndAsync();
-            var done = p.WaitForExitAsync(ct);
-            if (await Task.WhenAny(done, Task.Delay(timeout, ct)) != done) { try { p.Kill(true); } catch { } return "⏱ Агент не уложился в " + (int)timeout.TotalMinutes + " мин и остановлен.\n" + await o; }
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(timeout);
+            try { await p.WaitForExitAsync(limit.Token); }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch { }
+                string part = "";
+                try { part = (await o.WaitAsync(TimeSpan.FromSeconds(3))).Trim(); } catch { }
+                return (ct.IsCancellationRequested ? "⏹ Остановлено" : "⏱ Агент не уложился в " + (int)timeout.TotalMinutes + " мин и остановлен") + (part == "" ? "" : ".\n" + part);
+            }
             var text = (await o).Trim();
             var err = (await e).Trim();
             return text != "" ? text : err != "" ? "⚠ " + err : "(агент ничего не ответил)";
@@ -255,6 +295,27 @@ namespace NIsland.Services
         // ------------------------------------------------------------------
         //  Уведомления: хуки Claude Code и notify в Codex
         // ------------------------------------------------------------------
+
+        /// <summary>Записать чужой файл настроек целиком или никак: обрыв посреди записи оставил бы агента без настроек.</summary>
+        static void WriteSafe(string file, string text)
+        {
+            var tmp = file + ".nisland-tmp";
+            File.WriteAllText(tmp, text, new UTF8Encoding(false));
+            File.Move(tmp, file, true);
+        }
+
+        /// <summary>Остров переехал в другую папку (новая версия рядом со старой), а хуки зовут прежний файл, которого уже нет, — поправить путь.</summary>
+        public static void RepairHooks()
+        {
+            if (Store.ReadOnly || Store.TestCopy) return;   // проверочная копия настоящих настроек не касается
+            try
+            {
+                if (ClaudeHooked() && Gone(File.ReadAllText(ClaudeSettings), @"([A-Za-z]:/[^""\\]+?\.exe)[""\\ ]+--agent claude")) HookClaude(true);
+                if (CodexHooked() && Gone(File.ReadAllText(CodexConfig), @"([A-Za-z]:/[^""\\]+?\.exe)"", ""--agent"", ""codex""")) HookCodex(true);
+            }
+            catch (Exception e) { Log.Info("agent hooks: " + e.Message); }
+            static bool Gone(string text, string rx) => System.Text.RegularExpressions.Regex.Match(text, rx) is { Success: true } m && !File.Exists(m.Groups[1].Value);
+        }
 
         static string ExeForHooks => (Environment.ProcessPath ?? "NIsland.exe").Replace('\\', '/');
         static string ClaudeSettings => Path.Combine(Home, ".claude", "settings.json");
@@ -278,7 +339,11 @@ namespace NIsland.Services
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(ClaudeSettings));
-                JsonObject root = File.Exists(ClaudeSettings) ? JsonNode.Parse(File.ReadAllText(ClaudeSettings), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject ?? new() : new();
+                var was = File.Exists(ClaudeSettings) ? File.ReadAllText(ClaudeSettings) : "";
+                if (was.Trim() == "" && !on) return null;
+                if (was.Trim() == "") was = "{}";
+                if (JsonNode.Parse(was, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) is not JsonObject root)
+                    return "Не удалось изменить настройки Claude Code: " + ClaudeSettings;
                 if (File.Exists(ClaudeSettings) && !File.Exists(ClaudeSettings + ".nisland-backup")) File.Copy(ClaudeSettings, ClaudeSettings + ".nisland-backup");
                 var hooks = root["hooks"] as JsonObject;
                 if (hooks == null) { hooks = new JsonObject(); root["hooks"] = hooks; }
@@ -296,7 +361,7 @@ namespace NIsland.Services
                     if (arr.Count > 0) hooks[ev] = arr; else hooks.Remove(ev);
                 }
                 if (hooks.Count == 0) root.Remove("hooks");
-                File.WriteAllText(ClaudeSettings, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+                WriteSafe(ClaudeSettings, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
                 return null;
             }
             catch (Exception e) { return "Не удалось изменить настройки Claude Code: " + e.Message; }
@@ -311,10 +376,12 @@ namespace NIsland.Services
                 var lines = File.Exists(CodexConfig) ? File.ReadAllLines(CodexConfig).ToList() : new List<string>();
                 if (File.Exists(CodexConfig) && !File.Exists(CodexConfig + ".nisland-backup")) File.Copy(CodexConfig, CodexConfig + ".nisland-backup");
                 int ours = lines.FindIndex(l => l.TrimStart().StartsWith("notify") && l.Contains("\"--agent\", \"codex\""));
+                if (!on && ours < 0) return null;
                 if (!on) { if (ours >= 0) lines.RemoveAt(ours); }
                 else
                 {
-                    int other = lines.FindIndex(l => l.TrimStart().StartsWith("notify") && l.Contains('='));
+                    int top = lines.FindIndex(l => l.TrimStart().StartsWith("["));   // ниже — ключи других разделов
+                    int other = lines.FindIndex(0, top < 0 ? lines.Count : top, l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\s*notify\s*="));
                     if (other >= 0 && other != ours) return "В настройках Codex уже есть свой notify — его не трогаю. Убери его, если хочешь уведомления от N-Island";
                     var line = $"notify = [\"{ExeForHooks}\", \"--agent\", \"codex\"]";
                     // notify — ключ верхнего уровня: до первой таблицы [..]
@@ -323,7 +390,7 @@ namespace NIsland.Services
                     else if (firstTable >= 0) lines.Insert(firstTable, line);
                     else lines.Add(line);
                 }
-                File.WriteAllLines(CodexConfig, lines);
+                WriteSafe(CodexConfig, string.Join(Environment.NewLine, lines) + Environment.NewLine);
                 return null;
             }
             catch (Exception e) { return "Не удалось изменить настройки Codex: " + e.Message; }
@@ -345,12 +412,16 @@ namespace NIsland.Services
                 string payload = args.Length > 2 ? args[^1] : null;   // Codex передаёт JSON последним аргументом
                 if (payload == null && Console.IsInputRedirected)
                 {
-                    // Claude Code передаёт JSON во входной поток
-                    var read = Task.Run(() => Console.In.ReadToEnd());
+                    // Claude Code передаёт JSON во входной поток, всегда в UTF-8 (Console.In читал бы в кодировке Windows — папки кириллицей ломались)
+                    var read = Task.Run(() => { using var r = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)); return r.ReadToEnd(); });
                     payload = read.Wait(1500) ? read.Result : null;
                 }
                 Directory.CreateDirectory(QueueDir);
-                File.WriteAllText(Path.Combine(QueueDir, $"{DateTime.Now.Ticks}-{agent}.json"), payload ?? "{}");
+                agent = new string(agent.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(30).ToArray());
+                // сначала под другим именем: основная копия могла проснуться и прочитать файл наполовину
+                var name = Path.Combine(QueueDir, $"{DateTime.Now.Ticks}-{agent}");
+                File.WriteAllText(name + ".tmp", payload ?? "{}");
+                File.Move(name + ".tmp", name + ".json", true);
                 try { EventWaitHandle.OpenExisting(WakeName).Set(); } catch { }
             }
             catch { }
@@ -384,7 +455,7 @@ namespace NIsland.Services
                         var text = File.ReadAllText(f);
                         File.Delete(f);
                         if (onlyFresh && !fresh) continue;
-                        var agent = Path.GetFileNameWithoutExtension(f).Split('-').Last();
+                        var agent = Path.GetFileNameWithoutExtension(f).Split('-', 2).Last();
                         var ev = Parse(agent, text);
                         if (ev != null) EventArrived?.Invoke(ev);
                     }
@@ -392,6 +463,14 @@ namespace NIsland.Services
                 }
             }
             catch { }
+        }
+
+        /// <summary>Ответ агента одной строкой для всплывашки: без разметки и переносов, до 200 символов.</summary>
+        static string Short(string s)
+        {
+            s = System.Text.RegularExpressions.Regex.Replace(s ?? "", @"[`*#>]+", "");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ").Trim();
+            return s.Length > 200 ? s[..TelegramHub.SafeLen(s, 200)].TrimEnd() + "…" : s;
         }
 
         static AgentEvent Parse(string agent, string json)
@@ -407,7 +486,12 @@ namespace NIsland.Services
                 {
                     var hook = S("hook_event_name") ?? "";
                     var msg = S("message") ?? "";
-                    if (hook == "Stop") return new AgentEvent(DateTime.Now, "Claude Code", "done", "Задача выполнена — проверь результат", cwd);
+                    // новые версии присылают и вид уведомления, и последний ответ; старые — только текст
+                    var type = S("notification_type") ?? "";
+                    var said = Short(S("last_assistant_message"));
+                    if (hook == "Stop") return new AgentEvent(DateTime.Now, "Claude Code", "done", said != "" ? said : "Задача выполнена — проверь результат", cwd);
+                    if (type == "auth_success") return null;   // просто вошёл в аккаунт
+                    if (type == "idle_prompt") return new AgentEvent(DateTime.Now, "Claude Code", "idle", "Ждёт твоего ответа", cwd);
                     if (msg.Contains("waiting for your input", StringComparison.OrdinalIgnoreCase) || msg.Contains("idle", StringComparison.OrdinalIgnoreCase))
                         return new AgentEvent(DateTime.Now, "Claude Code", "idle", "Ждёт твоего ответа", cwd);
                     return new AgentEvent(DateTime.Now, "Claude Code", "permission", msg != "" ? msg : "Нужно подтверждение", cwd);
@@ -416,7 +500,7 @@ namespace NIsland.Services
                 {
                     var type = S("type") ?? "";
                     var last = S("last-assistant-message") ?? "";
-                    if (type.Contains("complete")) return new AgentEvent(DateTime.Now, "Codex CLI", "done", last.Length > 200 ? last[..200] + "…" : last == "" ? "Задача выполнена" : last, cwd);
+                    if (type.Contains("complete")) return new AgentEvent(DateTime.Now, "Codex CLI", "done", Short(last) is { Length: > 0 } s ? s : "Задача выполнена", cwd);
                     return new AgentEvent(DateTime.Now, "Codex CLI", "info", type, cwd);
                 }
                 return new AgentEvent(DateTime.Now, agent, "info", S("message") ?? "Событие", cwd);
@@ -434,22 +518,28 @@ namespace NIsland.Services
             var root = Path.Combine(Home, ".claude", "projects");
             if (!Directory.Exists(root)) return (0L, 0L, 0L, 0);
             var today = DateTime.Today;
+            var seen = new HashSet<string>();   // один ответ записан в журнал несколькими строками с одним и тем же расходом — считаем его раз
             foreach (var f in Directory.EnumerateFiles(root, "*.jsonl", SearchOption.AllDirectories))
             {
                 try
                 {
                     if (File.GetLastWriteTime(f) < today) continue;
-                    sessions++;
+                    bool active = false;
                     using var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                     using var sr = new StreamReader(fs);
                     string line;
                     while ((line = sr.ReadLine()) != null)
                     {
                         if (!line.Contains("\"usage\"")) continue;
-                        using var d = JsonDocument.Parse(line);
+                        JsonDocument d;
+                        try { d = JsonDocument.Parse(line); } catch (JsonException) { continue; }   // последняя строка ещё дописывается
+                        using var _ = d;
                         var r = d.RootElement;
+                        if (r.ValueKind != JsonValueKind.Object) continue;
                         if (r.TryGetProperty("timestamp", out var ts) && DateTime.TryParse(ts.GetString(), out var t) && t.ToLocalTime() < today) continue;
-                        if (!r.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("usage", out var u)) continue;
+                        if (!r.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("usage", out var u) || u.ValueKind != JsonValueKind.Object) continue;
+                        if (m.TryGetProperty("id", out var mid) && mid.ValueKind == JsonValueKind.String && !seen.Add(mid.GetString())) continue;
+                        if (!active) { active = true; sessions++; }
                         long L(string k) => u.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0;
                         tin += L("input_tokens") + L("cache_creation_input_tokens");
                         tout += L("output_tokens");

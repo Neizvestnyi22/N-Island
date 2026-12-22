@@ -23,6 +23,8 @@ namespace NIsland.Services
 
     public partial class TelegramHub : Integration
     {
+        static System.Threading.CancellationTokenSource _agentRun;   // задание агенту из чата: одно за раз
+
         public override string Key => "telegram";
         public override string Name => "Telegram";
         public override string Glyph => "";
@@ -153,7 +155,7 @@ namespace NIsland.Services
         }
 
         static string H(string s) => System.Net.WebUtility.HtmlEncode(s ?? "");
-        static string T(string s) => I18n.T(s);
+        new static string T(string s) => I18n.T(s);
         /// <summary>Перевод интерфейсных строк построчно: чужой текст (песни, заметки) не совпадает со словарём и остаётся как есть.</summary>
         static string Tr(string html) => I18n.Active ? string.Join("\n", html.Split('\n').Select(I18n.T)) : html;
         static string Cut(string s, int n) => s == null ? "" : s.Length > n ? s[..SafeLen(s, n)] + "…" : s;
@@ -928,7 +930,7 @@ namespace NIsland.Services
                 case "note":
                     if ((no = Need("control")) != null) return (no, null);
                     if (arg == "") return (Store.Data.Notes is { Length: > 0 } notes ? "📝 <b>Заметки</b>\n" + H(Cut(notes, 3800)) : "📝 Заметок нет. Добавить: /note текст", null);
-                    await Ui(() => { Store.Data.Notes = (Store.Data.Notes ?? "").TrimEnd() + (string.IsNullOrWhiteSpace(Store.Data.Notes) ? "" : "\n") + arg; Store.SaveData(); });
+                    await Ui(() => Daily.AddNote(arg));
                     return ("📝 Добавлено в заметки", null);
                 case "todo":
                     if (arg == "") return await Menu("todo");
@@ -1007,6 +1009,13 @@ namespace NIsland.Services
                     if ((no = Need("shell")) != null) return (no, null);
                     var folder = Agents.Folders.FirstOrDefault();
                     if (folder == null) return ("Сначала запусти агента на ПК в папке проекта: N-Island → Настройки → ИИ-агенты", null);
+                    if (arg.Trim().ToLowerInvariant() is "стоп" or "stop")
+                    {
+                        if (_agentRun == null) return ("Сейчас агент ничего не выполняет", null);
+                        _agentRun.Cancel();
+                        return ("⏹ Останавливаю агента", null);
+                    }
+                    if (_agentRun != null) return ("🧑‍💻 Агент ещё выполняет прошлое задание. Остановить: /agent стоп", null);
                     if (arg == "") { Await("agent"); return ($"🧑‍💻 Что сделать в проекте «{H(Path.GetFileName(folder.TrimEnd('\\')))}»? Напиши задание", null); }
                     var list = await Agents.Detect();
                     var a = list.FirstOrDefault(x => x.Kind.Key == Store.Settings.AgentDefault) ?? list.FirstOrDefault();
@@ -1014,14 +1023,16 @@ namespace NIsland.Services
                     Toast(a.Kind.Name + " получил задание из Telegram", Cut(arg, 80));
                     await Message($"🧑‍💻 {H(a.Kind.Name)} работает в «{H(Path.GetFileName(folder.TrimEnd('\\')))}»… Пришлю ответ, когда закончит (до 15 мин)");
                     var task = arg;
+                    var stop = _agentRun = new System.Threading.CancellationTokenSource();
                     _ = Task.Run(async () =>
                     {
                         try
                         {
-                            var ans = await Agents.Headless(a, folder, task, TimeSpan.FromMinutes(15));
+                            var ans = await Agents.Headless(a, folder, task, TimeSpan.FromMinutes(15), stop.Token);
+                            _agentRun = null;
                             await Message($"🧑‍💻 <b>{H(a.Kind.Name)}</b> · {H(Path.GetFileName(folder.TrimEnd('\\')))}\n\n" + Md(Cut(ans, 3700)), K(Row(Copy("📱 Копировать", ans))), translate: false);
                         }
-                        catch (Exception e) { try { await Message("⚠️ " + H(e.Message)); } catch { } }
+                        catch (Exception e) { _agentRun = null; try { await Message("⚠️ " + H(e.Message)); } catch { } }
                     });
                     return null;
                 }

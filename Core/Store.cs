@@ -312,6 +312,8 @@ namespace NIsland.Core
         public bool WidgetPetDance { get => _wPetDance; set => Set(ref _wPetDance, value); } bool _wPetDance = true;
         /// <summary>Предупредить, если сигнал Wi-Fi ниже N % (0 — не следить).</summary>
         public int WifiSignalAlert { get => _wifiAlert; set => Set(ref _wifiAlert, value); } int _wifiAlert;
+        /// <summary>Раз в N минут смотреть, не появилось ли в домашней сети новое устройство (0 — не смотреть).</summary>
+        public int LanAlertMinutes { get => _lanAlert; set => Set(ref _lanAlert, value); } int _lanAlert;
         // 2.4: отслеживание и контроль (PcWatch)
         /// <summary>Считать экранное время, программы, трафик, заряд, сессии, USB, загрузки (всё хранится только на этом ПК, 14 дней).</summary>
         public bool TrackOn { get => _trackOn; set => Set(ref _trackOn, value); } bool _trackOn = true;
@@ -498,7 +500,7 @@ namespace NIsland.Core
         public bool NotchProgress { get => _notchProg; set => Set(ref _notchProg, value); } bool _notchProg = true;
         public int HistoryKeep { get => _histKeep; set => Set(ref _histKeep, value); } int _histKeep = 60;
         public bool PgSound { get => _pgSound; set => Set(ref _pgSound, value); } bool _pgSound = true;
-        public string NewsFeed { get => _news; set => Set(ref _news, value); } string _news = "https://lenta.ru/rss/news";
+        public string NewsFeed { get => _news; set => Set(ref _news, value); } string _news = "";
 
         // Звуки (Core/Sound.cs): тема звука для каждого события и общая громкость
         public string SoundTimer { get => _sndTimer; set => Set(ref _sndTimer, value); } string _sndTimer = "chime";
@@ -810,6 +812,8 @@ namespace NIsland.Core
         public Dictionary<string, DateTime> AiModelCacheAt { get; set; } = new();
         /// <summary>Карта сигнала Wi-Fi: комната → RSSI.</summary>
         public Dictionary<string, int> SignalMap { get; set; } = new();
+        /// <summary>Устройства домашней сети: «MAC роутера|MAC устройства» → своё имя, производитель, когда видели.</summary>
+        public Dictionary<string, NIsland.Services.LanSeen> LanDevices { get; set; } = new();
         public List<NIsland.Services.AgentEvent> AgentEvents { get; set; } = new();
         /// <summary>Общий диалог с ИИ: чат острова и Telegram-бот.</summary>
         public List<NIsland.Services.AiMessage> AiChat { get; set; } = new();
@@ -884,6 +888,7 @@ namespace NIsland.Core
             if (Settings.LookVersion < 30)
             {
                 Settings.LookVersion = 30;
+                if (Settings.NewsFeed == "https://lenta.ru/rss/news") Settings.NewsFeed = "";   // прежнее значение по умолчанию: теперь лента — на языке приложения
                 if (Settings.PageMarks == "dots") Settings.PageMarks = "tabs";
                 if (Settings.WindowTheme == "dark") Settings.WindowTheme = "glass";
                 if (Settings.NavIcons == "accent") Settings.NavIcons = "mono";   // боковая панель не спорит цветом с содержимым

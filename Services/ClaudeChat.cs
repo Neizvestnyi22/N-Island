@@ -16,16 +16,21 @@ namespace NIsland.Services
     static class ClaudeChat
     {
         static AnthropicClient _client;
-        static string _clientKey, _clientUrl;
+        static string _clientKey, _clientUrl, _clientExtra;
 
-        static AnthropicClient Client(string apiKey, string baseUrl)
+        static AnthropicClient Client(string apiKey, string baseUrl, IReadOnlyList<(string Name, string Value)> extra)
         {
             Ai.NoPlainKey(baseUrl, apiKey);
-            if (_client == null || _clientKey != apiKey || _clientUrl != baseUrl)
+            var sig = string.Join("\n", extra.Select(h => h.Name + ":" + h.Value));
+            if (_client == null || _clientKey != apiKey || _clientUrl != baseUrl || _clientExtra != sig)
             {
+                // заголовки своего прокси: раньше они уходили только по протоколу OpenAI
+                var http = new System.Net.Http.HttpClient { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+                foreach (var (name, value) in extra) http.DefaultRequestHeaders.TryAddWithoutValidation(name, value);
                 _client = string.IsNullOrWhiteSpace(baseUrl)
-                    ? new AnthropicClient { ApiKey = apiKey }
-                    : new AnthropicClient { ApiKey = apiKey, BaseUrl = baseUrl };
+                    ? new AnthropicClient { ApiKey = apiKey, HttpClient = http }
+                    : new AnthropicClient { ApiKey = apiKey, BaseUrl = baseUrl, HttpClient = http };
+                _clientExtra = sig;
                 _clientKey = apiKey;
                 _clientUrl = baseUrl;
             }
@@ -34,9 +39,9 @@ namespace NIsland.Services
 
         public static async Task<string> Ask(string apiKey, string model, string system, IReadOnlyList<AiMessage> history,
                                              int maxTokens, string effort, bool stream, string baseUrl,
-                                             Action<string> onDelta, CancellationToken ct)
+                                             Action<string> onDelta, CancellationToken ct, IReadOnlyList<(string Name, string Value)> extra)
         {
-            var client = Client(apiKey, baseUrl);
+            var client = Client(apiKey, baseUrl, extra);
             var messages = new List<BetaMessageParam>();
             foreach (var m in history)
                 messages.Add(m.Role == "assistant"
@@ -114,9 +119,9 @@ namespace NIsland.Services
             }
         }
 
-        public static async Task<List<string>> Models(string apiKey, string baseUrl)
+        public static async Task<List<string>> Models(string apiKey, string baseUrl, IReadOnlyList<(string Name, string Value)> extra)
         {
-            var page = await Client(apiKey, baseUrl).Models.List();
+            var page = await Client(apiKey, baseUrl, extra).Models.List();
             return page.Items.Select(m => m.ID).ToList();
         }
     }

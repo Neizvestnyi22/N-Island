@@ -40,6 +40,7 @@ namespace NIsland
             var agentSeg = new WrapPanel();
             agentSeg.Children.Add(Info(I18n.T("Ищу…")));
             var launchRes = Info("");
+            launchRes.Tag = "no-translate";   // здесь и ответ агента: его менять нельзя
             void FillSeg()
             {
                 agentSeg.Children.Clear();
@@ -58,15 +59,25 @@ namespace NIsland
                 var a = Picked();
                 if (a == null) { launchRes.Text = I18n.T("Сначала установи агента — список ниже"); return; }
                 var err = Agents.Launch(a, folder.Text.Trim(), prompt.Text);
-                launchRes.Text = err ?? I18n.T("Открыт ") + a.Kind.Name + " · " + folder.Text.Trim();
+                launchRes.Text = err != null ? I18n.T(err) : I18n.T("Открыт ") + a.Kind.Name + " · " + folder.Text.Trim();
             }, true);
-            var oneShot = UI.Pill("Выполнить и показать ответ", async () =>
+            System.Threading.CancellationTokenSource asking = null;
+            Button oneShot = null;
+            oneShot = UI.Pill("Выполнить и показать ответ", async () =>
             {
+                if (asking != null) { asking.Cancel(); return; }   // агент уже работает — эта же кнопка его останавливает
                 var a = Picked();
                 if (a == null || string.IsNullOrWhiteSpace(prompt.Text)) { launchRes.Text = I18n.T("Нужны агент и задание"); return; }
                 launchRes.Text = I18n.T("Агент работает… (до 10 минут)");
-                var ans = await Agents.Headless(a, folder.Text.Trim(), prompt.Text.Trim(), TimeSpan.FromMinutes(10));
-                launchRes.Text = ans.Length > 3000 ? ans[..3000] + "…" : ans;
+                asking = new();
+                oneShot.Content = I18n.T("Остановить");
+                try
+                {
+                    var ans = await Agents.Headless(a, folder.Text.Trim(), prompt.Text.Trim(), TimeSpan.FromMinutes(10), asking.Token);
+                    launchRes.Text = ans.Length > 3000 ? ans[..3000] + "…" : ans;
+                }
+                catch (Exception e) { launchRes.Text = I18n.T("Ошибка: ") + e.Message; }
+                finally { asking = null; oneShot.Content = I18n.T("Выполнить и показать ответ"); }
             });
 
             // ---------------- уведомления ----------------
@@ -85,11 +96,11 @@ namespace NIsland
                 if (list.Count == 0) running.Children.Add(Info("Сейчас ни один агент не запущен"));
                 foreach (var p in list)
                 {
-                    var pid = p.Pid;
+                    var who = p;
                     running.Children.Add(UI.Grid("*,a").M(14, 4, 14, 4).Add(
                         UI.Col(UI.Text(p.Agent + (p.Started > DateTime.MinValue ? " · " + I18n.T("с ") + p.Started.ToString("HH:mm") : ""), 13, true),
                                new TextBlock { Text = p.CommandLine, FontSize = 10.5, Foreground = UI.Dim, TextTrimming = TextTrimming.CharacterEllipsis, Tag = "no-translate" }),
-                        UI.Pill("Остановить", () => { var e = Agents.Stop(pid); _ = Refresh(); if (e != null) App.Island.Toast("\uE7BA", "Не остановился", e); }, false, "Завершить процесс агента — несохранённая работа в его окне пропадёт").At(0, 1)));
+                        UI.Pill("Остановить", () => { var e = Agents.Stop(who); _ = Refresh(); if (e != null) App.Island.Toast("\uE7BA", "Не остановился", e); }, false, "Завершить процесс агента — несохранённая работа в его окне пропадёт").At(0, 1)));
                 }
                 var u = await Agents.ClaudeUsageToday();
                 if (u.Sessions > 0)
@@ -107,6 +118,7 @@ namespace NIsland
 
             _ = Agents.Detect().ContinueWith(t => Dispatcher.Invoke(() =>
             {
+                if (t.IsFaulted) { Log.Error(t.Exception); found.Children.Clear(); found.Children.Add(Info(I18n.T("Не удалось проверить программы"))); return; }
                 agents = t.Result;
                 found.Children.Clear();
                 foreach (var k in Agents.Known)
@@ -114,7 +126,11 @@ namespace NIsland
                     var a = agents.FirstOrDefault(x => x.Kind == k);
                     var kind = k;
                     UIElement actions = a != null
-                        ? UI.Row(UI.Pill("Открыть", () => Agents.Launch(a, string.IsNullOrWhiteSpace(folder.Text) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : folder.Text.Trim(), null)),
+                        ? UI.Row(UI.Pill("Открыть", () =>
+                                 {
+                                     var err = Agents.Launch(a, string.IsNullOrWhiteSpace(folder.Text) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : folder.Text.Trim(), null);
+                                     if (err != null) App.Island.Toast("\uE7BA", a.Kind.Name, err);
+                                 }),
                                  kind.Key == "claude" && !a.Path.Contains("Claude-Data", StringComparison.OrdinalIgnoreCase) ? UI.Pill("Обновить", () => Agents.OpenTerminal($"\"{a.Path}\" update")).M(6, 0, 0, 0) : null)
                         : kind.Install != null
                             ? UI.Row(UI.Pill("Установить", () => Agents.OpenTerminal(kind.Install), false, kind.Install), UI.Pill("Сайт", () => SystemService.Run(kind.Site)).M(6, 0, 0, 0))

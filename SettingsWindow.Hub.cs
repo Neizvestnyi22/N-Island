@@ -19,6 +19,7 @@ namespace NIsland
     public partial class SettingsWindow
     {
         static readonly HashSet<string> _openHub = new();
+        static string _newHub;   // только что созданный: к его карточке надо прокрутить, она в самом низу
 
         // ------------------------------------------------------------------
         //  Интеграции
@@ -74,6 +75,7 @@ namespace NIsland
                 {
                     var hub = CustomHubs.Create(tt, newName.Text);
                     _openHub.Add(hub.Key);
+                    _newHub = hub.Key;
                     Open("hub");
                 }, false, I18n.T(t.Note));
                 b.Margin = new Thickness(0, 0, 6, 6);
@@ -86,7 +88,13 @@ namespace NIsland
                 var c = HubCard(it);
                 panel.Children.Add(c);
                 cards.Add((c, myHeader, it));
+                if (it.Key == _newHub)
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+                    {
+                        if (c.IsVisible && _body.Content is Visual top) _scroll.ScrollToVerticalOffset(((Visual)c).TransformToAncestor(top).Transform(new Point()).Y - 12);
+                    }));
             }
+            _newHub = null;
             find.TextChanged += (_, __) =>
             {
                 var q = find.Text.Trim();
@@ -124,9 +132,11 @@ namespace NIsland
             bool open = it.Enabled || _openHub.Contains(it.Key);
             body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             var chevron = UI.Icon(open ? "" : "", 10, UI.Dim);
+            var headName = new TextBlock { Text = it.Name, FontSize = 13.5, FontWeight = FontWeights.SemiBold };
+            if (it is CustomHub) headName.Own();   // своё название не переводим
             var head = UI.Grid("a,*,a,a").M(12, 10, 14, 10).Add(
                 icon,
-                UI.Col(new TextBlock { Text = it.Name, FontSize = 13.5, FontWeight = FontWeights.SemiBold },
+                UI.Col(headName,
                        new TextBlock { Text = it.Desc, FontSize = 12, Foreground = UI.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) },
                        status).At(0, 1).M(12, 0, 10, 0),
                 chevron.At(0, 2).M(0, 0, 12, 0),
@@ -151,9 +161,12 @@ namespace NIsland
             {
                 var nm = UI.Box("", 260);
                 nm.Text = ch.Def.Name;
-                nm.LostFocus += (_, __) => CustomHubs.Rename(ch, nm.Text);
+                nm.HorizontalAlignment = HorizontalAlignment.Left;
+                void Rename() { CustomHubs.Rename(ch, nm.Text); nm.Text = headName.Text = ch.Def.Name; }
+                nm.LostFocus += (_, __) => Rename();
+                nm.KeyDown += (_, e) => { if (e.Key == Key.Enter) Rename(); };
                 body.Children.Add(UI.Grid("*,a").M(0, 0, 0, 8).Add(UI.Col(UI.Text("Название", 12, true).M(0, 0, 0, 3), nm),
-                    UI.Pill("Удалить интеграцию", () => { CustomHubs.Remove(ch); Open("hub"); }).At(0, 1).VA(VerticalAlignment.Bottom)));
+                    UI.PillSure("Удалить интеграцию", () => { CustomHubs.Remove(ch); Open("hub", true); }).At(0, 1).VA(VerticalAlignment.Bottom)));
             }
             if (it.Help != null) body.Children.Add(new TextBlock { Text = it.Help, FontSize = 12, Foreground = UI.Hex("#9FD0FF"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
             foreach (var f in it.Fields) body.Children.Add(FieldRow(it, f));
@@ -192,18 +205,15 @@ namespace NIsland
                 result.Text = I18n.T("Проверяю…");
                 try
                 {
-                    var msg = await it.Test();
-                    it.Ok = true;
-                    it.Status = msg;
+                    var msg = await Integrations.TestOne(it);
                     result.Foreground = UI.Hex("#30D158");
                     result.Text = I18n.T(msg);
                     if (!it.Enabled) { Integrations.SetEnabled(it, true); enable.IsChecked = true; }
                 }
                 catch (Exception e)
                 {
-                    it.Ok = false;
                     result.Foreground = UI.Hex("#FF9F0A");
-                    result.Text = I18n.T("Не получилось: ") + Integrations.Reason(e);
+                    result.Text = I18n.T("Не получилось: ") + I18n.T(Integrations.Reason(e));
                 }
                 test.IsEnabled = true;
                 UpdStatus();
@@ -230,7 +240,7 @@ namespace NIsland
 
         static UIElement FieldRow(Integration it, HubField f)
         {
-            var label = new TextBlock { Text = f.Label + (f.Required ? "" : I18n.T(" · необязательно")), FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 3) };
+            var label = new TextBlock { Text = I18n.T(f.Label) + (f.Required ? "" : I18n.T(" · необязательно")), FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 3) };
             FrameworkElement input;
             switch (f.Kind)
             {
@@ -272,7 +282,7 @@ namespace NIsland
                     var state = new TextBlock { FontSize = 11, Foreground = UI.Dim, Margin = new Thickness(0, 3, 0, 0) };
                     void Upd() => state.Text = it.V(f.Key) != "" ? I18n.T("Сохранено (зашифровано) ✓ Введи новое значение, чтобы заменить") : I18n.T(f.Hint ?? "");
                     Upd();
-                    void Commit() { if (pb.Password.Length == 0) return; Integrations.SetValue(it, f.Key, pb.Password); pb.Clear(); Upd(); }
+                    void Commit() { if (pb.Password.Trim() == "") { pb.Clear(); return; } Integrations.SetValue(it, f.Key, pb.Password); pb.Clear(); Upd(); }
                     pb.LostFocus += (_, __) => Commit();
                     pb.KeyDown += (_, e) => { if (e.Key == Key.Enter) Commit(); };
                     var clear = UI.IconBtn("", () => { Integrations.SetValue(it, f.Key, ""); Upd(); }, 10, 26, "Удалить");
@@ -280,6 +290,7 @@ namespace NIsland
                     break;
                 }
                 case "multi":
+                case "multikey":
                 {
                     var tb = new TextBox
                     {

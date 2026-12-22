@@ -662,9 +662,22 @@ namespace NIsland.Services
                 }
             }
             catch { r.Add((1, "Не удалось узнать состояние Защитника Windows", null)); }
-            var fw = Maint.RunCmd("netsh", "advfirewall show allprofiles state");
-            if (Regex.IsMatch(fw, @"\bOFF\b|ВЫКЛ|ВИМК", RegexOptions.IgnoreCase)) r.Add((2, "Брандмауэр выключен хотя бы для одной сети", "Включи брандмауэр Windows для всех профилей"));
-            else if (fw.Length > 0) r.Add((0, "Брандмауэр включён ✓", null));
+            try
+            {
+                // прямо из реестра: ответ netsh переведён на язык Windows, и «выключен» там не угадать
+                var off = new List<string>();
+                int seen = 0;
+                foreach (var (profile, name) in new[] { ("DomainProfile", "рабочая"), ("StandardProfile", "домашняя"), ("PublicProfile", "общественная") })
+                {
+                    using var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\" + profile);
+                    if (k?.GetValue("EnableFirewall") is not int on) continue;
+                    seen++;
+                    if (on == 0) off.Add(name);
+                }
+                if (off.Count > 0) r.Add((2, "Брандмауэр выключен хотя бы для одной сети", "Включи брандмауэр Windows для всех профилей"));
+                else if (seen > 0) r.Add((0, "Брандмауэр включён ✓", null));
+            }
+            catch { }
             try
             {
                 using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");

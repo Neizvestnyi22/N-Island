@@ -48,9 +48,12 @@ namespace NIsland.Services
                     "eq" => Task.Run(() => EqTest(args[2])).GetAwaiter().GetResult(),
                     "custom" => Task.Run(() => CustomTest(args[2])).GetAwaiter().GetResult(),
                     "mcp" => McpTest.Run(args[2]),
+                    "fields" => FieldsTest(args[2]),
                     "health" => Task.Run(() => HealthTest(args[2])).GetAwaiter().GetResult(),
                     "agents" => Task.Run(() => AgentsTest(args[2])).GetAwaiter().GetResult(),
                     "weather" => Task.Run(() => WeatherTest(args[2])).GetAwaiter().GetResult(),
+                    "parse" => Task.Run(() => ParseTest(args[2])).GetAwaiter().GetResult(),
+                    "osint" => Task.Run(() => OsintTest(args[2])).GetAwaiter().GetResult(),
                     "wifi2" => Task.Run(() => Wifi2Test(args[2])).GetAwaiter().GetResult(),
                     _ => 2,
                 };
@@ -69,7 +72,14 @@ namespace NIsland.Services
                 catch (Exception e) { sb.AppendLine($"== {name} FAIL {e.GetType().Name}: {e.Message}"); }
             }
             await T("adapter", () => Task.FromResult(string.Join("\n", WifiTools2.AdapterInfo().Select(r => r.K + ": " + r.V))));
-            await T("hotspot", () => Task.FromResult(WifiTools2.HotspotState()?.ToString() ?? "null"));
+            await T("hotspot", () => Task.FromResult(WifiTools2.HotspotState() is { } h ? $"включена: {h.On}, подключено {h.Clients}/{h.Max}, пароль: {h.Pass.Length} знаков" : "null"));
+            await T("link", async () => { var l = await WifiTools.Current(); return l == null ? "нет, скрыто: " + WifiTools.Denied : $"{l.Band} канал {l.Channel} ширина {l.Width} {l.Standard} {l.Security} {l.Rssi} dBm"; });
+            await T("nearby", async () => string.Join("\n", (await WifiTools.Nearby()).Select(a => $"{a.Band} {a.Channel} {a.Width} МГц {a.Standard} {a.Security} wps={a.Wps} устройств {a.Stations} занят {a.Busy}% {a.Rssi}")));
+            await T("encoding", () => Task.FromResult(string.Join(" · ", Maint.PowerPlans().Select(p => p.Name))));
+            await T("wifi info", Maint.WifiInfo);
+            await T("audit", async () => string.Join("\n", (await Antivirus.Audit()).Select(a => a.Level + " " + a.Title)));
+            await T("profiles", async () => { var l = await WifiTools.Profiles(); var p = await Task.WhenAll(l.Select(WifiTools.Profile)); return $"сетей {l.Count}, с паролем {p.Count(x => x?.Password != null)}, открытых {p.Count(x => x?.Open == true)}, прочитано {p.Count(x => x != null)}"; });
+            await T("journal", async () => { var j = await WifiTools.Journal(14); return $"{j.Count}\n" + string.Join("\n", j.GroupBy(x => x.Kind + ": " + x.Reason).OrderByDescending(g => g.Count()).Take(8).Select(g => g.Count() + " × " + g.Key)); });
             await T("dns", async () => string.Join("\n", (await WifiTools2.DnsBenchmark()).Select(d => $"{d.Name} {d.Ip} {d.Ms:0}")));
             await T("trace", async () => string.Join("\n", (await WifiTools2.Trace("google.com")).Select(h => $"{h.Hop} {h.Ip} {h.Host} {h.Ms:0}")));
             await T("regions", async () => string.Join("\n", await Task.WhenAll(WifiTools2.Regions.Select(async r => r.Name + " " + (await WifiTools2.TcpMs(r.Host)).ToString("0")))));

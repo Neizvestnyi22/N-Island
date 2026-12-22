@@ -611,7 +611,7 @@ namespace NIsland.Services
                     if (Remote == null) await Message("📶 Проверяю Wi-Fi… (до 30 с)");
                     var (items, _, q) = await WifiTools.Health();
                     return ("📶 <b>Здоровье Wi-Fi</b>\n\n" + string.Join("\n", items.Take(14).Select(i => $"{(i.Level >= 2 ? "🔴" : i.Level == 1 ? "🟡" : "🟢")} <b>{H(T(i.Title))}</b>" + (string.IsNullOrEmpty(i.Advice) ? "" : $" — {H(T(i.Advice))}"))) +
-                            (q != null ? $"\n\nДо роутера {q.GwMs:0} мс · интернет {q.NetMs:0} мс · потери {q.NetLoss:0}%" : ""), null);
+                            (q != null ? $"\n\n{(q.GwLoss < 0 ? "" : $"До роутера {q.GwMs:0} мс · ")}интернет {q.NetMs:0} мс · потери {q.NetLoss:0}%" : ""), null);
                 }
                 case "wifiq":
                 {
@@ -619,9 +619,9 @@ namespace NIsland.Services
                     var q = await WifiTools.TestQuality();
                     return ("📶 <b>Качество связи</b>\n\n" + Tbl(new[] { "Куда", "Задержка", "Джиттер", "Потери" }, new[]
                             {
-                                new[] { T("Роутер"), $"{q.GwMs:0} мс", $"{q.GwJitter:0} мс", $"{q.GwLoss:0}%" },
+                                q.GwLoss < 0 ? new[] { T("Роутер"), T("не отвечает"), "", "" } : new[] { T("Роутер"), $"{q.GwMs:0} мс", $"{q.GwJitter:0} мс", $"{q.GwLoss:0}%" },
                                 new[] { T("Интернет"), $"{q.NetMs:0} мс", $"{q.NetJitter:0} мс", $"{q.NetLoss:0}%" },
-                                new[] { "DNS", $"{q.DnsMs:0} мс", "", "" },
+                                new[] { "DNS", q.DnsMs < 0 ? T("не ответил") : $"{q.DnsMs:0} мс", "", "" },
                             }) + $"\n\n<b>{H(T(q.Verdict))}</b>\n{H(T(q.Advice))}", null);
                 }
                 case "channels":

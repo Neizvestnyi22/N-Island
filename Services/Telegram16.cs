@@ -153,10 +153,10 @@ namespace NIsland.Services
                 // фишинг: ссылка из чата открывается сама, только если проверка не нашла ничего опасного
                 Osint.LinkReport rep = null;
                 try { var tk = Osint.CheckLink(u); if (await Task.WhenAny(tk, Task.Delay(6000)) == tk) rep = await tk; } catch { }
-                if (rep != null && rep.Risk >= 50)
+                if (rep is { Suspicious: true })
                 {
-                    warn.Append($"\n⚠️ <b>{H(Browser.Short(u))}</b> — риск {rep.Risk}/100: {H(T(rep.Verdict))}");
-                    await Message($"⚠️ Не открыл сам: <b>{H(Cut(Browser.Short(u), 80))}</b> похожа на опасную (риск {rep.Risk}/100)\n" +
+                    warn.Append($"\n⚠️ <b>{H(Browser.Short(u))}</b> — риск {rep.Score}/10: {H(T(rep.Verdict))}");
+                    await Message($"⚠️ Не открыл сам: <b>{H(Cut(Browser.Short(u), 80))}</b> похожа на опасную (риск {rep.Score}/10)\n" +
                                   string.Join("\n", rep.Signals.Where(s => s.Bad).Take(4).Select(s => "• " + H(T(s.Text)))),
                         K(Row(B("Всё равно открыть", "bw:o:" + Put(u)), B("🕵 В инкогнито", "bw:i:" + Put(u)))));
                     continue;

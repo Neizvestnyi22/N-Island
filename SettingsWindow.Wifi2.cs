@@ -32,7 +32,14 @@ namespace NIsland
             page.Children.Add(Group("Раздать интернет с ноутбука",
                 Item("Мобильная точка доступа", "Ноутбук становится роутером: телефон, планшет или телевизор подключаются к нему по Wi-Fi и пользуются его интернетом.", Safety.Safe,
                     UI.Row(Act("Включить", async () => { var e = await WifiTools2.SetHotspot(true, hsName.Text, hsPass.Text); HsUpd(); return e; }, null, true),
-                           Act("Выключить", async () => { var e = await WifiTools2.SetHotspot(false); HsUpd(); return e; }).M(6, 0, 0, 0))),
+                           Act("Выключить", async () => { var e = await WifiTools2.SetHotspot(false); HsUpd(); return e; }).M(6, 0, 0, 0),
+                           Act("QR", () =>
+                           {
+                               var s = WifiTools2.HotspotState();
+                               if (s == null) return Task.FromResult("Точка доступа недоступна: нет подключения или адаптер её не поддерживает");
+                               QrWindow.Show(Qr.Wifi(s.Value.Name, s.Value.Pass), s.Value.Name, I18n.T(s.Value.On ? "Наведи камеру телефона — он подключится сам, пароль вводить не нужно" : "Точка доступа сейчас выключена — сначала включи её"));
+                               return Task.FromResult<string>(null);
+                           }).M(6, 0, 0, 0))),
                 Row("Имя и пароль", null, UI.Row(hsName, hsPass.M(6, 0, 0, 0), UI.Pill("Придумать", () => hsPass.Text = WifiTools2.StrongPassword(12)).M(6, 0, 0, 0))),
                 hsState));
 
@@ -78,7 +85,7 @@ namespace NIsland
                         dnsRes.Children.Add(Loading("Опрашиваю DNS…"));
                         var list = await WifiTools2.DnsBenchmark();
                         dnsRes.Children.Clear();
-                        var best = list.FirstOrDefault(x => x.Ms > 0);
+                        var best = list.FirstOrDefault(x => x.Ms >= 0);
                         dnsRes.Children.Add(Info(best.Name != null ? I18n.T("Быстрее всех: ") + best.Name + $" ({best.Ms:0} мс)" : I18n.T("Ни один DNS не ответил"), "#9FD0FF"));
                         foreach (var d in list)
                         {
@@ -170,7 +177,7 @@ namespace NIsland
             RenderMap();
             page.Children.Add(Group("Карта сигнала по квартире",
                 Item("Замерить здесь", "Встань с ноутбуком в комнате, впиши её название и нажми — сигнал усреднится за 3 секунды.", Safety.Safe,
-                    UI.Row(room, Act("Замерить", async () => { var e = await WifiTools2.MeasureRoom(room.Text); RenderMap(); room.Text = ""; return e; }).M(6, 0, 0, 0))),
+                    UI.Row(room, Act("Замерить", async () => { var e = await WifiTools2.MeasureRoom(room.Text); RenderMap(); if (e == null || e.Contains('✓')) room.Text = ""; return e; }).M(6, 0, 0, 0))),
                 map));
 
             // 9. безопасность и двойники
@@ -183,6 +190,7 @@ namespace NIsland
                         secRes.Children.Add(Loading("Сканирую эфир…"));
                         var aps = await WifiTools.Nearby();
                         secRes.Children.Clear();
+                        if (aps.Count == 0 && WifiTools.Denied) { secRes.Children.Add(AskLocation()); return null; }
                         foreach (var (lvl, title, advice) in WifiTools2.Security(aps))
                         {
                             var (glyph, color) = lvl switch { 2 => ("", "#FF453A"), 1 => ("", "#FF9F0A"), _ => ("", "#30D158") };

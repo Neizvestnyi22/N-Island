@@ -23,12 +23,13 @@ namespace NIsland.Services
     public class MailHub : Integration
     {
         public override string Key => "mail";
-        public override string Name => "Почта (Gmail, Outlook, ukr.net)";
+        public override string Name => "Почта (Gmail, iCloud, ukr.net)";
         public override string Glyph => "";
         public override string Color => "#0A84FF";
         public override string Desc => "Непрочитанные письма в острове и всплывашка о новых — от кого и тема. Письма только читаются заголовками и не помечаются прочитанными";
         public override string Help => "Gmail: включи двухэтапную проверку и создай «Пароль приложения» (myaccount.google.com/apppasswords) — обычный пароль Google не подойдёт. " +
-                                       "Outlook: outlook.office365.com. ukr.net: imap.ukr.net (включи IMAP в настройках ящика). Пароль хранится зашифрованным";
+                                       "iCloud: imap.mail.me.com и пароль приложения с account.apple.com. ukr.net: imap.ukr.net (включи IMAP в настройках ящика и создай пароль для программ). " +
+                                       "Outlook и Hotmail не подключатся: Microsoft отключила вход по паролю для почтовых программ. Пароль хранится зашифрованным";
         public override string HelpUrl => "https://myaccount.google.com/apppasswords";
         public override HubField[] Fields => new[]
         {
@@ -45,6 +46,7 @@ namespace NIsland.Services
         {
             var h when h.Contains("gmail") => "https://mail.google.com/",
             var h when h.Contains("outlook") || h.Contains("office365") || h.Contains("hotmail") => "https://outlook.live.com/mail/",
+            var h when h.Contains("me.com") || h.Contains("icloud") => "https://www.icloud.com/mail",
             var h when h.Contains("ukr.net") => "https://mail.ukr.net/",
             var h when h.Contains("i.ua") => "https://mail.i.ua/",
             var h when h.Contains("yandex") => "https://mail.yandex.ru/",
@@ -65,46 +67,64 @@ namespace NIsland.Services
             if (host.Contains(':') && int.TryParse(host[(host.LastIndexOf(':') + 1)..], out var p)) { port = p; host = host[..host.LastIndexOf(':')]; }
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             using var imap = await Imap.Connect(host, port, cts.Token);
-            await imap.Cmd($"LOGIN {Imap.Q(V("user"))} {Imap.Q(V("password"))}", cts.Token, "неверный логин или пароль приложения");
-            await imap.Cmd("EXAMINE " + Imap.Q(V("folder") == "" ? "INBOX" : V("folder")), cts.Token);   // только чтение: письма не становятся прочитанными
+            // Google показывает пароль приложения с пробелами — так его и копируют
+            var pass = host.Contains("gmail") || host.Contains("google") ? Regex.Replace(V("password"), @"\s", "") : V("password");
+            await imap.Cmd($"LOGIN {Imap.Q(V("user"))} {Imap.Q(pass)}", cts.Token, Regex.IsMatch(host, "outlook|office365|hotmail|live\\.com")
+                ? "Microsoft отключила вход по паролю для почтовых программ — Outlook и Hotmail так не подключить" : "неверный логин или пароль приложения");
+            var box = await imap.Cmd("EXAMINE " + Imap.Q(Imap.Folder(V("folder") == "" ? "INBOX" : V("folder"))), cts.Token, "нет такой папки");   // только чтение: письма не становятся прочитанными
+            var validity = box.Select(l => Regex.Match(l, @"UIDVALIDITY (\d+)")).FirstOrDefault(m => m.Success)?.Groups[1].Value ?? "0";
             var search = await imap.Cmd("UID SEARCH UNSEEN", cts.Token);
             var uids = search.SelectMany(l => l.StartsWith("* SEARCH") ? l[8..].Split(' ', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>())
                              .Select(x => uint.TryParse(x, out var u) ? u : 0).Where(u => u > 0).OrderByDescending(u => u).ToList();
             var mails = new List<(uint Uid, string From, string Subject, DateTime? Date)>();
-            if (uids.Count > 0)
-            {
-                var lines = await imap.Cmd($"UID FETCH {string.Join(",", uids.Take(8))} (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])", cts.Token);
-                uint cur = 0;
-                foreach (var l in lines)
-                {
-                    var m = Regex.Match(l, @"UID (\d+)");
-                    if (l.StartsWith("* ") && m.Success) { cur = uint.Parse(m.Groups[1].Value); continue; }
-                    if (cur == 0 || !l.Contains(':')) continue;
-                    var headers = Regex.Replace(l, @"\r?\n[ \t]+", " ").Split('\n');
-                    string H(string k) => headers.FirstOrDefault(h => h.StartsWith(k + ":", StringComparison.OrdinalIgnoreCase))?[(k.Length + 1)..].Trim();
-                    var from = Osint.Decode(H("From") ?? "");
-                    var name = Regex.Match(from, @"^""?([^""<]+?)""?\s*<").Groups[1].Value;
-                    DateTime? date = DateTime.TryParse(Regex.Replace(H("Date") ?? "", @"\s*\(.*\)$", ""), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
-                    mails.Add((cur, name != "" ? name : from.Trim('<', '>'), Osint.Decode(H("Subject") ?? "(без темы)"), date));
-                    cur = 0;
-                }
-            }
-            try { await imap.Cmd("LOGOUT", cts.Token); } catch { }
+            if (uids.Count > 0) mails = Parse(await imap.Cmd($"UID FETCH {string.Join(",", uids.Take(10))} (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])", cts.Token)).OrderByDescending(m => m.Uid).ToList();
+            try { await imap.Cmd("LOGOUT", cts.Token); } catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException) { }
 
-            var seen = (St("seen") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
-            if (St("seen") != null && Flag("notify"))
+            // номера писем в ящике только растут: новое — всё, что больше уже виденного. Сменился ящик или его нумерация — начинаем заново, без всплывашек
+            var boxId = Integrations.Md5(host + "|" + V("user") + "|" + V("folder"))[..8] + ":" + validity;
+            var top = (St("top") ?? "").Split('|');
+            bool known = top.Length == 2 && top[0] == boxId;
+            uint last = known && uint.TryParse(top[1], out var t) ? t : 0;
+            if (known && Flag("notify"))
             {
-                var fresh = mails.Where(x => !seen.Contains(x.Uid.ToString())).ToList();
-                if (fresh.Count == 1) { Notify("✉ " + fresh[0].From, fresh[0].Subject, WebUrl); Integrations.Publish("mail", "Письмо от " + fresh[0].From, fresh[0].Subject); }
-                else if (fresh.Count > 1) { Notify($"Новых писем: {fresh.Count}", string.Join(" · ", fresh.Take(3).Select(x => x.From)), WebUrl); Integrations.Publish("mail", $"Новых писем: {fresh.Count}", string.Join("\n", fresh.Take(5).Select(x => x.From + ": " + x.Subject))); }
+                int count = uids.Count(u => u > last);
+                var fresh = mails.Where(x => x.Uid > last).ToList();
+                if (count == 1 && fresh.Count == 1) { Notify("✉ " + fresh[0].From, fresh[0].Subject, WebUrl); Integrations.Publish("mail", "Письмо от " + fresh[0].From, fresh[0].Subject); }
+                else if (count > 0) { Notify($"Новых писем: {count}", string.Join(" · ", fresh.Take(3).Select(x => x.From)), WebUrl); Integrations.Publish("mail", $"Новых писем: {count}", string.Join("\n", fresh.Take(5).Select(x => x.From + ": " + x.Subject))); }
             }
-            SetSt("seen", string.Join(",", uids.Take(50)));
+            SetSt("top", boxId + "|" + Math.Max(last, uids.Count > 0 ? uids[0] : 0));
+            SetSt("seen", null);
             Rows = mails.Select(x => new HubRow { Title = x.Subject, Sub = x.From + (x.Date is DateTime dt ? " · " + (dt.Date == DateTime.Today ? dt.ToString("HH:mm") : dt.ToString("d MMM", Fmt.Ru)) : ""), Url = WebUrl }).ToList();
             Status = uids.Count == 0 ? "Всё прочитано ✓" : "Непрочитанных: " + uids.Count;
         }
 
+        /// <summary>Ответ FETCH → письма. Номер письма сервер вправе прислать и до заголовков, и после них.</summary>
+        internal static List<(uint Uid, string From, string Subject, DateTime? Date)> Parse(List<string> lines)
+        {
+            var res = new List<(uint, string, string, DateTime?)>();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (!Regex.IsMatch(lines[i], @"^\* \d+ FETCH", RegexOptions.IgnoreCase)) continue;
+                int next = i + 1;
+                while (next < lines.Count && !Regex.IsMatch(lines[next], @"^\* \d+ ")) next++;
+                bool lit = Regex.IsMatch(lines[i], @"\{\d+\}$") && i + 1 < next;
+                var meta = lines[i] + " " + string.Join(" ", lines.Skip(i + (lit ? 2 : 1)).Take(next - i - (lit ? 2 : 1)));
+                var uid = Regex.Match(meta, @"\bUID (\d+)", RegexOptions.IgnoreCase);
+                if (!lit || !uid.Success) continue;
+                var headers = Regex.Replace(lines[i + 1], @"\r?\n[ \t]+", " ").Split('\n');
+                string H(string k) => headers.FirstOrDefault(h => h.StartsWith(k + ":", StringComparison.OrdinalIgnoreCase))?[(k.Length + 1)..].Trim();
+                var raw = H("From") ?? "";
+                var name = Osint.Decode(Regex.Match(raw, @"^\s*""?(.*?)""?\s*<[^<>]*>\s*$").Groups[1].Value).Trim(' ', '"');
+                var subject = Osint.Decode(H("Subject") ?? "");
+                DateTime? date = DateTime.TryParse(Regex.Replace(H("Date") ?? "", @"\s*\(.*\)\s*$", ""), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+                res.Add((uint.Parse(uid.Groups[1].Value), name != "" ? name : Osint.Decode(raw).Trim('<', '>', ' '), subject != "" ? subject : "(" + T("без темы") + ")", date));
+                i = next - 1;
+            }
+            return res;
+        }
+
         /// <summary>Минимальный IMAP-клиент: TLS, команды с метками, литералы {n}.</summary>
-        sealed class Imap : IDisposable
+        internal sealed class Imap : IDisposable
         {
             readonly TcpClient _tcp;
             readonly SslStream _ssl;
@@ -116,16 +136,29 @@ namespace NIsland.Services
             public static async Task<Imap> Connect(string host, int port, CancellationToken ct)
             {
                 var tcp = new TcpClient();
-                await tcp.ConnectAsync(host, port, ct);
-                var ssl = new SslStream(tcp.GetStream());
-                await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = host }, ct);
-                var im = new Imap(tcp, ssl);
-                var greet = await im.Line(ct);
-                if (!greet.StartsWith("* OK")) throw new IOException("сервер не похож на IMAP: " + greet);
-                return im;
+                SslStream ssl = null;
+                try
+                {
+                    await tcp.ConnectAsync(host, port, ct);
+                    ssl = new SslStream(tcp.GetStream());
+                    await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = host }, ct);
+                    var im = new Imap(tcp, ssl);
+                    var greet = await im.Line(ct);
+                    if (!greet.StartsWith("* OK")) throw new InvalidOperationException("сервер не похож на IMAP: " + Integrations.Snip(greet));
+                    return im;
+                }
+                catch { ssl?.Dispose(); tcp.Dispose(); throw; }
             }
 
-            public static string Q(string s) => "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            // перевод строки внутри значения превратился бы во вторую команду серверу
+            public static string Q(string s) => "\"" + Regex.Replace(s ?? "", @"[\r\n\0]", "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+            /// <summary>Имя папки кириллицей → «modified UTF-7», как требует IMAP: «Работа» → «&BCAEMAQxBD4EQgQw-».</summary>
+            public static string Folder(string s)
+            {
+                if (Regex.IsMatch(s, @"^[\x20-\x7e]*&[A-Za-z0-9+,]+-[\x20-\x7e]*$")) return s;   // уже закодировано
+                return Regex.Replace(s.Replace("&", "&-"), @"[^\x20-\x7e]+", m => "&" + Convert.ToBase64String(Encoding.BigEndianUnicode.GetBytes(m.Value)).TrimEnd('=').Replace('/', ',') + "-");
+            }
 
             async Task<int> Fill(CancellationToken ct)
             {
@@ -144,12 +177,14 @@ namespace NIsland.Services
                     byte b = _buf[_pos++];
                     if (b == '\n') break;
                     if (b != '\r') ms.WriteByte(b);
+                    if (ms.Length > 256 * 1024) throw new IOException("слишком длинный ответ сервера");
                 }
                 return Encoding.UTF8.GetString(ms.ToArray());
             }
 
             async Task<string> Exact(int n, CancellationToken ct)
             {
+                if (n > 1024 * 1024) throw new IOException("слишком длинный ответ сервера");
                 var data = new byte[n];
                 int got = 0;
                 while (got < n)
@@ -176,12 +211,12 @@ namespace NIsland.Services
                     if (lit.Success)
                     {
                         res.Add(line);
-                        res.Add(await Exact(int.Parse(lit.Groups[1].Value), ct));
+                        res.Add(await Exact(int.TryParse(lit.Groups[1].Value, out var n) ? n : int.MaxValue, ct));
                         continue;
                     }
                     if (line.StartsWith(tag + " "))
                     {
-                        if (!line.StartsWith(tag + " OK")) throw new InvalidOperationException(onNo ?? line[(tag.Length + 1)..]);
+                        if (!line.StartsWith(tag + " OK")) throw new InvalidOperationException(onNo ?? Integrations.Snip(line[(tag.Length + 1)..]));
                         return res;
                     }
                     res.Add(line);
@@ -214,7 +249,7 @@ namespace NIsland.Services
         public override string[] CanSend => Integrations.EventKinds.Select(e => e.Key).ToArray();
         public override int PollSeconds => 30;
 
-        string Base => V("server").TrimEnd('/');
+        string Base => Integrations.BaseUrl(V("server"));
 
         public override async Task<string> Test()
         {
@@ -225,31 +260,34 @@ namespace NIsland.Services
 
         public override async Task Send(HubEvent e)
         {
-            using var doc = await Integrations.PostJson(Base + "/message?token=" + Esc(V("app")),
-                new { title = e.Title, message = e.Text == "" ? e.Title : e.Text, priority = e.Kind is "alert" or "call" ? 8 : 5 });
-            if (doc.RootElement.TryGetProperty("id", out var id)) SetSt("mine", id.ToString());
-            Status = "Отправлено " + DateTime.Now.ToString("HH:mm");
+            using var doc = await Integrations.PostJson(Base + "/message", new { title = e.Title, message = e.Text == "" ? e.Title : e.Text, priority = e.Kind is "alert" or "call" ? 8 : 5 },
+                r => r.Headers.TryAddWithoutValidation("X-Gotify-Key", V("app")));   // ключ в заголовке, а не в адресе: адреса остаются в журналах сервера
+            Remember("mine", new[] { Integrations.S(doc.RootElement, "id") }, 40, ',');
+            Status = "Отправлено " + Clock;
         }
 
         public override async Task Poll()
         {
             if (V("client") == "") return;
-            using var doc = await Integrations.GetJson(Base + "/message?limit=10", r => r.Headers.TryAddWithoutValidation("X-Gotify-Key", V("client")));
-            long.TryParse(St("last"), out var last);
-            long.TryParse(St("mine"), out var mine);
+            using var doc = await Integrations.GetJson(Base + "/message?limit=20", r => r.Headers.TryAddWithoutValidation("X-Gotify-Key", V("client")));
+            bool first = !long.TryParse(St("last"), out var last);
+            var mine = Seen("mine", ',');
             long max = last;
             var rows = new List<HubRow>();
+            var fresh = new List<(string Title, string Text, bool Important)>();
             foreach (var m in doc.RootElement.GetProperty("messages").EnumerateArray())
             {
                 long id = m.GetProperty("id").GetInt64();
                 max = Math.Max(max, id);
                 var title = Integrations.S(m, "title"); var msg = Integrations.S(m, "message");
-                rows.Add(new HubRow { Title = title != "" ? title : msg, Sub = title != "" ? msg : "" });
-                if (St("last") != null && id > last && id != mine) Notify(title != "" ? title : "Gotify", msg, null, m.TryGetProperty("priority", out var p) && p.GetInt32() >= 8);
+                var at = DateTime.TryParse(Integrations.S(m, "date"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? (d.Date == DateTime.Today ? d.ToString("HH:mm") : d.ToString("d MMM", Fmt.Ru)) : "";
+                rows.Add(new HubRow { Title = title != "" ? title : msg, Sub = string.Join(" · ", new[] { title != "" ? msg : "", at }.Where(x => x != "")) });
+                if (!first && id > last && !mine.Contains(id.ToString())) fresh.Add((title != "" ? title : "Gotify", msg, m.TryGetProperty("priority", out var p) && p.ValueKind == JsonValueKind.Number && p.GetInt32() >= 8));
             }
-            Rows = rows.Take(8).ToList();
-            if (St("last") != max.ToString()) SetSt("last", max.ToString());
-            Status = "Обновлено " + DateTime.Now.ToString("HH:mm");
+            Rows = rows.Take(10).ToList();
+            SetSt("last", max.ToString());
+            foreach (var x in Enumerable.Reverse(fresh).TakeLast(4)) Notify(x.Title, x.Text, null, x.Important);   // сервер отдаёт новые первыми — показываем по порядку
+            Status = "Обновлено " + Clock;
         }
     }
 
@@ -272,7 +310,7 @@ namespace NIsland.Services
             new HubField("desc", "Название для новых записей", "Работа", Required: false, Default: "Работа"),
             new HubField("pomodoro", "Вместе с помодоро", "фокус запускает таймер, перерыв — останавливает", "bool", Required: false, Default: "0"),
         };
-        public override int PollSeconds => 60;
+        public override int PollSeconds => 180;   // бесплатно Toggl отвечает 30 раз в час
 
         const string Api = "https://api.track.toggl.com/api/v9";
         void Auth(HttpRequestMessage r) => r.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.ASCII.GetBytes(V("token") + ":api_token")));
@@ -299,7 +337,7 @@ namespace NIsland.Services
         {
             var ws = await Workspace();
             using var _ = await Integrations.PostJson($"{Api}/workspaces/{ws}/time_entries",
-                new { description = desc ?? V("desc"), created_with = "N-Island", start = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), duration = -1, workspace_id = long.Parse(ws) }, Auth);
+                new { description = string.IsNullOrWhiteSpace(desc) ? V("desc") : desc.Trim(), created_with = "N-Island", start = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), duration = -1, workspace_id = long.Parse(ws) }, Auth);
             await Poll();
             return "Таймер запущен";
         }
@@ -312,7 +350,7 @@ namespace NIsland.Services
             var req = new HttpRequestMessage(HttpMethod.Patch, $"{Api}/workspaces/{ws}/time_entries/{id}/stop");
             Auth(req);
             using var resp = await Http.SendAsync(req);
-            resp.EnsureSuccessStatusCode();
+            if (resp.StatusCode != System.Net.HttpStatusCode.Conflict) resp.EnsureSuccessStatusCode();   // 409 — его уже остановили в другом месте
             await Poll();
             return "Таймер остановлен";
         }
@@ -320,34 +358,32 @@ namespace NIsland.Services
         public override async Task Poll()
         {
             HookPomodoro();
-            using var cur = await Integrations.GetJson(Api + "/me/time_entries/current", Auth);
-            var rows = new List<HubRow>();
-            if (cur.RootElement.ValueKind == JsonValueKind.Object)
+            // одним запросом и идущий таймер, и всё отработанное сегодня; сутки с запасом — таймер мог начаться вчера вечером
+            JsonDocument doc;
+            string Iso(DateTime d) => Esc(d.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"));
+            try { doc = await Integrations.GetJson($"{Api}/me/time_entries?start_date={Iso(DateTime.Today.AddDays(-1))}&end_date={Iso(DateTime.Now.AddMinutes(5))}", Auth); }
+            catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.PaymentRequired) { throw new InvalidOperationException("бесплатный лимит Toggl — 30 запросов в час, подожду"); }
+            using (doc)
             {
-                var id = Integrations.S(cur.RootElement, "id");
-                SetSt("running", id);
-                DateTime.TryParse(Integrations.S(cur.RootElement, "start"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var st);
-                var dur = DateTime.UtcNow - st;
-                rows.Add(new HubRow { Title = "▶ " + (Integrations.S(cur.RootElement, "description") is { Length: > 0 } d ? d : "без названия"), Sub = $"идёт {(int)dur.TotalHours}:{dur.Minutes:00}", ActionText = "Стоп", Action = () => Stop(id) });
-            }
-            else
-            {
-                SetSt("running", "");
-                rows.Add(new HubRow { Title = "Таймер не запущен", Sub = V("desc"), ActionText = "Старт", Action = () => Start() });
-            }
-            try
-            {
-                using var today = await Integrations.GetJson(Api + "/me/time_entries?start_date=" + Esc(DateTime.Today.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")) + "&end_date=" + Esc(DateTime.UtcNow.AddMinutes(1).ToString("yyyy-MM-ddTHH:mm:ssZ")), Auth);
                 double secs = 0;
-                foreach (var e in today.RootElement.EnumerateArray())
+                HubRow row = null;
+                string running = "";
+                foreach (var e in doc.RootElement.EnumerateArray())
                 {
-                    long d = e.GetProperty("duration").GetInt64();
-                    secs += d >= 0 ? d : (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + d);
+                    if (!DateTime.TryParse(Integrations.S(e, "start"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)) continue;
+                    bool now = e.GetProperty("duration").GetInt64() < 0;
+                    var stop = now ? DateTime.Now : DateTime.TryParse(Integrations.S(e, "stop"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var s) ? s : start;
+                    var from = start < DateTime.Today ? DateTime.Today : start;   // работа через полночь: считаем только сегодняшнюю часть
+                    if (stop > from) secs += (stop - from).TotalSeconds;
+                    if (!now || row != null) continue;
+                    var id = running = Integrations.S(e, "id");
+                    var dur = DateTime.Now - start;
+                    row = new HubRow { Title = "▶ " + (Integrations.S(e, "description") is { Length: > 0 } d ? d : T("без названия")), Sub = T("идёт") + $" {(int)dur.TotalHours}:{dur.Minutes:00}", ActionText = "Стоп", Action = () => Stop(id) };
                 }
+                SetSt("running", running);
+                Rows = new() { row ?? new HubRow { Title = T("Таймер не запущен"), Sub = V("desc"), ActionText = "Старт", Action = () => Start() } };
                 Status = $"Сегодня {(int)(secs / 3600)} ч {(int)(secs % 3600 / 60)} мин";
             }
-            catch { Status = "Обновлено " + DateTime.Now.ToString("HH:mm"); }
-            Rows = rows;
         }
 
         void HookPomodoro()
@@ -364,7 +400,11 @@ namespace NIsland.Services
                 if (!Enabled || !Ready || !Flag("pomodoro")) return;
                 _ = Task.Run(async () =>
                 {
-                    try { if (p.Running && p.Phase == PomoPhase.Focus) { if (string.IsNullOrEmpty(St("running"))) await Start(); } else if (!string.IsNullOrEmpty(St("running"))) await Stop(); }
+                    try
+                    {
+                        if (focus) { await Poll(); if (string.IsNullOrEmpty(St("running"))) { await Start(); SetSt("pomo", St("running")); } }
+                        else if (St("pomo") is { Length: > 0 } own) { SetSt("pomo", null); await Stop(own); }   // останавливаем только то, что запустили сами
+                    }
                     catch (Exception e) { Status = "Ошибка: " + Integrations.Reason(e); }
                 });
             };
@@ -392,24 +432,26 @@ namespace NIsland.Services
         public override async Task Poll()
         {
             using var doc = await Integrations.GetJson("https://wakatime.com/api/v1/users/current/summaries?range=Today", Auth);
-            var day = doc.RootElement.GetProperty("data")[0];
+            var data = doc.RootElement.GetProperty("data");
+            if (data.GetArrayLength() == 0) { Rows = new(); Status = "Сегодня ещё нет данных"; return; }
+            var day = data[0];
             var total = day.GetProperty("grand_total");
             double secs = total.GetProperty("total_seconds").GetDouble();
             string Top(string k) => day.TryGetProperty(k, out var arr) ? string.Join(", ", arr.EnumerateArray().Take(3).Select(x => Integrations.S(x, "name") + " " + Integrations.S(x, "text"))) : "";
-            var rows = new List<HubRow> { new() { Title = $"Сегодня: {(int)(secs / 3600)} ч {(int)(secs % 3600 / 60)} мин", Sub = "в редакторе", Url = "https://wakatime.com/dashboard" } };
-            if (Top("languages") is { Length: > 0 } langs) rows.Add(new HubRow { Title = "Языки", Sub = langs });
-            if (Top("projects") is { Length: > 0 } projs) rows.Add(new HubRow { Title = "Проекты", Sub = projs });
-            if (double.TryParse(V("goal"), NumberStyles.Float, CultureInfo.InvariantCulture, out var goal) && goal > 0)
+            var rows = new List<HubRow> { new() { Title = T($"Сегодня: {(int)(secs / 3600)} ч {(int)(secs % 3600 / 60)} мин"), Sub = T("в редакторе"), Url = "https://wakatime.com/dashboard" } };
+            if (Top("languages") is { Length: > 0 } langs) rows.Add(new HubRow { Title = T("Языки"), Sub = langs });
+            if (Top("projects") is { Length: > 0 } projs) rows.Add(new HubRow { Title = T("Проекты"), Sub = projs });
+            if (Integrations.Num(V("goal")) is > 0 and var goal)
             {
                 if (secs >= goal * 3600 && St("goal") != DateTime.Today.ToString("yyyyMMdd"))
                 {
                     SetSt("goal", DateTime.Today.ToString("yyyyMMdd"));
                     Notify("Цель на день выполнена 🎉", $"{goal:0.#} ч кода");
                 }
-                rows[0].Sub = $"цель {goal:0.#} ч · {Math.Min(100, secs / 36 / goal):0}%";
+                rows[0].Sub = T($"цель {goal:0.#} ч") + $" · {Math.Min(100, secs / 36 / goal):0}%";
             }
             Rows = rows;
-            Status = rows[0].Title;
+            Status = $"Сегодня: {(int)(secs / 3600)} ч {(int)(secs % 3600 / 60)} мин";
         }
     }
 }

@@ -125,9 +125,16 @@ namespace NIsland.Pages
                     Child = UI.Grid("*,a").Add(UI.Col(title, sub), right?.At(0, 1).M(8, 0, 0, 0)),
                     Cursor = r.Url != null ? Cursors.Hand : null,
                 };
-                if (r.Url != null) card.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource is not CheckBox) SystemService.OpenWeb(row.Url); };
+                if (r.Url != null) card.MouseLeftButtonUp += (_, e) => { if (!Inside(e.OriginalSource as DependencyObject, right)) SystemService.OpenWeb(row.Url); };
                 _rows.Children.Add(card);
             }
+        }
+
+        /// <summary>Нажали на кнопку или переключатель внутри карточки — ссылку не открываем.</summary>
+        static bool Inside(DependencyObject d, DependencyObject part)
+        {
+            for (; d != null && part != null; d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d)) if (d == part) return true;
+            return false;
         }
 
         static string ShortName(Integration it) => it.Key switch

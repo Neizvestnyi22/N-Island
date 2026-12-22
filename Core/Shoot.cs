@@ -18,7 +18,7 @@ namespace NIsland.Core
     /// </summary>
     static class Shoot
     {
-        static string Env(string n) => Environment.GetEnvironmentVariable(n) ?? "";
+        internal static string Env(string n) => Environment.GetEnvironmentVariable(n) ?? "";
 
         public static bool Asked => Env("NISLAND_SHOOT") != "" && Env("NISLAND_DATA") != "";
 
@@ -45,6 +45,8 @@ namespace NIsland.Core
                     }
                 }
                 else if (Env("NISLAND_SHOOT_WHAT") == "glide") { Controls.Glider.Flat = false; await Glide(dir); }
+                else if (Env("NISLAND_SHOOT_WHAT") == "fields") await FieldCrawl.Run(dir);
+                else if (Env("NISLAND_SHOOT_WHAT") == "lang") await Untranslated(dir);
                 else if (Env("NISLAND_SHOOT_WHAT") == "picker")
                 {
                     var box = SettingsWindow.SoundPopup(App.Island.Island, "drop", "Как у всех", _ => { });
@@ -77,7 +79,8 @@ namespace NIsland.Core
                     {
                         if (!Mine(key)) continue;
                         w.Open(key);
-                        await Task.Delay(center ? 1500 : 650);
+                        await Task.Delay(key == "overview" ? 20000 : center ? 4000 : 650);
+                        if (Env("NISLAND_SHOOT_CLICK") != "") await Press(w.PageRoot);
                         Save(Env("NISLAND_SHOOT_WINDOW") != "" ? (FrameworkElement)w.Content : w.PageRoot, Looks.Bg, Path.Combine(dir, (center ? "c-" : "s-") + key + ".png"));
                     }
                 }
@@ -85,6 +88,30 @@ namespace NIsland.Core
             catch (Exception ex) { File.WriteAllText(Path.Combine(dir, "error.txt"), ex.ToString()); }
             File.WriteAllText(Path.Combine(dir, "done-" + Env("NISLAND_SHOOT_WHAT") + ".txt"), "ok");
             App.Quit();
+        }
+
+        /// <summary>
+        /// Нажать кнопки страницы перед снимком: NISLAND_SHOOT_CLICK = надписи через «;», NISLAND_SHOOT_WAIT = сколько секунд ждать ответа,
+        /// NISLAND_SHOOT_TYPE = «номер поля=текст» через «;» — что впечатать до нажатия.
+        /// </summary>
+        static async Task Press(DependencyObject root)
+        {
+            IEnumerable<DependencyObject> All(DependencyObject o)
+            {
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(o); i++)
+                {
+                    var c = System.Windows.Media.VisualTreeHelper.GetChild(o, i);
+                    yield return c;
+                    foreach (var x in All(c)) yield return x;
+                }
+            }
+            var boxes = All(root).OfType<System.Windows.Controls.TextBox>().Where(b => !b.IsReadOnly).ToList();
+            foreach (var t in Env("NISLAND_SHOOT_TYPE").Split(';', StringSplitOptions.RemoveEmptyEntries))
+                boxes[int.Parse(t[..t.IndexOf('=')])].Text = t[(t.IndexOf('=') + 1)..];
+            var names = Env("NISLAND_SHOOT_CLICK").Split(';');
+            foreach (var b in All(root).OfType<System.Windows.Controls.Button>().Where(b => b.IsEnabled && names.Contains(b.Content as string ?? (b.Content as System.Windows.Controls.TextBlock)?.Text)).ToList())
+                b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            await Task.Delay(1000 * (int.TryParse(Env("NISLAND_SHOOT_WAIT"), out var s) ? s : 10));
         }
 
         /// <summary>
@@ -150,6 +177,43 @@ namespace NIsland.Core
                 await Task.Delay(1600);
             }
             File.WriteAllText(Path.Combine(dir, "glide.txt"), log.ToString());
+        }
+
+        /// <summary>Открыть все страницы и записать надписи, в которых осталась кириллица: язык берётся из настроек.</summary>
+        static bool Foreign(string s) => I18n.Current == "uk" ? s.Any(c => c is 'ы' or 'э' or 'ё' or 'ъ' or 'Ы' or 'Э' or 'Ё' or 'Ъ') : s.Any(c => c is >= 'а' and <= 'я' or >= 'А' and <= 'Я');
+
+        static async Task Untranslated(string dir)
+        {
+            var seen = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            void Look(string where, DependencyObject root)
+            {
+                foreach (var e in Inside<FrameworkElement>(root))
+                    foreach (var t in new[] { (e as TextBlock)?.Text, e.ToolTip as string, (e as TextBox)?.Tag as string, (e as ContentControl)?.Content as string })
+                    {
+                        // свёрнутое ещё не раскладывалось и потому не переведено — смотрим, что получится, когда его раскроют
+                        if (t == null || e.Tag is "no-translate" || !Foreign(I18n.T(t))) continue;
+                        seen.TryAdd(I18n.T(t), where);
+                    }
+            }
+            foreach (bool center in new[] { false, true })
+            {
+                var w = new SettingsWindow(center) { ShowActivated = false };
+                w.Show();
+                foreach (var key in w.SectionKeys)
+                {
+                    w.Open(key);
+                    await Task.Delay(center ? 2500 : 700);
+                    Look((center ? "c-" : "s-") + key, (DependencyObject)w.Content);
+                }
+                w.Close();
+            }
+            foreach (var (key, _, _) in App.Island.PageList())
+            {
+                App.Island.Expand(key, true);
+                await Task.Delay(1200);
+                Look("p-" + key, App.Island.Island);
+            }
+            File.WriteAllLines(Path.Combine(dir, "lang.txt"), seen.Select(p => p.Value + "\t" + p.Key.Replace("\n", " / ")));
         }
 
         static IEnumerable<T> Inside<T>(DependencyObject at) where T : DependencyObject

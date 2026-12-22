@@ -135,17 +135,13 @@ namespace NIsland.Services
         [DllImport("dnsapi.dll")] static extern bool DnsFlushResolverCache();
         public static bool FlushDns() { try { return DnsFlushResolverCache(); } catch { return false; } }
 
-        public static Task<string> WifiInfo() => Task.Run(() =>
+        public static async Task<string> WifiInfo()
         {
-            var o = RunCmd("netsh", "wlan show interfaces");
-            // ключ — альтернатива на разных языках Windows; группа значения всегда последняя
-            string Get(string key) { var m = Regex.Match(o, @"^\s*(?:" + key + @")\s*:\s*(.+?)\s*$", RegexOptions.Multiline); return m.Success ? m.Groups[m.Groups.Count - 1].Value : ""; }
-            var ssid = Get("SSID");
-            if (ssid == "") return "Wi-Fi не подключён";
-            var signal = Get("(Signal|Сигнал)");
-            var rx = Get("(Receive rate \\(Mbps\\)|Скорость приема \\(Мбит/с\\)|Скорость приёма \\(Мбит/с\\))");
-            return $"{ssid} · сигнал {signal}" + (rx != "" ? $" · {rx} Мбит/с" : "");
-        });
+            // через системный API, а не разбор netsh: его слова на каждом языке Windows свои
+            var l = await WifiTools.Current();
+            if (l == null) return WifiTools.Denied ? "Windows скрывает сеть: разреши местоположение" : "Wi-Fi не подключён";
+            return $"{l.Ssid} · сигнал {l.Signal}% · {Math.Max(l.RxMbps, l.TxMbps):0} Мбит/с";
+        }
 
         // ---------- Батарея ----------
         static BatteryHealth _battery;
@@ -338,6 +334,22 @@ namespace NIsland.Services
             ("Bluetooth", "\uE702", "ms-settings:bluetooth"),
         };
 
+        /// <summary>Кодировка консольных программ — системная, а не языка пользователя: они могут не совпадать, и тогда русские названия превращались в кракозябры.</summary>
+        static readonly System.Text.Encoding Oem = OemEncoding();
+
+        static System.Text.Encoding OemEncoding()
+        {
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);   // без него .NET знает только Юникод
+            int page = System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage;
+            try
+            {
+                using var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Nls\CodePage");
+                if (int.TryParse(k?.GetValue("OEMCP") as string, out var n) && n > 0) page = n;
+                return System.Text.Encoding.GetEncoding(page);
+            }
+            catch { return System.Text.Encoding.UTF8; }
+        }
+
         public static string RunCmd(string exe, string args)
         {
             try
@@ -345,7 +357,7 @@ namespace NIsland.Services
                 var psi = new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args)
                 {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
-                    StandardOutputEncoding = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage),
+                    StandardOutputEncoding = Oem,
                 };
                 using var p = Process.Start(psi);
                 var o = p.StandardOutput.ReadToEnd();

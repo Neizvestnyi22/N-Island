@@ -17,6 +17,8 @@ namespace NIsland
     {
         static string _aiFilter = "";
 
+        static (string Key, string Text, bool Ok)? _aiNote;   // итог «Добавить и проверить» — для страницы, которая откроется следом
+
         UIElement AiSec()
         {
             var cur = Ai.Current;
@@ -63,18 +65,23 @@ namespace NIsland
             // ---------------- ключ ----------------
             var keyBox = new PasswordBox { Width = 300 };
             var keyState = UI.Text(Ai.HasKey(cur) ? "Ключ сохранён (зашифрован Windows). Введи новый, чтобы заменить." : "Ключ хранится только на этом ПК, в зашифрованном виде.", 11, false, UI.Dim);
+            // адрес, протокол и «нужен ключ» своего провайдера правят на этой же странице — запрос идёт с тем, что в полях сейчас
+            AiProvider Now() => Ai.Find(cur.Key) ?? cur;
+            Action reload = null;   // список моделей ниже: он появится позже поля ключа
             void SaveKey()
             {
-                if (keyBox.Password.Length == 0) return;
+                if (keyBox.Password.Trim() == "") { keyBox.Clear(); return; }
                 Ai.SetKey(cur, keyBox.Password);
                 keyBox.Clear();
-                keyState.Text = I18n.T("Ключ сохранён ✓ Загружаю список моделей…");
-                Dispatcher.BeginInvoke(new Action(() => Open("ai")));   // перерисуем — список моделей подгрузится сам
+                keyState.Text = I18n.T("Ключ сохранён ✓");
+                FillList();
+                // страницу не пересобираем: ключ сохраняется и от клика по «Проверить» — этот клик должен сработать
+                reload?.Invoke();
             }
             keyBox.LostFocus += (_, __) => SaveKey();
             keyBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) SaveKey(); };
             var keyRow = UI.Col(UI.Row(keyBox,
-                    UI.Pill("Удалить", () => { Ai.SetKey(cur, null); keyState.Text = I18n.T("Ключ удалён"); }).M(6, 0, 0, 0),
+                    UI.Pill("Удалить", () => { Ai.SetKey(cur, null); keyBox.Clear(); keyState.Text = I18n.T("Ключ удалён"); FillList(); }).M(6, 0, 0, 0),
                     cur.KeyUrl != null ? UI.Pill("Получить ключ", () => SystemService.Run(cur.KeyUrl)).M(6, 0, 0, 0) : null),
                 keyState.M(0, 4, 0, 0));
 
@@ -112,29 +119,43 @@ namespace NIsland
                 modelInfo.Text = I18n.T("Загружаю список моделей…");
                 try
                 {
-                    all = await Ai.Models(cur, force);
+                    all = await Ai.Models(Now(), force);
                     FillModels(null);
                     Info();
                 }
-                catch (Exception e) { modelInfo.Text = I18n.T("Не удалось загрузить: ") + e.Message; }
+                catch (Exception e) { modelInfo.Text = I18n.T("Не удалось загрузить: ") + I18n.T(e.Message); }
             }
+            reload = () => _ = RefreshModels(true);
             FillModels(null);
             Info();
             modelBox.TextChanged += (_, __) => { if (modelBox.IsKeyboardFocused) FillModels(modelBox.Text.Trim()); };
-            void CommitModel() { if (modelBox.Text.Trim() != "" && modelBox.Text.Trim() != Ai.Model(cur)) { Ai.SetModel(cur, modelBox.Text); FillModels(null); Info(); } }
-            modelBox.LostFocus += (_, __) => CommitModel();
-            modelBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) CommitModel(); };
+            void CommitModel(bool enter)
+            {
+                var typed = modelBox.Text.Trim();
+                // клик по найденной модели: поле теряет фокус раньше, чем сработает сам клик, — не перестраиваем список под курсором
+                if (!enter && chipsScroll.IsMouseOver) return;
+                // «gpt» в поле — это поиск по списку, а не имя модели; своё имя, которого нет в списке, сохраняем
+                bool search = !enter && !all.Contains(typed) && all.Any(m => m.Contains(typed, StringComparison.OrdinalIgnoreCase));
+                if (typed != "" && !search && typed != Ai.Model(cur)) Ai.SetModel(cur, typed);
+                if (modelBox.Text != Ai.Model(cur)) modelBox.Text = Ai.Model(cur);
+                FillModels(null);
+                Info();
+            }
+            modelBox.LostFocus += (_, __) => CommitModel(false);
+            modelBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) CommitModel(true); };
             // список устарел — тихо обновим при открытии
             if (Ai.Ready(cur, out _) && Ai.ModelsStale(cur) && cur.Group != "На этом ПК") _ = RefreshModels(true);
             modelBox.Width = double.NaN;
             var modelRow = UI.Col(UI.Grid("*,a,a").Add(modelBox,
                     UI.Pill("Обновить список", () => _ = RefreshModels(true)).M(6, 0, 0, 0).At(0, 1),
-                    UI.Pill("По умолчанию", () => { Ai.SetModel(cur, ""); modelBox.Text = cur.DefaultModel; Info(); }).M(6, 0, 0, 0).At(0, 2)),
+                    UI.Pill("По умолчанию", () => { Ai.SetModel(cur, ""); modelBox.Text = cur.DefaultModel; FillModels(null); Info(); }).M(6, 0, 0, 0).At(0, 2)),
                 modelInfo.M(0, 4, 0, 0), chipsScroll.M(0, 2, 0, 0));
 
             // ---------------- проверка ----------------
             var test = UI.Text("", 11.5, false, UI.Dim);
             test.TextWrapping = TextWrapping.Wrap;
+            if (_aiNote is { } note && note.Key == cur.Key) { test.Text = note.Text; test.Foreground = UI.Hex(note.Ok ? "#30D158" : "#FF9F0A"); }
+            _aiNote = null;
             var testBtn = UI.Pill("Проверить", async () =>
             {
                 test.Foreground = UI.Dim;
@@ -142,7 +163,7 @@ namespace NIsland
                 var sw = Stopwatch.StartNew();
                 try
                 {
-                    var ans = await Ai.Ask(new[] { new AiMessage("user", "Ответь одним коротким предложением: ты на связи?") }, null, default, cur);
+                    var ans = await Ai.Ask(new[] { new AiMessage("user", "Ответь одним коротким предложением: ты на связи?") }, null, default, Now());
                     test.Foreground = UI.Hex("#30D158");
                     test.Text = $"{I18n.T("Работает ✓")} {sw.Elapsed.TotalSeconds:0.0} {I18n.T("с")} · {Ai.Model(cur)}\n{ans.Trim()}";
                 }
@@ -185,8 +206,8 @@ namespace NIsland
                 var c = S.AiCustom.First(x => "c:" + x.Id == cur.Key);
                 var eName = Field(c.Name, 260, v => Ai.UpdateCustom(cur.Key, x => x.Name = v.Trim() == "" ? x.Name : v.Trim()));
                 var eUrl = Field(c.BaseUrl, 420, v => Ai.UpdateCustom(cur.Key, x => x.BaseUrl = v), "https://api.example.com/v1");
-                var eHeaders = new TextBox { AcceptsReturn = true, Height = 54, Template = NIsland.Pages.Ago.PlainBox(), Foreground = Brushes.White, CaretBrush = Brushes.White, FontSize = 12, Text = c.Headers ?? "" };
-                eHeaders.LostFocus += (_, __) => Ai.UpdateCustom(cur.Key, x => x.Headers = eHeaders.Text);
+                var eHeaders = new TextBox { AcceptsReturn = true, Height = 54, Template = NIsland.Pages.Ago.PlainBox(), Foreground = Brushes.White, CaretBrush = Brushes.White, FontSize = 12, Text = Ai.Headers(c) };
+                eHeaders.LostFocus += (_, __) => Ai.UpdateCustom(cur.Key, x => Ai.SetHeaders(x, eHeaders.Text));
                 var eKind = new StackPanel { Orientation = Orientation.Horizontal };
                 foreach (var (k, label) in new[] { ("openai", "OpenAI-совместимый"), ("anthropic", "Anthropic (Claude)") })
                 {
@@ -203,7 +224,7 @@ namespace NIsland
                     Wide("Адрес API", "Вставь как в документации — «/chat/completions» и лишний «/» уберутся сами", eUrl),
                     Wide("Доп. заголовки", "По строке «Имя: значение». {key} — подставить ключ, например «api-key: {key}» для Azure (тогда «Bearer» не добавляется)", eHeaders),
                     Row("Нужен API-ключ", null, eNeed),
-                    Row("Удалить этого провайдера", null, UI.Pill("Удалить", () => { Ai.RemoveCustom(cur.Key); Open("ai"); })));
+                    Row("Удалить этого провайдера", null, UI.PillSure("Удалить", () => { Ai.RemoveCustom(cur.Key); Open("ai"); })));
             }
 
             // ---------------- новый свой провайдер ----------------
@@ -223,28 +244,46 @@ namespace NIsland
             }
             var addState = UI.Text("", 11.5, false, UI.Dim);
             addState.TextWrapping = TextWrapping.Wrap;
+            bool adding = false;
             var add = UI.Pill("Добавить и проверить", async () =>
             {
+                if (adding) return;   // второй клик, пока сервер отвечает, завёл бы второго провайдера
                 if (string.IsNullOrWhiteSpace(nUrl.Text)) { nUrl.Focus(); addState.Text = I18n.T("Укажи адрес API"); return; }
-                var name = string.IsNullOrWhiteSpace(nName.Text) ? new Uri(Ai.Normalize(nUrl.Text, kind)).Host : nName.Text.Trim();
+                if (!Uri.TryCreate(Ai.Normalize(nUrl.Text, kind), UriKind.Absolute, out var at) || at.Scheme is not ("http" or "https") || at.Host == "")
+                { nUrl.Focus(); addState.Text = I18n.T("Это не похоже на адрес. Пример: https://api.example.com/v1"); return; }
+                adding = true;
+                var name = string.IsNullOrWhiteSpace(nName.Text) ? at.Host : nName.Text.Trim();
                 var c = Ai.AddCustom(new AiCustomProvider
                 {
-                    Name = name, Kind = kind, BaseUrl = nUrl.Text.Trim(), Model = nModel.Text.Trim(), Headers = nHeaders.Text, NeedsKey = nKey.Password.Length > 0,
+                    Name = name, Kind = kind, BaseUrl = nUrl.Text.Trim(), Model = nModel.Text.Trim(), NeedsKey = nKey.Password.Trim() != "",
                 });
+                Ai.UpdateCustom("c:" + c.Id, x => Ai.SetHeaders(x, nHeaders.Text));
                 var p = Ai.Find("c:" + c.Id);
-                if (nKey.Password.Length > 0) Ai.SetKey(p, nKey.Password);
+                if (c.NeedsKey) Ai.SetKey(p, nKey.Password);
                 addState.Text = I18n.T("Добавлен. Ищу модели на сервере…");
-                // модель не указана — берём первую из списка сервера
+                // модель не указана — берём первую подходящую из списка сервера
+                string listed = null;
                 try
                 {
                     var models = await Ai.Models(p, true);
-                    if (string.IsNullOrWhiteSpace(c.Model) && models.Count > 0) { c.Model = models[0]; Store.SaveSettings(); }
-                    addState.Text = I18n.T("Моделей на сервере: ") + models.Count;
+                    if (string.IsNullOrWhiteSpace(c.Model) && models.Count > 0) c.Model = Ai.ForChat(models).FirstOrDefault() ?? models[0];
                 }
-                catch (Exception e) { addState.Text = I18n.T("Список моделей не загрузился: ") + e.Message; }
-                if (string.IsNullOrWhiteSpace(c.Model)) { c.Model = "default"; Store.SaveSettings(); }
+                catch (Exception e) { listed = I18n.T("Список моделей не загрузился: ") + I18n.T(e.Message); }
+                if (string.IsNullOrWhiteSpace(c.Model)) c.Model = "default";
+                Store.SaveSettings();
+                // обещали проверить — спрашиваем по-настоящему и показываем ответ на странице нового провайдера
+                addState.Text = I18n.T("Отправляю тестовый запрос…");
+                try
+                {
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(40));
+                    var ans = await Ai.Ask(new[] { new AiMessage("user", "Ответь одним словом: да") }, null, cts.Token, Ai.Find(p.Key) ?? p);
+                    _aiNote = (p.Key, $"{I18n.T("Работает ✓")} · {c.Model}\n{ans.Trim()}", true);
+                }
+                catch (OperationCanceledException) { _aiNote = (p.Key, I18n.T("Провайдер добавлен, но за 40 секунд не ответил. Проверь адрес и модель."), false); }
+                catch (Exception e) { _aiNote = (p.Key, I18n.T("Провайдер добавлен, но не отвечает: ") + I18n.T(e.Message) + (listed != null ? "\n" + listed : ""), false); }
                 S.AiProvider = "c:" + c.Id;
-                Open("ai");
+                adding = false;
+                if (_current == "ai") Open("ai");   // пока ждали сервер, могли уйти на другую страницу
             }, true);
 
             var fallbackOpts = new List<(object, string)> { ("auto", "Авто (бесплатный)"), ("none", "Нет") };

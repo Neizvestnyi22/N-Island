@@ -24,7 +24,17 @@ namespace NIsland
             string ClaudeCmd() => $"{Agents.ClaudeCommand()} mcp add --scope user --transport http n-island {McpServer.Url} --header \"Authorization: Bearer {McpServer.Token}\"";
             string JsonCfg() => "{\n  \"mcpServers\": {\n    \"n-island\": {\n      \"command\": \"" + Exe() + "\",\n      \"args\": [\"--mcp\"]\n    }\n  }\n}";
             string CodexCfg() => "[mcp_servers.n-island]\ncommand = \"" + Exe() + "\"\nargs = [\"--mcp\"]";
+            void On() { if (S.McpOn) return; S.McpOn = true; McpServer.Apply(); token.Text = McpServer.Token; }   // подключаем агента — значит, доступ нужен
             void Copy(string text, string what) { ClipboardService.I.CopyBack(text); App.Island.Toast("", "Скопировано", what); }
+
+            TextBox port = null;
+            void SetPort(int n) { S.McpPort = n; port.Text = n.ToString(); McpServer.Apply(); Upd(); }
+            port = Field(S.McpPort.ToString(), 80, v =>
+            {
+                var (ok, error) = Fields.Port(v);
+                if (error != null) { port.Text = S.McpPort.ToString(); App.Island?.Toast("\uE7BA", "Не сохранено", error); }
+                else if (ok != S.McpPort.ToString()) SetPort(int.Parse(ok));
+            });
 
             var log = new StackPanel();
             void RenderLog()
@@ -40,8 +50,9 @@ namespace NIsland
             RenderLog();
             Action onChange = () => Dispatcher.BeginInvoke(new Action(() => { Upd(); RenderLog(); }));
             // подписка — пока раздел на экране (не до закрытия окна: при переходах между разделами обработчики копились)
-            log.Loaded += (_, __) => { McpServer.Changed -= onChange; McpServer.Changed += onChange; };
-            log.Unloaded += (_, __) => McpServer.Changed -= onChange;
+            System.ComponentModel.PropertyChangedEventHandler onSet = (_, e) => { if (e.PropertyName is nameof(Settings.McpLevel) or nameof(Settings.McpPort)) onChange(); };
+            log.Loaded += (_, __) => { McpServer.Changed -= onChange; McpServer.Changed += onChange; S.PropertyChanged -= onSet; S.PropertyChanged += onSet; };
+            log.Unloaded += (_, __) => { McpServer.Changed -= onChange; S.PropertyChanged -= onSet; };
 
             var tools = new WrapPanel { Margin = new Thickness(14, 4, 14, 10) };
             foreach (var t in McpServer.Tools)
@@ -57,23 +68,18 @@ namespace NIsland
                         ToggleAct(nameof(Settings.McpOn), v => { S.McpOn = v; McpServer.Apply(); token.Text = v ? McpServer.Token : ""; })),
                     Wide("Что разрешено агентам", "Чтение — только смотреть; управление — уведомления, музыка, заметки, буфер, снимок экрана; настройка — ещё и менять вид острова",
                         Seg(nameof(Settings.McpLevel), (0, "Чтение"), (1, "Управление"), (2, "Настройка острова"))),
-                    Row("Порт", null, Stepper(nameof(Settings.McpPort), 1024, 65000, 1, v => v.ToString(), () => McpServer.Apply())),
+                    Row("Порт", "Обычно менять не нужно. Сменишь — подключи агентов заново", UI.Row(port, UI.Pill("Свободный порт", () => { McpServer.Stop(); SetPort(McpServer.FreePort()); }).M(6, 0, 0, 0))),
                     Wide("Токен", "Пароль для агентов. Сменишь — переподключи агентов", UI.Col(token, UI.Row(UI.Pill("Копировать", () => Copy(McpServer.Token, "токен")),
                         UI.Pill("Новый токен", () => { S.McpToken = McpServer.NewToken(); McpServer.Apply(); token.Text = McpServer.Token; }).M(6, 0, 0, 0)).M(0, 4, 0, 0))),
                     state),
                 Group("Подключить агента",
                     Item("Claude Code", "Одной командой: откроется терминал с «claude mcp add …» — после неё остров доступен во всех проектах. Проверить: /mcp в Claude Code.", Safety.Safe,
-                        UI.Row(UI.Pill("Подключить", () => { if (!S.McpOn) { S.McpOn = true; McpServer.Apply(); token.Text = McpServer.Token; } Agents.OpenTerminal(ClaudeCmd()); }, true),
-                               UI.Pill("Копировать команду", () => Copy(ClaudeCmd(), "команда для Claude Code")).M(6, 0, 0, 0))),
+                        UI.Row(UI.Pill("Подключить", () => { On(); Agents.OpenTerminal($"{Agents.ClaudeCommand()} mcp remove --scope user n-island >nul 2>nul & " + ClaudeCmd()); }, true),
+                               UI.Pill("Копировать команду", () => { On(); Copy(ClaudeCmd(), "команда для Claude Code"); }).M(6, 0, 0, 0))),
                     Item("Claude Desktop, Cursor, Windsurf и др.", "Через stdio: N-Island сам станет мостом. Вставь в файл настроек MCP приложения (для Claude Desktop — claude_desktop_config.json).", Safety.Safe,
-                        UI.Pill("Копировать JSON", () => Copy(JsonCfg(), "настройки MCP (JSON)"))),
-                    Item("Codex CLI", "Добавь в ~/.codex/config.toml.", Safety.Safe, UI.Pill("Копировать TOML", () => Copy(CodexCfg(), "настройки Codex (TOML)"))),
-                    Item("Проверить", "Запрос к серверу, как от агента: список инструментов.", Safety.Safe, Act("Проверить", async () =>
-                    {
-                        if (!McpServer.Running) return I18n.T("Сервер выключен");
-                        var r = await McpServer.Handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
-                        return r != null && r.Contains("\"tools\"") ? I18n.T("Работает ✓ Инструментов: ") + McpServer.Tools.Count(t => t.Level <= S.McpLevel) : I18n.T("Ошибка: ") + r;
-                    }))),
+                        UI.Pill("Копировать JSON", () => { On(); Copy(JsonCfg(), "настройки MCP (JSON)"); })),
+                    Item("Codex CLI", "Добавь в ~/.codex/config.toml.", Safety.Safe, UI.Pill("Копировать TOML", () => { On(); Copy(CodexCfg(), "настройки Codex (TOML)"); })),
+                    Item("Проверить", "Запрос к серверу, как от агента: список инструментов.", Safety.Safe, Act("Проверить", McpServer.SelfCheck))),
                 Group($"Инструменты · {McpServer.Tools.Count}", Info("Зелёные — чтение, синие — управление, оранжевые — настройка острова. Наведи — описание."), tools),
                 Group("Последние вызовы", log),
                 Note("Идея: попроси агента «показывай прогресс в N-Island и напиши мне в Telegram, когда закончишь» — он сам вызовет island_progress и telegram_send."));
