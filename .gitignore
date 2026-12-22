@@ -16,3 +16,8 @@ desktop.ini
 
 # WPF temporary projects
 *_wpftmp.csproj
+
+# результаты tools/*Audit
+/widget-audit/
+/game.html
+/chess-state-*.json
