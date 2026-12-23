@@ -340,7 +340,7 @@ namespace NIsland.Services
             if (SelfTest.Dry && args?.StartsWith("/set") == true) return "";
             try
             {
-                var psi = new ProcessStartInfo(NIsland.Core.Sys.Exe(exe), args)
+                var psi = new ProcessStartInfo(NIsland.Core.Sys.Native(exe), args)
                 {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
                     StandardOutputEncoding = Oem,

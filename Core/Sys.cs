@@ -11,6 +11,18 @@ namespace NIsland.Core
     /// <summary>Полные пути к утилитам Windows: по короткому имени Windows сначала ищет файл рядом с программой и в текущей папке.</summary>
     public static class Sys
     {
+        /// <summary>
+        /// 32-битной программе на 64-битной Windows вместо System32 подсовывают SysWOW64: PowerShell там без списка программ, powercfg — без отчётов.
+        /// Только для запуска без прав администратора: служба, которая их выдаёт, папки Sysnative не видит.
+        /// </summary>
+        public static string Native(string name)
+        {
+            if (Environment.Is64BitProcess || !Environment.Is64BitOperatingSystem) return Exe(name);
+            var p = Exe(name).Replace(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Sysnative"), StringComparison.OrdinalIgnoreCase)
+                .Replace(Environment.SystemDirectory, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Sysnative"), StringComparison.OrdinalIgnoreCase);
+            return File.Exists(p) ? p : Exe(name);
+        }
+
         public static string Exe(string name)
         {
             if (string.IsNullOrEmpty(name) || Path.IsPathRooted(name)) return name;
