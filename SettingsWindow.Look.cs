@@ -32,6 +32,7 @@ namespace NIsland
         static readonly Dictionary<string, string> Leads = new()
         {
             ["general"] = "Запуск, горячие клавиши и страницы, которые есть в чёлке.",
+            ["fonts"] = "Любой из 60 с лишним свободных шрифтов или свой файл, размер и чёткость текста.",
             ["appearance"] = "Стекло, форма, цвета и движение. Остров вверху экрана меняется сразу.",
             ["modes"] = "Готовые стили и режимы: фокус, игра, ночь, презентация.",
             ["custom"] = "Свои цвета, размеры, часы и порядок страниц.",
@@ -45,6 +46,7 @@ namespace NIsland
             ["music"] = "Плеер, текст песен и то, как музыка оживляет остров.",
             ["eq"] = "Десять полос для всего звука Windows, со своими пресетами для каждой колонки.",
             ["visual"] = "Рисунок в такт музыке: стили, цвета и качество.",
+            ["voice"] = "Как помощник слышит и отвечает, что ему можно делать на компьютере и что он помнит.",
             ["ai"] = "Кто отвечает в чате, с каким ключом и насколько подробно.",
             ["agents"] = "Claude Code, Codex и другие: запуск, события и ответы прямо в острове.",
             ["mcp"] = "Дай своим ИИ-агентам управлять островом и компьютером.",
@@ -85,7 +87,10 @@ namespace NIsland
             {
                 case nameof(Settings.SettingsOpacity):
                 case nameof(Settings.WindowTheme): ApplyOpacity(); break;
-                case nameof(Settings.UiFont): FontFamily = Looks.Font; break;
+                case nameof(Settings.UiFont): case nameof(Settings.TextSharp): Looks.Dress(this); break;
+                case nameof(Settings.TextScale): case nameof(Settings.TextContrast): case nameof(Settings.TextWeight):
+                    Looks.ApplyText(); Looks.Dress(this);
+                    goto case nameof(Settings.Density);
                 case nameof(Settings.NavIcons):
                     FillNav();
                     if (_navItems["about"] is { Tag: Section a, Child: Grid g }) { g.Children.RemoveAt(0); g.Children.Insert(0, NavIcon(a)); }
@@ -107,9 +112,9 @@ namespace NIsland
 
         static readonly (string Title, string[] Keys)[] MainGroups =
         {
-            ("Остров", new[] { "general", "appearance", "modes", "custom", "mascot", "opacity", "display", "ring", "hud", "sounds", "language" }),
+            ("Остров", new[] { "general", "appearance", "fonts", "modes", "custom", "mascot", "opacity", "display", "ring", "hud", "sounds", "language" }),
             ("Музыка", new[] { "music", "eq", "visual" }),
-            ("ИИ", new[] { "ai", "agents", "mcp" }),
+            ("ИИ", new[] { "ai", "voice", "agents", "mcp" }),
             ("Связь", new[] { "calls", "hub", "vpn" }),
             ("Страницы", new[] { "weather", "timer", "pomodoro", "todo", "calendar", "water", "prayer", "clip", "shelf", "launcher", "spotlight" }),
             ("Система", new[] { "maint", "dedupe", "windows" }),
@@ -118,7 +123,7 @@ namespace NIsland
         static readonly (string Title, string[] Keys)[] CenterGroups =
         {
             ("Состояние", new[] { "overview", "health", "system", "activity", "track" }),
-            ("Защита", new[] { "av", "privacy", "osint" }),
+            ("Защита", new[] { "safe", "privacy", "osint" }),
             ("Порядок", new[] { "clean", "files", "apps" }),
             ("Скорость", new[] { "perf", "optimize", "power" }),
             ("Сеть", new[] { "net", "wifi" }),
@@ -281,7 +286,7 @@ namespace NIsland
         /// <summary>Какую настройку острова меняет элемент. Нет метки — элемент управляет самой Windows, и проверка (--selftest controls) его не трогает.</summary>
         internal static readonly DependencyProperty BoundProperty = DependencyProperty.RegisterAttached("Bound", typeof(string), typeof(SettingsWindow));
 
-        static UIElement Seg(string prop, params (object Value, string Label)[] opts)
+        internal static UIElement Seg(string prop, params (object Value, string Label)[] opts)
         {
             var p = P(prop);
             string group = prop + Guid.NewGuid().ToString("N");
@@ -354,7 +359,7 @@ namespace NIsland
             };
         }
 
-        static UIElement Stepper(string prop, int min, int max, int step, Func<int, string> fmt, Action after = null)
+        internal static UIElement Stepper(string prop, int min, int max, int step, Func<int, string> fmt, Action after = null)
         {
             var p = P(prop);
             var label = UI.Text("", 13, true);

@@ -303,31 +303,8 @@ namespace NIsland.Services
         //  Кто сейчас в интернете
         // ------------------------------------------------------------------
 
-        public static Task<List<NetUser>> Connections() => Task.Run(() =>
-        {
-            var map = new Dictionary<int, (int Count, HashSet<string> Hosts)>();
-            foreach (Match m in Regex.Matches(Maint.RunCmd("netstat", "-ano"), @"^\s*TCP\s+\S+\s+(\S+)\s+\S+\s+(\d+)\s*$", RegexOptions.Multiline))
-            {
-                var remote = m.Groups[1].Value;
-                int pid = int.Parse(m.Groups[2].Value);
-                if (pid == 0 || remote.StartsWith("0.0.0.0") || remote.StartsWith("[::]") || remote.StartsWith("127.") || remote.StartsWith("[::1]") || remote.StartsWith("*")) continue;
-                var host = remote[..remote.LastIndexOf(':')].Trim('[', ']');
-                if (!map.TryGetValue(pid, out var v)) v = (0, new HashSet<string>());
-                v.Hosts.Add(host);
-                map[pid] = (v.Count + 1, v.Hosts);
-            }
-            var res = new List<NetUser>();
-            foreach (var (pid, v) in map)
-            {
-                string name;
-                try { using var p = Process.GetProcessById(pid); name = p.ProcessName; } catch { name = "pid " + pid; }
-                res.Add(new NetUser(name, pid, v.Count, string.Join(", ", v.Hosts.Take(3)) + (v.Hosts.Count > 3 ? $" и ещё {v.Hosts.Count - 3}" : "")));
-            }
-            // одинаковые программы (несколько процессов браузера) — одной строкой
-            return res.GroupBy(r => r.Process, StringComparer.OrdinalIgnoreCase)
-                      .Select(g => new NetUser(g.Key, g.First().Pid, g.Sum(x => x.Connections), g.First().Sample))
-                      .OrderByDescending(r => r.Connections).ToList();
-        });
+        public static Task<List<NetUser>> Connections() => Task.Run(() => Procs.Links()
+            .Select(o => new NetUser(o.Name, 0, o.Links, string.Join(", ", o.Hosts.Take(3)) + (o.Hosts.Length > 3 ? $" и ещё {o.Hosts.Length - 3}" : ""))).ToList());
 
         // ------------------------------------------------------------------
         //  Мастер исправлений

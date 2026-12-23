@@ -252,15 +252,7 @@ namespace NIsland.Controls
             string hat = Hat ?? "auto", auto = null;
             switch (mood)
             {
-                case "dance":
-                {
-                    double lv = Math.Clamp(Level, 0, 1);
-                    Dance(ref p);
-                    Eyes(ref p, 1); Mouth(ref p, 0.15, 0.9, 0.35 + lv * 0.5, 0.7); p.Blush = 0.5f; p.Glow = F(lv * 0.7);
-                    Rise(2, U(Accent), 3, 0.5, 0.15, 0, 0.95);
-                    auto = "headphones";
-                    break;
-                }
+                case "dance": Dance(ref p); auto = "headphones"; break;
                 case "party":
                     p.Y = F(Math.Abs(Sin(t * 7)) * 0.26); p.Roll = F(Sin(t * 7) * 0.14); p.Squash = F(1 + Math.Cos(t * 14) * 0.05);
                     Hands(ref p, -0.86, 0.60 + Sin(t * 14) * 0.08, 0.2, 0.86, 0.60 - Sin(t * 14) * 0.08, 0.2);
@@ -717,9 +709,9 @@ namespace NIsland.Controls
         }
 
         /// <summary>Снимок персонажа нужного размера с прозрачным фоном; null — ядра нет.</summary>
-        public static BitmapSource Shot(string skin, string hat, string mood, Color tint, Color accent, int size, double at = 1.1, int seed = 7, bool? winter = null, Outfit wear = null)
+        public static BitmapSource Shot(string skin, string hat, string mood, Color tint, Color accent, int size, double at = 1.1, int seed = 7, bool? winter = null, Outfit wear = null, bool shadow = true)
         {
-            var rig = new MascotRig(seed) { Skin = skin, Hat = hat, Tint = tint, Accent = accent, Shadow = true, Winter = winter, Level = 0.5, Wear = wear ?? new Outfit() };
+            var rig = new MascotRig(seed) { Skin = skin, Hat = hat, Tint = tint, Accent = accent, Shadow = shadow, Winter = winter, Level = 0.5, Wear = wear ?? new Outfit() };
             // дойти до нужного момента мелкими шагами, чтобы уши и шапка легли на место; моргание снимку ни к чему
             rig._blinkAt = 1e9;
             for (double t = 0; t < at; t += 0.05) rig.Step(0.05, mood);

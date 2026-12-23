@@ -145,7 +145,7 @@ namespace NIsland.Services
         static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 5 }) { Timeout = TimeSpan.FromSeconds(12) };
 
         /// <summary>Заголовок и текст страницы по адресу (без скриптов и разметки), до maxChars. null — не удалось.</summary>
-        public static async Task<(string Title, string Text)?> PageText(string url, int maxChars = 6000)
+        public static async Task<(string Title, string Text)?> PageText(string url, int maxChars = 6000, HttpClient http = null)
         {
             if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) url = "https://" + url;
             if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)) return null;
@@ -154,7 +154,7 @@ namespace NIsland.Services
                 using var req = new HttpRequestMessage(HttpMethod.Get, u);
                 req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36");
                 req.Headers.AcceptLanguage.ParseAdd("ru,en;q=0.8");
-                using var res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+                using var res = await (http ?? Http).SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
                 if (!res.IsSuccessStatusCode) return null;
                 var type = res.Content.Headers.ContentType?.MediaType ?? "";
                 if (!type.Contains("html") && !type.Contains("text")) return null;

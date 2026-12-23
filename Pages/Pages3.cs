@@ -67,50 +67,37 @@ namespace NIsland.Pages
     // =====================================================================
     public class AiPage : PageBase
     {
-        static List<AiMessage> History => Ai.Chat;
-        readonly StackPanel _chat = new();
-        readonly ScrollViewer _scroll;
-        readonly TextBox _input = UI.Box("Спроси что угодно… (Enter — отправить, Shift+Enter — новая строка)");
-        readonly Button _send, _prov, _persona;
-        readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal };
-        CancellationTokenSource _cts;
-        TextBox _live;
-        readonly LiveArt _orb = new LiveArt(LiveKind.Orb, 34, 34).Tint(Color.FromRgb(0x6E, 0xA8, 0xFF), Color.FromRgb(0xF0, 0x7A, 0xC8));
-        readonly StringBuilder _pending = new();
-        readonly DispatcherTimer _flush = new() { Interval = TimeSpan.FromMilliseconds(60) };
+        readonly NIsland.Controls.ChatFeed _feed = new(true);
+        readonly NIsland.Controls.Composer _say;
+        readonly Button _prov, _persona;
+        bool _dirty = true;
 
         // чат живёт в обычной ширине острова — не раздувает его
         public override double ExtraWidth => 0;
 
         public AiPage()
         {
-            _scroll = new ScrollViewer { Content = _chat, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            _input.AcceptsReturn = true;
-            _input.MaxHeight = 60;
-            _input.TextWrapping = TextWrapping.Wrap;
-            _input.PreviewKeyDown += (_, e) =>
+            _say = new NIsland.Controls.Composer(() => _feed.Session, true)
             {
-                if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { e.Handled = true; Send(_input.Text, true); }
+                EditLast = _feed.EditLast,
+                // переписку не стираем — просто подсказываем, что настроить
+                Before = () => { if (Ai.Ready(_feed.Session.Provider, out var why)) return true; App.Island.Toast("", "ИИ не настроен", why); return false; },
             };
-            _send = UI.IconBtn("", () => { if (_cts != null) _cts.Cancel(); else Send(_input.Text, true); }, 14, 32, "Отправить / остановить");
-            _prov = UI.Pill("", CycleProvider, false, "Нейросеть — клик переключает, настройки → ИИ");
-            _persona = UI.Pill("", CyclePersona, false, "Роль ассистента");
+            _feed.Say = t => _say.Send(t);
+            _feed.Empty = Hello;
+            _prov = UI.Pill("", null, false, "Нейросеть");
+            _prov.Click += (_, __) => ServiceWindow.Menu(_prov, Ai.All.Where(p => Ai.Ready(p, out string _)).Select(p => (p.Key == S.AiProvider ? "\uE73E" : "", p.Name, (string)null, (Action)(() => { S.AiProvider = p.Key; RenderBar(); }))).Append(("\uE713", "Настройки ИИ", (string)null, (Action)(() => App.ShowSettings("ai")))), true, 230);
+            _persona = UI.Pill("", null, false, "Роль ассистента");
+            _persona.Click += (_, __) => ServiceWindow.Menu(_persona, Ai.Personas.Select(p => (p.Key == S.AiPersona ? "\uE73E" : "", p.Name, (string)null, (Action)(() => { S.AiPersona = p.Key; RenderBar(); }))), true, 210);
             foreach (var b in new[] { _prov, _persona }) { b.Padding = new Thickness(9, 3, 9, 3); b.FontSize = 10.5; b.Margin = new Thickness(0, 0, 4, 0); }
-
-            var actionsScroll = new ScrollViewer { Content = _actions, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            actionsScroll.PreviewMouseWheel += (_, e) => { actionsScroll.ScrollToHorizontalOffset(actionsScroll.HorizontalOffset - e.Delta / 2.0); e.Handled = true; };
-            var bar = UI.Grid("a,a,*,a,a").Add(_prov, _persona.At(0, 1), actionsScroll.At(0, 2).M(2, 0, 4, 0),
-                UI.IconBtn("", () => App.ShowSettings("ai"), 12, 26, "Настройки ИИ").At(0, 3),
-                UI.IconBtn("", NewChat, 12, 26, "Новый чат").At(0, 4));
-            var input = UI.Grid("a,*,a").Add(_orb.M(-3, -2, 3, -2), _input.At(0, 1), _send.At(0, 2).M(4, 0, 0, 0));
-
-            Content = UI.Grid(null, "*,a,a").M(8, 0, 8, 0).Add(_scroll, bar.At(1, 0).M(0, 3, 0, 3), input.At(2, 0));
-            _flush.Tick += (_, __) => Flush();
-            // сообщения из Telegram-бота появляются и здесь
-            // скрытая страница не перестраивается на каждое сообщение — только отмечает, что при показе нужно обновить
-            Ai.ChatChanged += () => Dispatcher.BeginInvoke(new Action(() => { if (_cts != null) return; if (Visible) Rebuild(); else _chatDirty = true; }));
+            var bar = UI.Grid("a,a,*,a,a,a").Add(_prov, _persona.At(0, 1),
+                UI.IconBtn("\uE99A", SlipstreamPill.Toggle, 12, 26, Slipstream.Name + " — управлять компьютером голосом (Ctrl+Alt+S)").At(0, 3),
+                UI.IconBtn("\uE8A7", () => { App.Island.Collapse(); ChatWindow.Open(null, Chats.All.First(d => d.Id == "main")); }, 12, 26, "Открыть большим окном").At(0, 4),
+                UI.IconBtn("\uE74D", () => { _feed.Session?.Stop(); Ai.ClearChat(); _feed.Rebuild(); }, 12, 26, "Новый чат").At(0, 5));
+            Content = UI.Grid(null, "*,a,a").M(8, 0, 8, 0).Add(_feed, bar.At(1, 0).M(0, 3, 0, 3), _say.At(2, 0));
+            // сообщения из Telegram-бота появляются и здесь; скрытая страница только отмечает, что при показе нужно обновить
+            Ai.ChatChanged += () => Dispatcher.BeginInvoke(new Action(() => { if (Visible) _feed.Refresh(); else _dirty = true; }));
         }
-        bool _chatDirty;
 
         /// <summary>Вопрос, который нужно отправить при открытии (ключ запуска --ai).</summary>
         public static string PendingPrompt;
@@ -118,208 +105,35 @@ namespace NIsland.Pages
         public override void OnShown()
         {
             RenderBar();
-            if (_chat.Children.Count == 0 || _chatDirty) { _chatDirty = false; Rebuild(); }
-            if (PendingPrompt != null) { var q = PendingPrompt; PendingPrompt = null; Send(q); }
+            var s = ChatSession.For(Chats.All.First(d => d.Id == "main"));
+            if (_feed.Session != s) { _feed.Bind(s); s.Changed += () => Dispatcher.BeginInvoke(new Action(_say.Mark)); }
+            else if (_dirty) _feed.Refresh();
+            _dirty = false;
+            if (PendingPrompt != null) { var q = PendingPrompt; PendingPrompt = null; _say.Send(q); }
         }
 
         void RenderBar()
         {
             var p = Ai.Current;
-            bool ready = Ai.Ready(p, out _);
+            bool ready = Ai.Ready(p, out string _);
             _prov.Content = (ready ? "● " : "○ ") + I18n.T(p.Name).Split(' ')[0];
             _prov.Foreground = ready ? Brushes.White : UI.Dim;
             _persona.Content = Ai.Personas.FirstOrDefault(x => x.Key == S.AiPersona)?.Name ?? "Обычный";
-            _actions.Children.Clear();
-            foreach (var a in Ai.Actions())
-            {
-                var act = a;
-                var b = UI.Pill(I18n.T(a.Name), () => RunAction(act), false, "Применить к тексту из буфера обмена");
-                b.Padding = new Thickness(8, 3, 8, 3);
-                b.FontSize = 10.5;
-                b.Margin = new Thickness(0, 0, 4, 0);
-                b.Background = UI.Hex("#1EFFFFFF");
-                _actions.Children.Add(b);
-            }
         }
 
-        void CycleProvider()
+        FrameworkElement Hello()
         {
-            var all = Ai.All.ToList();
-            int i = all.FindIndex(p => p.Key == S.AiProvider);
-            S.AiProvider = all[(i + 1) % all.Count].Key;
-            RenderBar();
-        }
-
-        void CyclePersona()
-        {
-            int i = Array.FindIndex(Ai.Personas, x => x.Key == S.AiPersona);
-            S.AiPersona = Ai.Personas[(i + 1) % Ai.Personas.Length].Key;
-            RenderBar();
-        }
-
-        void NewChat()
-        {
-            _cts?.Cancel();
-            Ai.ClearChat();
-            Rebuild();
-        }
-
-        void Rebuild()
-        {
-            _chat.Children.Clear();
-            if (History.Count == 0)
-            {
-                var p = Ai.Current;
-                var hint = UI.Text(Ai.Ready(p, out var why)
-                    ? $"{p.Name} · {Ai.Model(p)}. Спроси что-нибудь или нажми быстрое действие — оно возьмёт текст из буфера обмена."
-                    : why, 12, false, UI.Dim);
-                hint.TextWrapping = TextWrapping.Wrap;
-                hint.MaxWidth = 380;
-                var big = new LiveArt(LiveKind.Orb, 84, 84) { Energy = 0.3 }.Tint(Color.FromRgb(0x6E, 0xA8, 0xFF), Color.FromRgb(0xF0, 0x7A, 0xC8));
-                var hello = UI.Row(big, UI.Col(UI.Text("Чем помочь?", 15, true), hint.M(0, 3, 0, 0)).VA(VerticalAlignment.Center).M(12, 0, 0, 0));
-                hello.HorizontalAlignment = HorizontalAlignment.Center;
-                _chat.Children.Add(hello);
-                return;
-            }
-            List<AiMessage> copy;
-            lock (History) copy = History.ToList();
-            foreach (var m in copy.Skip(Math.Max(0, copy.Count - 60))) AddBubble(m.Role, m.Text, m.Source);
-            _scroll.ScrollToEnd();
-        }
-
-        TextBox AddBubble(string role, string text, string source = null)
-        {
-            bool me = role == "user";
-            var t = Txt.Selectable(text, Math.Clamp(S.AiFontSize, 10, 18));
-            var b = new Border
-            {
-                CornerRadius = me ? new CornerRadius(14, 14, 4, 14) : new CornerRadius(14, 14, 14, 4),
-                Padding = new Thickness(10, 5, 10, 6), MaxWidth = 470,
-                HorizontalAlignment = me ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-                Background = me ? UI.Res("AccentBrush") : UI.Hex("#22FFFFFF"),
-                BorderBrush = me ? null : UI.Hex("#26FFFFFF"), BorderThickness = new Thickness(me ? 0 : 1), Child = t,
-            };
-            if (me) t.SetResourceReference(Control.ForegroundProperty, "AccentTextBrush");   // светлый акцент — тёмный текст
-            if (me)
-            {
-                b.Margin = new Thickness(50, 2, 0, 2);
-                if (source == "tg") b.ToolTip = "Из Telegram";
-                _chat.Children.Add(source == "tg" ? UI.Col(UI.Text("📱 Telegram", 9.5, false, UI.Dim).HA(HorizontalAlignment.Right), b) : b);
-            }
-            else
-            {
-                // значок ИИ слева от ответа
-                var avatar = new Border
-                {
-                    Width = 20, Height = 20, CornerRadius = new CornerRadius(10), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 6, 0),
-                    Background = UI.Hex("#2CFFFFFF"),
-                    Child = UI.Icon("", 10, Brushes.White),
-                };
-                var copyBtn = UI.IconBtn("", () => { try { ClipboardService.I.CopyBack(t.Text); App.Island.Toast("", "Скопировано", null); } catch { } }, 10, 22, "Копировать ответ");
-                copyBtn.Opacity = 0.0;
-                var row = UI.Grid("a,*,a").M(0, 2, 6, 2).Add(avatar, b.At(0, 1), copyBtn.At(0, 2).M(2, 0, 0, 0));
-                copyBtn.VerticalAlignment = VerticalAlignment.Bottom;
-                row.MouseEnter += (_, __) => copyBtn.Opacity = 0.9;
-                row.MouseLeave += (_, __) => copyBtn.Opacity = 0.0;
-                _chat.Children.Add(row);
-            }
-            return t;
+            var p = Ai.Current;
+            var hint = UI.Text(Ai.Ready(p, out var why) ? "Спроси, скажи голосом или приложи файл кнопкой «+». Там же готовые просьбы: перевести, исправить, пересказать." : why, 12, false, UI.Dim).Wrap();
+            hint.MaxWidth = 380;
+            return UI.Col(UI.Text("Чем помочь?", 15, true), hint.M(0, 4, 0, 0)).M(6, 14, 6, 0);
         }
 
         /// <summary>Быстрые действия написаны по-русски: «на русский» — значит на язык интерфейса ({lang} в своих действиях).</summary>
-        static string LangPrompt(string prompt)
+        internal static string LangPrompt(string prompt)
         {
             var lang = I18n.Current switch { "uk" => "украинский", "en" => "английский", _ => "русский" };
             return prompt.Replace("{lang}", lang).Replace("на русский (если текст уже на русском", $"на {lang} (если текст уже на {lang.Replace("ий", "ом")}");
-        }
-
-        void RunAction(AiAction a)
-        {
-            var clip = Txt.ClipText();
-            if (a.Prompt.Contains("{clip}") && string.IsNullOrWhiteSpace(clip)) { App.Island.Toast("", "Буфер пуст", "Скопируй текст и нажми ещё раз"); return; }
-            Send(LangPrompt(a.Prompt).Replace("{clip}", clip));
-        }
-
-        /// <param name="typed">Текст из поля: если ответа не будет, вопрос вернётся в поле, а не потеряется.</param>
-        async void Send(string text, bool typed = false)
-        {
-            text = text?.Trim();
-            if (string.IsNullOrEmpty(text) || _cts != null) return;
-            var p = Ai.Current;
-            // переписку не стираем — просто подсказываем, что настроить
-            if (!Ai.Ready(p, out var why)) { App.Island.Toast("", "ИИ не настроен", why); return; }
-            _input.Text = "";
-            if (History.Count == 0) _chat.Children.Clear();
-            var mine = new AiMessage("user", text);
-            Ai.AddToChat(mine, notify: false);
-            AddBubble("user", text.Length > 600 ? text[..600] + "…" : text);
-            _live = AddBubble("assistant", "…");
-            _scroll.ScrollToEnd();
-            _send.Content = ""; // стоп
-            _cts = new CancellationTokenSource();
-            _orb.Energy = 1;
-            _pending.Clear();
-            _flush.Start();
-            string answer;
-            bool failed = false;
-            try
-            {
-                List<AiMessage> hist;
-                lock (History) hist = History.ToList();
-                lock (_pending) _rawAns.Clear();
-                answer = await Ai.Ask(hist, d => { lock (_pending) { if (d == "") { _pending.Clear(); _restart = true; } else _pending.Append(d); } }, _cts.Token);
-                answer = Ai.StripThink(answer);
-                if (string.IsNullOrWhiteSpace(answer)) answer = "(пустой ответ)";
-            }
-            catch (OperationCanceledException)
-            {
-                var part = _live.Text is "…" or "🤔 …" ? "" : _live.Text;
-                failed = part == "";   // остановили до первого слова — ответа не было
-                answer = failed ? "⏹ " + I18n.T("Остановлено") : part + " ⏹";
-            }
-            catch (Exception e) { answer = "⚠ " + e.Message; failed = true; }
-            _flush.Stop();
-            Flush();
-            _cts = null;
-            _orb.Energy = 0;
-            _send.Content = "\uE724";
-            bool alive;
-            lock (History) alive = History.Contains(mine);
-            if (!alive) { Rebuild(); return; }   // пока шёл ответ, начали новый чат — старому ответу там не место
-            _live.Text = answer;
-            // ошибку в историю не кладём: иначе модель получит её как свой ответ, а вопрос можно задать заново
-            if (failed)
-            {
-                lock (History) History.Remove(mine);
-                if (typed && _input.Text == "") { _input.Text = text; _input.CaretIndex = text.Length; }
-            }
-            else Ai.AddToChat(new AiMessage("assistant", answer), notify: false);
-            if (!failed && Ai.LastAnswered != null && Ai.LastAnswered != p.Name)
-            {
-                // основной провайдер не ответил — говорим прямо, кто ответил вместо него
-                _live.ToolTip = I18n.T("Ответил: ") + Ai.LastAnswered;
-                App.Island.Toast("", "Ответил запасной ИИ", Ai.LastAnswered);
-            }
-            _scroll.ScrollToEnd();
-        }
-
-        bool _restart;
-
-        readonly System.Text.StringBuilder _rawAns = new();
-
-        void Flush()
-        {
-            string add;
-            bool restart;
-            lock (_pending) { add = _pending.ToString(); _pending.Clear(); restart = _restart; _restart = false; }
-            if (_live == null) return;
-            if (restart) { _live.Text = "…"; _rawAns.Clear(); }   // основной провайдер не ответил — отвечает запасной
-            if (add.Length == 0) return;
-            // 2.2: «размышления» модели в <think> не показываем, пока они не закончились
-            _rawAns.Append(add);
-            var shown = Ai.StripThinkPartial(_rawAns.ToString());
-            _live.Text = shown.Length == 0 ? "🤔 …" : shown;
-            _scroll.ScrollToEnd();
         }
     }
 
@@ -509,17 +323,6 @@ namespace NIsland.Pages
             }
             list.Children.Add(Txt.Tile("", "Открыть настройки питания Windows", () => SystemService.Run("ms-settings:powersleep"), null, true).HA(HorizontalAlignment.Left));
             return Back("Схема электропитания", list);
-        }
-
-        UIElement ToolsView()
-        {
-            var grid = new UniformGrid { Columns = 6 };
-            foreach (var (name, glyph, target) in Maint.WinTools)
-            {
-                var t = target;
-                grid.Children.Add(Txt.Tile(glyph, name, () => { SystemService.Run(t); App.Island.Collapse(true); }, t));
-            }
-            return Back("Инструменты Windows", grid);
         }
 
         UIElement DisksView()

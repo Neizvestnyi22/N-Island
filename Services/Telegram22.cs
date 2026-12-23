@@ -17,6 +17,7 @@ namespace NIsland.Services
     {
         static readonly (string Cmd, string Desc)[] Commands9 =
         {
+            ("saved", "Сохранённое: песни, клипы и видео"), ("peak", "Перейти к припеву"),
             ("forecast", "Погода картинкой: небо как за окном"), ("day", "Мой день: дела, привычки, вода"), ("recap", "Итоги музыки картинкой: /recap 30"),
             ("findsong", "Найти песню по словам: /findsong строчка"), ("palette", "Цвета обложки текущей песни"), ("noise", "Фоновые звуки: дождь, волны, костёр"),
             ("themes", "Темы острова картинкой: /themes 3"), ("skin", "Сменить персонажа: /skin кот"), ("coat", "Шёрстка персонажа"), ("trick", "Попросить персонажа сделать трюк"),
@@ -33,6 +34,8 @@ namespace NIsland.Services
             {
                 case "forecast": case "wx": await WeatherPhoto(arg.StartsWith("нед", StringComparison.OrdinalIgnoreCase) || arg is "7" or "week"); return Sent9;
                 case "day": case "today": case "habits": return DayMenu();
+                case "saved": case "favorites": return SavedMenu("saved");
+                case "peak": case "chorus": return (await ToPeak(), null);
                 case "tracking": case "stats": return await Menu("track");
                 case "island": case "look": return await Menu("look");
                 case "noise": case "ambience": return await Menu("noise");
@@ -100,12 +103,12 @@ namespace NIsland.Services
                     return (await WeatherText(), K(
                         Row(B("🖼 По часам", "n9:wh"), B("🗓 На неделю", "n9:wd")),
                         Row(B("🧩 Виджет", "wg:weather"), B("🔄", "nav:weather")),
-                        Back()));
+                        Back("day")));
 
                 case "day": return DayMenu();
 
                 case "track":
-                    return ("📈 <b>Отслеживание</b>\nОстров записывает это сам и хранит только на ПК", K(
+                    return ("📈 <b>Журналы</b>\nОстров записывает это сам и хранит только на ПК", K(
                         Row(B("🖥 Экранное время", "n9:go.screentime"), B("📆 Неделя", "n9:go.week")),
                         Row(B("🧾 Отчёт за день", "n9:go.report"), B("🕰 Лента дня", "n9:go.timeline")),
                         Row(B("🎧 Итоги музыки", "do:recap"), B("🔋 Журнал батареи", "n9:go.batlog")),
@@ -113,7 +116,7 @@ namespace NIsland.Services
                         Row(B("🌡 Температуры", "n9:go.temps"), B("🧮 Память", "n9:go.ramtop")),
                         Row(B("📥 Загрузки", "n9:go.downloads"), B("🔔 Уведомления", "n9:go.notifstats")),
                         Row(B("🔌 USB", "n9:go.usblog"), B("🌐 Адреса IP", "n9:go.iplog"), B("🚪 Сеансы", "n9:go.sessions")),
-                        Back()));
+                        Back("sys")));
 
                 case "look":
                 {
@@ -123,6 +126,8 @@ namespace NIsland.Services
                     return ($"🏝 <b>{T("Остров")}</b>\n{T("Тема")}: {H(T(p?.Name ?? "своя"))}\n{T("Персонаж")}: {H(T(skin))}\n{T("Шёрстка")}: {H(T(Controls.Mascot.Coats.FirstOrDefault(x => x.Key == s.MascotCoat).Name ?? "Мягкий"))}", K(
                         Row(B("🎨 Темы", "do:themes"), B("🐾 Персонаж", "nav:skins"), B("🧥 Шёрстка", "nav:coats")),
                         Row(B("📸 Портрет", "do:petphoto"), B("🤸 Трюк", "n9:trick"), B("🍪 Забота", "do:pet")),
+                        Row(B("💬 Написать на нём", "ask:say"), B("🗣 Сказать вслух", "ask:speak")),
+                        Row(B("🌙 Режим", "nav:modes"), B("🎲 Игры", "game:menu")),
                         Row(B(On(s.SceneWeather) + T("Небо за окном"), "n9:sky"), B(On(s.LivePages) + T("Живые страницы"), "n9:live")),
                         Row(B("🔄", "nav:look"), B("⬅️ Назад", "nav:main"))));
                 }
@@ -144,9 +149,8 @@ namespace NIsland.Services
                 case "musicmore":
                     return ("🎧 <b>Музыка — ещё</b>", K(
                         Row(B("🏆 Итоги недели", "n9:r7"), B("📆 За месяц", "n9:r30")),
-                        Row(B("🔎 Песня по словам", "n9:findsong"), B("📝 Текст песни", "do:lyrics")),
-                        Row(B("🎨 Цвета обложки", "do:palette"), B("🕘 Что играло", "nav:history")),
-                        Row(B("🌧 Фоновые звуки", "nav:noise"), B("🎚 Эквалайзер", "nav:eq")),
+                        Row(B("🔎 Песня по словам", "n9:findsong"), B("🎨 Цвета обложки", "do:palette")),
+                        Row(B("🕘 Что играло", "nav:history"), B("🌧 Фоновые звуки", "nav:noise")),
                         Back("music")));
 
                 case "noise":
@@ -177,7 +181,8 @@ namespace NIsland.Services
             if (open.Count > 0) sb.Append($"\n<b>{T("Дела")}</b>\n" + string.Join("\n", open.Take(8).Select(t => "• " + H(Cut(t.Text, 90)))));
             var rows = Grid(habits.Take(10).Select(h => B((h.DoneOn(today) ? "✅ " : "▫️ ") + Cut(h.Name, 22) + (Daily.Streak(h) is > 1 and var n ? " · " + n : ""), "n9:h." + h.Id)), 2).ToList();
             rows.Add(Row(B("💧 +250 мл", "n9:w250"), B("💧 +500 мл", "n9:w500")));
-            rows.Add(Row(B("➕ Дело", "ask:todo"), B("✅ Все дела", "nav:todo"), B("⏱ Таймер", "nav:timer")));
+            rows.Add(Row(B("✅ Задачи", "nav:todo"), B("📝 Заметки", "do:notes"), B("⏱ Таймер", "nav:timer")));
+            rows.Add(Row(B("🌦 Погода", "nav:weather"), B("📋 Буфер ПК", "nav:clips"), B("📦 Посылки", "do:ttn")));
             rows.Add(Row(B("🔄", "nav:day"), B("⬅️ Назад", "nav:main")));
             return (sb.ToString().TrimEnd(), K(rows.ToArray()));
         }
@@ -201,6 +206,8 @@ namespace NIsland.Services
                 case "findsong": Await("findsong"); await Message("🔎 Напиши строчку из песни — найду, что это. «отмена» — передумать"); return "";
                 case "cmds": Await("cmds"); await Message("🔎 Что нужно сделать? Напиши словом: звук, экран, погода…"); return "";
             }
+            if (rest == "peak") return await ToPeak();
+            if (rest.StartsWith("sv", StringComparison.Ordinal)) return await SavedTap(rest);
             if (rest.StartsWith("go.", StringComparison.Ordinal))   // ответ команды — в этом же сообщении
             {
                 var cmd = rest[3..];
@@ -295,8 +302,6 @@ namespace NIsland.Services
             var cap = $"🎧 <b>{T("Моя музыка")}</b> · {H(period)}" + (t.Artists.Count > 0 ? $"\n{T("Чаще всего")}: {H(t.Artists[0].Name)}" : "");
             await Upload("sendPhoto", "photo", Bytes(png, "image/png"), "music.png", cap, K(Row(B("7", "n9:r7"), B("30", "n9:r30"), B("🎵 Музыка", "nav:music"))));
         }
-
-        const int ThemesOnPage = 12;
 
         static StylePreset PickTheme(string arg) =>
             int.TryParse(arg, out var n) ? (n > 0 && n <= Presets.All.Length ? Presets.All[n - 1] : null) : Presets.All.FirstOrDefault(p => Near(arg, p.Key, p.Name));

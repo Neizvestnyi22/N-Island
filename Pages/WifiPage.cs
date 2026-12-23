@@ -25,7 +25,7 @@ namespace NIsland.Pages
         readonly Canvas _canvas = new() { Height = 70, ClipToBounds = true };
         readonly TextBlock _graphLabel = UI.Text("", 10.5);
         readonly StackPanel _body = new();
-        readonly Grid _signalView;
+        readonly ScrollViewer _signalView;
         readonly ScrollViewer _listView;
         readonly DispatcherTimer _t = new() { Interval = TimeSpan.FromSeconds(1) };
         readonly List<int> _history = new();
@@ -40,12 +40,14 @@ namespace NIsland.Pages
                 UI.Row(_waves.M(-10, -14, 0, -12), UI.Col(_ssid, _sig).M(6, 0, 0, 0).VA(VerticalAlignment.Center)),
                 _band.M(0, 6, 0, 0),
                 _speed.M(0, 2, 0, 0),
-                new WrapPanel { Margin = new Thickness(0, 10, 0, 0) }.With(
+                new WrapPanel { Margin = new Thickness(0, 6, 0, -4) }.With(
                     UI.Pill(UI.IconLabel("", "Переподключить", 11), Reconnect, false, "Отключиться и подключиться заново — помогает, когда Wi-Fi «подвис»").M(0, 0, 6, 4),
                     UI.Pill(UI.IconLabel("", "Роутер", 11), WifiTools.OpenRouter, false, "Открыть страницу настроек роутера").M(0, 0, 6, 4),
                     UI.Pill(UI.IconLabel("", "Всё о Wi-Fi", 11), () => App.ShowCenter("wifi")).M(0, 0, 6, 4)));
             left.VerticalAlignment = VerticalAlignment.Top;
-            left.Width = 250;
+            left.Width = 236;
+            // в узком острове или при крупном шрифте кнопки не обрезаются, а прокручиваются
+            var side = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = left };
 
             var tabs = UI.Tabs(new[] { ("signal", "Сигнал"), ("nets", "Сети рядом"), ("devices", "Устройства") }, _tab, k => { _tab = k; ShowTab(); });
 
@@ -59,16 +61,17 @@ namespace NIsland.Pages
             _canvas.Children.Add(_graph);
             _canvas.SizeChanged += (_, __) => DrawGraph();
             var test = UI.Pill(UI.IconLabel("", "Проверить качество", 11), TestQuality, true, "20 пингов до роутера и до интернета — покажет, где проблема");
-            _signalView = UI.Grid(null, "a,a,a").Add(
+            _graphLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            _signalView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = UI.Grid(null, "a,a,a").Add(
                 new Border { CornerRadius = new CornerRadius(10), Background = UI.Hex("#14FFFFFF"), Padding = new Thickness(6, 4, 6, 2), Child = _canvas },
                 UI.Grid("*,a").M(2, 4, 0, 0).Add(_graphLabel, test.At(0, 1)).At(1, 0),
-                _body.At(2, 0).M(2, 4, 0, 0));
+                _body.At(2, 0).M(2, 4, 0, 0)) };
             _listView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed, Content = new StackPanel() };
 
             var right = UI.Grid(null, "a,*").Add(
                 tabs,
                 new Grid().Add(_signalView, _listView).At(1, 0).M(0, 6, 0, 0));
-            Content = UI.Grid("a,*").M(10, 0, 8, 2).Add(left, right.At(0, 1).M(16, 0, 0, 0));
+            Content = UI.Grid("a,*").M(10, 0, 8, 2).Add(side, right.At(0, 1).M(12, 0, 0, 0));
             _t.Tick += async (_, __) => { try { await Sample(); } catch (Exception e) { Log.Info("wifi page: " + e.Message); } };
             // открытые вкладки «Сети» и «Устройства» обновляются сами
             int ticks = 0;

@@ -103,7 +103,9 @@ namespace NIsland.Services
 
         /// <summary>Подходит ли сохранённый текст к этой версии трека: другая длительность — значит, другой мастер или клип.</summary>
         static bool Fits(LyricsResult r, double dur) =>
-            r == null || r.Pinned || !r.Synced || r.Duration <= 0 || dur <= 0 || Math.Abs(r.Duration - dur) <= 8;
+            // текст запомнили без синхронизации из-за другой длительности, а теперь играет как раз та версия — ищем заново
+            !(r is { Loose: true, Pinned: false, Duration: > 0 } && dur > 0 && Math.Abs(r.Duration - dur) <= 8) &&
+            (r == null || r.Pinned || !r.Synced || r.Duration <= 0 || dur <= 0 || Math.Abs(r.Duration - dur) <= 8);
 
         static async Task<LyricsResult> Load(Query q, double dur)
         {
@@ -353,7 +355,10 @@ namespace NIsland.Services
             return sb.ToString().Replace("kh", "h").Replace("j", "y").Replace("w", "v").Replace("x", "ks");
         }
 
-        static double Sim(string a, string b)
+        static double Sim(string a, string b) => Rust.Like(a, b) ?? SimSlow(a, b);
+
+        /// <summary>То же без ядра на Rust.</summary>
+        internal static double SimSlow(string a, string b)
         {
             a = Norm(a); b = Norm(b);
             if (a.Length == 0 || b.Length == 0) return 0;
@@ -390,16 +395,22 @@ namespace NIsland.Services
             if (string.IsNullOrWhiteSpace(got)) return 0.4;
             var w = Regex.Split(want, @"\s*(?:,|&|/|;|\bx\b|\bfeat\.?|\bft\.?|\band\b|\bи\b)\s*", RegexOptions.IgnoreCase).Where(s => s.Trim() != "");
             var g = Regex.Split(got, @"\s*(?:,|&|/|;|\bx\b|\bfeat\.?|\bft\.?|\band\b|\bи\b)\s*", RegexOptions.IgnoreCase).Where(s => s.Trim() != "").ToList();
-            double best = Sim(want, got);
-            foreach (var x in w) foreach (var y in g) best = Math.Max(best, Sim(x, y));
+            double best = SimSlow(want, got);
+            foreach (var x in w) foreach (var y in g) best = Math.Max(best, SimSlow(x, y));
             return best;
         }
 
         /// <summary>Оценка кандидата 0…100; ≤ 0 — не подходит. Чужая длительность делает текст несинхронным, а не подходящим.</summary>
         static double Score(string wantTitle, string wantArtist, double dur, string title, string artist, double cdur, ref bool synced)
         {
+            if (Rust.Song(wantTitle, wantArtist, dur, title, artist, cdur) is { } r) { synced &= r.Synced; return r.Score; }
+            return ScoreSlow(wantTitle, wantArtist, dur, title, artist, cdur, ref synced);
+        }
+
+        internal static double ScoreSlow(string wantTitle, string wantArtist, double dur, string title, string artist, double cdur, ref bool synced)
+        {
             string clean = Regex.Replace(title ?? "", @"\s*[\(\[][^\)\]]*[\)\]]", "");
-            double ts = Math.Max(Sim(wantTitle, title), Sim(wantTitle, clean));
+            double ts = Math.Max(SimSlow(wantTitle, title), SimSlow(wantTitle, clean));
             if (ts < 0.6) return 0;
             double asim = ArtistSim(wantArtist, artist);
             if (!string.IsNullOrWhiteSpace(wantArtist) && asim < 0.45) return 0;

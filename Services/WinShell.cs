@@ -72,11 +72,6 @@ namespace NIsland.Services
             }
         }
 
-        public static bool ShellMenuInstalled
-        {
-            get { try { using var k = Registry.CurrentUser.OpenSubKey(Classes + Menu[0].Path); return k != null; } catch { return false; } }
-        }
-
         /// <summary>Правый клик по фото → «копия без метаданных»: сохраняем рядом и показываем в Проводнике.</summary>
         public static void StripPhoto(string path)
         {

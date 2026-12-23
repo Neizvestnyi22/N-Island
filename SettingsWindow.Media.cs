@@ -153,44 +153,13 @@ namespace NIsland
 
         UIElement VizSec()
         {
-            var preview = new Visualizer { Height = 170, VisualStyle = S.VizStyle, Palette = S.VizPalette, MaxPixels = 480 * 170,
-                BaseColor = MediaService.I.Art != null ? MediaService.I.ArtColor : (UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue };
-            var desc = Info(Visualizer.Styles.FirstOrDefault(x => x.Key == S.VizStyle)?.Desc ?? "");
-            var groups = new StackPanel { Margin = new Thickness(14, 6, 14, 6) };
-            var favs = new HashSet<string>((S.VizFavorites ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-            var buttons = new List<Button>();
-            void Mark()
-            {
-                foreach (var b in buttons)
-                {
-                    var key = (string)b.Tag;
-                    b.Style = UI.St(key == preview.VisualStyle ? "AccentPill" : "PillButton");
-                    b.Content = (favs.Contains(key) ? "★ " : "") + I18n.T(Visualizer.NameOf(key));
-                }
-                desc.Text = I18n.T(Visualizer.Styles.FirstOrDefault(x => x.Key == preview.VisualStyle)?.Desc ?? "");
-            }
-            foreach (var g in Visualizer.Styles.GroupBy(s => s.Group))
-            {
-                groups.Children.Add(UI.Text(g.Key + $" · {g.Count()}", 11, true, UI.Dim).M(0, 6, 0, 4));
-                var wrap = new WrapPanel();
-                foreach (var st in g)
-                {
-                    var key = st.Key;
-                    var b = UI.Pill(st.Name, () => { preview.VisualStyle = key; S.VizStyle = key; Mark(); }, false, I18n.T(st.Desc) + "\n" + I18n.T("Правый клик — в избранное"));
-                    b.Tag = key;
-                    b.Margin = new Thickness(0, 0, 6, 6);
-                    b.MouseRightButtonUp += (_, e) =>
-                    {
-                        if (!favs.Remove(key)) favs.Add(key);
-                        S.VizFavorites = string.Join(",", favs);
-                        Mark();
-                        e.Handled = true;
-                    };
-                    buttons.Add(b);
-                    wrap.Children.Add(b);
-                }
-                groups.Children.Add(wrap);
-            }
+            var preview = new Visualizer { Height = 170, VisualStyle = S.VizStyle, Palette = S.VizPalette, MaxPixels = 480 * 170 };
+            preview.Tint(Tones.Now);
+            var desc = Info("");
+            void Describe() => desc.Text = I18n.T(Visualizer.NameOf(preview.VisualStyle)) + " — " + I18n.T(Visualizer.Styles.FirstOrDefault(x => x.Key == preview.VisualStyle)?.Desc ?? "");
+            Describe();
+            var gallery = new StyleGallery(S.VizStyle, 112) { Palette = S.VizPalette, Cover = Tones.Now.Mark, Margin = new Thickness(14, 6, 14, 6) };
+            gallery.Picked += key => { preview.VisualStyle = key; S.VizStyle = key; Describe(); };
 
             // палитры с образцом цвета
             var pal = new WrapPanel { Margin = new Thickness(14, 6, 14, 10) };
@@ -200,23 +169,27 @@ namespace NIsland
                 var swatch = new Border { Width = 26, Height = 10, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 6, 0), Background = PaletteBrush(k) };
                 var b = new Button { Content = UI.Row(swatch, UI.Text(name, 12)), Tag = key, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand };
                 b.Style = UI.St(key == S.VizPalette ? "AccentPill" : "PillButton");
-                b.Click += (_, __) => { preview.Palette = k; S.VizPalette = k; foreach (Button x in pal.Children) x.Style = UI.St((string)x.Tag == k ? "AccentPill" : "PillButton"); };
+                b.Click += (_, __) => { preview.Palette = k; S.VizPalette = k; gallery.Palette = k; gallery.Repaint(); foreach (Button x in pal.Children) x.Style = UI.St((string)x.Tag == k ? "AccentPill" : "PillButton"); };
                 pal.Children.Add(b);
             }
             var colA = Checked(nameof(Settings.VizColorA), 110, Fields.Hex, "#FF2D95");
             var colB = Checked(nameof(Settings.VizColorB), 110, Fields.Hex, "#00E5FF");
-            Mark();
             var hint = AudioCapture.I.Error;
             string Pct(int v) => v + "%";
             return Panel(
                 Group(null,
                     new Border { CornerRadius = new CornerRadius(10), ClipToBounds = true, Background = Brushes.Black, Margin = new Thickness(14, 12, 14, 4), Child = preview },
                     desc,
-                    Wide($"Стили · {Visualizer.Styles.Length}", "Классика старых плееров, ностальгия и новые. Правый клик — в избранное ★: автосмена и стрелки в окне ходят только по избранным", groups),
+                    Wide("Рисунки", "Правый клик — в избранное ★: автосмена и стрелки в окне ходят только по избранным", gallery),
                     Wide("Цвета", "«Цвет обложки» подстраивается под каждый трек", pal),
                     Row("Свои цвета", "Для палитры «Свои цвета» — два цвета в формате #RRGGBB", UI.Row(colA, colB.M(6, 0, 0, 0))),
                     Row("Визуализатор в плеере", "Колонка справа от плеера вместо текста песни (строка песни идёт поверх)", Toggle(nameof(Settings.MediaVisual))),
                     Row("Полоски в чёлке слушают звук", "Пляшут под настоящую музыку: бас, середина, верха. Выключи — будет просто анимация", Toggle(nameof(Settings.LiveBars)))),
+                Group("Баланс частот",
+                    BalanceView.Card().M(14, 12, 14, 12),
+                    Row("Сила выравнивания", "Насколько сильно поднимать тихие частоты и придерживать громкие", Stepper(nameof(Settings.VizBalancePower), 0, 100, 10, Pct)),
+                    Row("Порог тишины", "Шум тише порога не двигает картинку", Stepper(nameof(Settings.VizGate), 0, 30, 1, Pct)),
+                    Row("Контраст", "Больше — громкое выше, тихое ниже", Stepper(nameof(Settings.VizContrast), 60, 200, 10, Pct))),
                 Group("Тонкая настройка",
                     Row("Чувствительность", "Тихая музыка тоже раскачивает картинку", Stepper(nameof(Settings.VizSens), 20, 400, 10, Pct)),
                     Row("Плавность", "Больше — движения мягче, меньше — резче и точнее", Stepper(nameof(Settings.VizSmooth), 0, 90, 5, v => v.ToString())),
@@ -231,17 +204,24 @@ namespace NIsland
                     Row("Зеркало", "Левая половина отражается вправо — симметрично", Toggle(nameof(Settings.VizMirror))),
                     Row("Вспышка на ударе", "Весь кадр мигает на сильный бас", Toggle(nameof(Settings.VizBeatFlash))),
                     Row("Фон", null, Seg(nameof(Settings.VizBg), ("none", "Прозрачный"), ("dark", "Тёмный"), ("art", "Цвет обложки"), ("vignette", "Виньетка"))),
+                    Row("Цвет обложки под тему", "0 — цвет обложки как есть; больше — ближе к оттенкам выбранной темы. Фон и текст подбираются сами, чтобы всё читалось", Stepper(nameof(Settings.VizThemeMix), 0, 100, 5, Pct)),
+                    Row("Мягкие края в островке", "Картинка растворяется к краям — без квадрата за плеером", Toggle(nameof(Settings.VizSoft))),
                     Row("Кадров в секунду", "Больше — плавнее, но выше нагрузка", Seg(nameof(Settings.VizFps), (30, "30"), (45, "45"), (60, "60"))),
                     Row("Сбросить настройку", "Вернуть все ползунки как было", UI.Pill("Сбросить", () =>
                     {
                         S.VizSens = 100; S.VizSmooth = 25; S.VizTrail = 50; S.VizSpeed = 100; S.VizDensity = 100; S.VizBeatFx = 100; S.VizGlow = 30;
-                        S.VizHue = 0; S.VizSat = 100; S.VizBright = 100; S.VizMirror = false; S.VizBeatFlash = false; S.VizBg = "none"; S.VizFps = 45;
+                        S.VizHue = 0; S.VizSat = 100; S.VizBright = 100; S.VizMirror = false; S.VizBeatFlash = false; S.VizBg = "none"; S.VizFps = 45; S.VizThemeMix = 45; S.VizSoft = true;
+                        S.VizBalance = "auto"; S.VizBalancePower = 60; S.VizGate = 2; S.VizContrast = 110; SoundBalance.SetTone(new int[8]);
                         Open("visual");
                     }))),
                 Group("Окно на весь экран",
-                    Row("Открыть визуализатор", "Отдельное окно: F11 — весь экран, ← → — стиль, C — цвета, A — автосмена, L — текст песни", UI.Pill("Открыть", () => VisualizerWindow.Open(), true)),
-                    Row("Автосмена стилей", "Следующий стиль через заданное время (только избранные, если они есть)", Toggle(nameof(Settings.VizAuto))),
+                    Row("Открыть визуализатор", "Отдельное окно с плеером, галереей рисунков и всеми настройками. F1 в нём показывает клавиши", UI.Pill("Открыть", () => VisualizerWindow.Open(), true)),
+                    Row("Автосмена рисунков", "Следующий рисунок через заданное время (только избранные, если они есть)", Toggle(nameof(Settings.VizAuto))),
                     Row("Интервал автосмены", null, Stepper(nameof(Settings.VizAutoSec), 10, 300, 10, v => v + " с")),
+                    Row("Менять рисунок", null, Seg(nameof(Settings.VizAutoWhen), ("time", "По времени"), ("track", "С каждой песней"), ("part", "С припевом"))),
+                    Row("В случайном порядке", null, Toggle(nameof(Settings.VizAutoRandom))),
+                    Row("Часы", "Время и дата в углу окна", Toggle(nameof(Settings.VizClock))),
+                    Row("Обложка в центре", null, Toggle(nameof(Settings.VizCover))),
                     Row("Текст песни поверх", "Текущая строка крупно внизу", Toggle(nameof(Settings.VizLyrics))),
                     Row("Название трека", "Обложка и название в углу, прячутся через несколько секунд", Toggle(nameof(Settings.VizTrack))),
                     Row("Качество картинки", "Выше — чётче, но больше нагрузка на процессор", Seg(nameof(Settings.VizQuality), (1, "Экономно"), (2, "Обычно"), (3, "Высокое")))),
@@ -250,7 +230,7 @@ namespace NIsland
         }
 
         /// <summary>Образец палитры: полоска-градиент.</summary>
-        static Brush PaletteBrush(string key)
+        internal static Brush PaletteBrush(string key)
         {
             Color C(string hex) => ColorUtil.Parse(hex, Colors.Gray);
             var stops = key switch

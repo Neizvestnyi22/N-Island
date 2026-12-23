@@ -61,5 +61,39 @@ namespace NIsland.Services
             Save("themes.png", () => PhotoCard.Themes(Presets.All, Store.Settings.Preset));
             Save("palette.png", () => { using var b = new System.Drawing.Bitmap(new MemoryStream(PhotoCard.Themes(Presets.All.Take(3).ToList(), ""))); return PhotoCard.Palette(b, PhotoCard.Colors(b)); });
         }
+
+        /// <summary>Карта меню: какие кнопки на каком экране. По ней видно повторы и тупики.</summary>
+        static async Task Map(StringBuilder log, TelegramHub tg)
+        {
+            var seen = new HashSet<string>();
+            var queue = new Queue<string>(new[] { "main" });
+            var where = new Dictionary<string, List<string>>();
+            while (queue.Count > 0)
+            {
+                var name = queue.Dequeue();
+                if (!seen.Add(name)) continue;
+                (string Text, object Keys) r;
+                try { r = await tg.TestMenu(name); } catch (Exception e) { log.AppendLine("## " + name + " ОШИБКА " + e.Message); continue; }
+                log.AppendLine("## " + name + " · " + (r.Text ?? "").Split('\n')[0]);
+                using var d = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(r.Keys));
+                if (!d.RootElement.TryGetProperty("inline_keyboard", out var rows)) continue;
+                foreach (var row in rows.EnumerateArray())
+                {
+                    var line = new List<string>();
+                    foreach (var b in row.EnumerateArray())
+                    {
+                        var data = b.TryGetProperty("callback_data", out var cd) ? cd.GetString() : b.TryGetProperty("url", out var u) ? u.GetString() : "?";
+                        line.Add(b.GetProperty("text").GetString() + " {" + data + "}");
+                        var key = data.Split('|')[0];
+                        if (!where.TryGetValue(key, out var list)) where[key] = list = new();
+                        list.Add(name);
+                        if (key.StartsWith("nav:")) queue.Enqueue(key[4..]);
+                    }
+                    log.AppendLine("   " + string.Join("  ", line));
+                }
+            }
+            log.AppendLine("\n== ПОВТОРЫ");
+            foreach (var (key, list) in where.Where(x => x.Value.Distinct().Count() > 1).OrderByDescending(x => x.Value.Count)) log.AppendLine($"{key}  ← {string.Join(", ", list.Distinct())}");
+        }
     }
 }

@@ -161,7 +161,7 @@ namespace NIsland.Services
             var rows = new List<object[]> { Row(B(WidgetsOn ? "🧩 Все виджеты в одном" : "🧩 Все карточки в одной", "wg:menu")) };
             foreach (var ch in cats.Select((c, i) => B($"{T(c)} · {WKinds.Count(k => k.Group == c && Shown(k))}", "wg:@c:" + i)).Chunk(2)) rows.Add(ch.ToArray());
             rows.Add(Row(B("🔄 Обновить живые", "wg:!ref"), B("⏹ Остановить обновления", "wg:!stop")));
-            rows.Add(Row(B("🎨 Вид сообщений", "nav:style"), B("⬅️ Назад", "nav:main")));
+            rows.Add(Back());
             return (sb.ToString(), K(rows.ToArray()));
         }
 
@@ -203,6 +203,5 @@ namespace NIsland.Services
 
         // самопроверка
         internal void TestForgetMenuWidget() => _menuWidget = 0;
-        internal long TestMenuWidget => _menuWidget;
     }
 }

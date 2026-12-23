@@ -10,6 +10,12 @@
 
     <SolidColorBrush x:Key="AccentBrush" Color="#0A84FF"/>
     <SolidColorBrush x:Key="AccentTextBrush" Color="White"/>
+    <!-- Чернила и подложка кнопок: окно чата подменяет их цветами своей темы -->
+    <SolidColorBrush x:Key="InkBrush" Color="White"/>
+    <SolidColorBrush x:Key="ScrollBrush" Color="#50FFFFFF"/>
+    <SolidColorBrush x:Key="TrackBrush" Color="#38FFFFFF"/>
+    <SolidColorBrush x:Key="PillBrush" Color="#24FFFFFF"/>
+    <SolidColorBrush x:Key="BoxBrush" Color="#16FFFFFF"/>
     <SolidColorBrush x:Key="DimBrush" Color="#DCFFFFFF"/>
     <SolidColorBrush x:Key="FaintBrush" Color="#9CFFFFFF"/>
     <SolidColorBrush x:Key="CardBrush" Color="#17FFFFFF"/>
@@ -80,7 +86,7 @@
 
     <!-- Круглая кнопка-иконка -->
     <Style x:Key="IconButton" TargetType="Button">
-        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Padding" Value="0"/>
@@ -95,8 +101,8 @@
 
     <!-- Кнопка-капсула. Форма (капсула, скруглённая, прямая) — из настройки «Форма кнопок». -->
     <Style x:Key="PillButton" TargetType="Button">
-        <Setter Property="Foreground" Value="White"/>
-        <Setter Property="Background" Value="#24FFFFFF"/>
+        <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource PillBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource SoftRimBrush}"/>
         <!-- компактные «чипы» в чёлке задают свой Padding, обычные кнопки — 30–32 px в высоту -->
         <Setter Property="Padding" Value="14,7"/>
@@ -271,7 +277,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
                     <Grid Height="14" Background="Transparent" VerticalAlignment="Center">
-                        <Border Height="5" CornerRadius="2.5" Background="#38FFFFFF" VerticalAlignment="Center"/>
+                        <Border Height="5" CornerRadius="2.5" Background="{DynamicResource TrackBrush}" VerticalAlignment="Center"/>
                         <Track x:Name="PART_Track">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource SliderFill}"/>
@@ -405,9 +411,9 @@
 
     <!-- Поле ввода -->
     <Style x:Key="DarkBox" TargetType="TextBox">
-        <Setter Property="Foreground" Value="White"/>
-        <Setter Property="Background" Value="#16FFFFFF"/>
-        <Setter Property="CaretBrush" Value="White"/>
+        <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource BoxBrush}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource InkBrush}"/>
         <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Padding" Value="10,5"/>
@@ -418,7 +424,7 @@
                 <ControlTemplate TargetType="TextBox">
                     <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource Self}, Converter={StaticResource ShapeRadius}}" BorderThickness="1" BorderBrush="{StaticResource SoftRimBrush}">
                         <Grid>
-                            <TextBlock x:Name="hint" Text="{TemplateBinding Tag}" Foreground="#70FFFFFF" Margin="12,0,8,0" TextTrimming="CharacterEllipsis"
+                            <TextBlock x:Name="hint" Text="{TemplateBinding Tag}" Foreground="{TemplateBinding Foreground}" Opacity="0.55" Margin="12,0,8,0" TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False" FontSize="{TemplateBinding FontSize}"/>
                             <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
                         </Grid>
@@ -520,7 +526,7 @@
                 <Thumb>
                     <Thumb.Template>
                         <ControlTemplate TargetType="Thumb">
-                            <Border CornerRadius="2.5" Background="#50FFFFFF"/>
+                            <Border CornerRadius="2.5" Background="{DynamicResource ScrollBrush}"/>
                         </ControlTemplate>
                     </Thumb.Template>
                 </Thumb>
@@ -533,7 +539,7 @@
                 <Thumb>
                     <Thumb.Template>
                         <ControlTemplate TargetType="Thumb">
-                            <Border CornerRadius="2.5" Background="#50FFFFFF"/>
+                            <Border CornerRadius="2.5" Background="{DynamicResource ScrollBrush}"/>
                         </ControlTemplate>
                     </Thumb.Template>
                 </Thumb>

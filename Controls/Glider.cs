@@ -39,10 +39,6 @@ namespace NIsland.Controls
         bool _shown, _ready;
         Action _after;
 
-        /// <summary>Лента шире окошка (полоса страниц острова): что двигается и чем.</summary>
-        public FrameworkElement Strip { get; init; }
-        public TranslateTransform Shift { get; init; }
-
         /// <summary>Держать каплю наготове с самого начала, а не с первого переключения.</summary>
         public bool Eager { get; init; }
 
@@ -81,8 +77,7 @@ namespace NIsland.Controls
 
         Rect Place(FrameworkElement on) => new(on.TranslatePoint(new Point(), this), on.RenderSize);
 
-        /// <param name="shift">Куда при этом уезжает лента.</param>
-        public void MoveTo(Rect to, bool slide, double shift = 0)
+        public void MoveTo(Rect to, bool slide)
         {
             slide = slide && _shown && Motion.On && IsVisible;
             bool glass = Glass && IsVisible;
@@ -90,11 +85,10 @@ namespace NIsland.Controls
             if (!slide && _shown && Near(to, _to) && (_drop != null || !glass || !Eager)) return;
             if (!glass || _drop != null && _drop.Scale != Dpi) Detach();
             if (glass && _drop == null && (slide || Eager)) Attach(Still(_shown ? _pill.At : to));
-            if (_drop != null) { Send(to, slide, shift); return; }
+            if (_drop != null) { Send(to, slide); return; }
 
             _from = _shown ? _pill.At : to;
             (_to, _shown, _pill.Opacity) = (to, true, 1);
-            Roll(shift, slide ? 300 : 0);
             BeginAnimation(PhaseProperty, slide ? new DoubleAnimation(0, 1, Motion.Time(300)) { EasingFunction = Motion.Out } : null);
             if (!slide) _pill.Place(to, _radius);
         }
@@ -105,7 +99,7 @@ namespace NIsland.Controls
             _on = on;
             var to = Place(on);
             var was = old._drop != null ? old.Detach() : old._left;
-            if (was is Rust.Drop d && Glass && IsVisible) { Attach(d); Send(to, true, 0); }
+            if (was is Rust.Drop d && Glass && IsVisible) { Attach(d); Send(to, true); }
             else MoveTo(to, false);
         }
 
@@ -175,20 +169,18 @@ namespace NIsland.Controls
             return d;
         }
 
-        void Send(Rect to, bool slide, double shift)
+        void Send(Rect to, bool slide)
         {
             var from = _to;
             _to = to;
             if (_ready) _pill.Place(to, _radius);
-            if (!slide) { Roll(shift, 0); _drop.Put(Middle(to)); return; }
+            if (!slide) { _drop.Put(Middle(to)); return; }
             // видимая часть полосы
             var see = new Rect(RenderSize);
             _scroller ??= Up<ScrollViewer>(this);
-            if (_scroller != null && _scroller.IsAncestorOf(this)) see.Intersect(_scroller.TransformToDescendant(this).TransformBounds(new Rect(_scroller.RenderSize)));
+            if (_scroller is not (null or SideScroll) && _scroller.IsAncestorOf(this)) see.Intersect(_scroller.TransformToDescendant(this).TransformBounds(new Rect(_scroller.RenderSize)));
             if (see.IsEmpty) see = new Rect(RenderSize);
-            double now = Shift?.X ?? 0;
-            _drop.Go(Middle(to), (float)now, (float)shift, Shoot(from, to, see), (float)see.Top, (float)see.Bottom);
-            Roll(shift, 560);
+            _drop.Go(Middle(to), 0, 0, Shoot(from, to, see), (float)see.Top, (float)see.Bottom);
         }
 
         /// <summary>Снимок надписей, мимо которых капля проедет.</summary>
@@ -196,14 +188,6 @@ namespace NIsland.Controls
         {
             double k = Dpi;
             var hole = Place(_content);
-            if (Strip != null)
-            {
-                double x = Math.Round(hole.X * k), y = Math.Round(hole.Y * k), was = Shift.X;
-                Roll(0, 0);
-                var strip = Snap(Strip, new Rect(Strip.RenderSize), k, x, y, new((float)x, (float)y, (float)(x + hole.Width * k), (float)(y + hole.Height * k)));
-                Roll(was, 0);
-                return strip;
-            }
             // перебили на полпути — помним и прошлый путь
             var span = Rect.Union(from, to);
             if (Environment.TickCount64 - _went < 900) span.Union(_span);
@@ -228,15 +212,6 @@ namespace NIsland.Controls
             var px = new int[w * h];
             shot.CopyPixels(px, w * 4, 0);
             return new(px, w, h, (float)Math.Round(x), (float)Math.Round(y), clip);
-        }
-
-        /// <summary>Подвинуть ленту.</summary>
-        void Roll(double to, int ms)
-        {
-            if (Shift == null) return;
-            if (ms > 0) { Motion.To(Shift, TranslateTransform.XProperty, to, ms, Motion.Out); return; }
-            Shift.BeginAnimation(TranslateTransform.XProperty, null);
-            Shift.X = to;
         }
 
         static T Up<T>(DependencyObject d) where T : DependencyObject

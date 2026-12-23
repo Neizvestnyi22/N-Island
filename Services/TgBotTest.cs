@@ -84,6 +84,7 @@ namespace NIsland.Services
             };
 
             if (_part == 9) { await View(log, tg); return; }
+            if (_part == 8) { await Map(log, tg); return; }
 
             // 1. команды без аргументов и с безопасными аргументами
             var cmds = new List<(string, string)>
@@ -364,25 +365,12 @@ namespace NIsland.Services
             }
 
 
-            // защитник через бота: меню с управлением, карантин, неизвестная кнопка не запускает проверку, тревога — с кнопками
+            // безопасность через бота: меню с двумя проверками, старые кнопки антивируса ничего не запускают
             lock (Sent) Sent.Clear();
             var avm = await tg.TestCommand("defender", "");
-            if (avm?.Html == null || !JsonSerializer.Serialize(avm.Value.Keys).Contains("av2:rt") || !JsonSerializer.Serialize(avm.Value.Keys).Contains("av2:ql"))
-                Problems.Add("defender menu: no realtime / quarantine buttons");
-            await tg.TestCallback("av2:ql");
-            var stale = await tg.TestCallback("av2:zzz");
-            bool scanStarted;
-            lock (Sent) scanStarted = Sent.Any(x => Txt(x.Json).Contains("Быстрая проверка") || Txt(x.Json).Contains("1–3 мин"));
-            if (scanStarted) Problems.Add("defender: an unknown av2 button started a scan");
-            lock (Sent) Sent.Clear();
-            var fake = new Threat(Path.Combine(Path.GetTempPath(), "ni-test-not-a-file.exe"), 85, "Опасно", new List<string> { "test reason" }, "00ff", false);
-            if (!tg.ThreatAlert(fake)) Problems.Add("threat alert: not sent to Telegram");
-            await Task.Delay(1500);
-            string alertJson;
-            lock (Sent) alertJson = Sent.Where(x => x.Method is "sendMessage" or "sendRichMessage").Select(x => x.Json).LastOrDefault() ?? "";
-            if (!alertJson.Contains("av2:q:") || !alertJson.Contains("av2:ok:")) Problems.Add("threat alert: no quarantine / trust buttons");
-            var qr = await tg.TestCallback(System.Text.RegularExpressions.Regex.Match(alertJson, @"av2:q:[A-Za-z0-9_-]+").Value);
-            if (qr == null || !qr.Contains("уже нет")) Problems.Add("threat alert: quarantine of a missing file: " + Short(qr ?? "null"));
+            if (avm?.Html == null || JsonSerializer.Serialize(avm.Value.Keys) is var ak && (!ak.Contains("av2:audit") || !ak.Contains("av2:wd"))) Problems.Add("defender menu: no buttons");
+            foreach (var gone in new[] { "av2:zzz", "av2:scan", "av2:rt", "av2:q:x" }) await tg.TestCallback(gone);
+            lock (Sent) if (Sent.Any(x => Txt(x.Json).Contains("роверка"))) Problems.Add("defender: an old button started a scan");
             {
                 bool? onUi = null;
                 System.ComponentModel.PropertyChangedEventHandler hh = (_, e) => { if (e.PropertyName == nameof(Settings.MascotHat)) onUi = System.Windows.Application.Current.Dispatcher.CheckAccess(); };
@@ -403,7 +391,6 @@ namespace NIsland.Services
                 await Task.Delay(300);
                 log.AppendLine($"settings from a background thread: handler on UI = {onUi}");
             }
-            log.AppendLine($"defender: menu ok, stale='{Short(stale ?? "")}', alert ok, quarantine of a missing file → '{Short(qr ?? "")}'");
             // персонаж собирается под скин, аксессуар и эмоцию — самый тяжёлый вариант тоже должен влезать в 4 КБ
             foreach (var pSk in new[] { "blob", "cat", "ghost", "robot", "bunny" })
                 foreach (var ht in new[] { "auto", "none", "cap", "crown", "bow", "party", "santa", "headphones", "glasses", "flower" })

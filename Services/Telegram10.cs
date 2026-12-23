@@ -229,30 +229,8 @@ if(T){load(T.chatData||T.publicData);T.onEvent('chatDataChanged',function(){load
         static string WHash(string s) => Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(s ?? "")))[..8].ToLowerInvariant();
 
         internal Task TestInline(string json) { using var d = JsonDocument.Parse(json); var el = d.RootElement.Clone(); return Task.Run(() => HandleInline(el)); }
-        internal static void TestInlineMode(bool on) { _inlineOk = on; _inlineAt = DateTime.Now; }
 
         static bool? _inlineOk;
-        static DateTime _inlineAt;
-
-        /// <summary>Включён ли у бота инлайн-режим (getMe → supports_inline_queries); раз в 10 минут.</summary>
-        async Task<bool> InlineOk()
-        {
-            if (_inlineOk is bool b && (DateTime.Now - _inlineAt).TotalMinutes < 10) return b;
-            try
-            {
-                var me = await Call("getMe", new { });
-                _inlineOk = me.ValueKind == JsonValueKind.Object && me.TryGetProperty("supports_inline_queries", out var s) && s.ValueKind == JsonValueKind.True;
-            }
-            catch { _inlineOk = false; }
-            _inlineAt = DateTime.Now;
-            return _inlineOk.Value;
-        }
-
-        /// <summary>Только для чтения: у карточки в чужом чате нет кнопок управления (копирование остаётся).</summary>
-        static string ReadOnlyState(string st) =>
-            st.StartsWith("{\"k\":") ? "{\"ro\":1," + st[1..] : st;
-
-        static readonly string[] InlineFavorites = { "player", "viz", "weather", "sysmon", "clock", "pet", "calendar", "countdown", "ttt", "g2048", "dice", "calc", "battery", "network" };
 
         /// <summary>Инлайн-запрос «@бот w player» из выбора чата: только владелец получает виджеты, остальным — пусто.</summary>
         async Task HandleInline(JsonElement q)

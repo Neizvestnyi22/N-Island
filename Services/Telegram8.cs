@@ -373,18 +373,11 @@ document.querySelectorAll('button').forEach(function(x){x.className=x==b?'a':''}
                 {
                     var wd = WC<List<string[]>>("wd");
                     if (wd == null && AutoStart(kind)) Bg(kind, async () => { WCSet("wd", await Task.Run(DefenderRows)); return null; }, true);
-                    d = Card(kind, "🛡 Защита ПК");
-                    CRows(d).Add(new object[] { "k", T("Сканер N-Island"), (Store.Settings.AvRealtime ? "🟢 " : "⚪ ") + T(Store.Settings.AvRealtime ? "следит" : "выключен") });
-                    CRows(d).Add(new object[] { "k", T("Сигнатур в базе"), Antivirus.DbCount.ToString("N0") });
-                    int q = 0;
-                    try { q = Antivirus.Quarantined().Count; } catch { }
-                    CRows(d).Add(new object[] { "k", T("В карантине"), q.ToString() });
-                    if (WC<string>("avscan") is { } sc) CRows(d).Add(new object[] { "k", T("Быстрая проверка"), sc });
+                    d = Card(kind, "🛡 Защитник Windows");
                     if (WC<string>("wdscan") is { } wsc) CRows(d).Add(new object[] { "k", T("Проверка Защитником Windows"), wsc });
                     if (Busy(kind)) CRows(d).Add(new object[] { "t", wait });
                     foreach (var x in wd ?? new()) CRows(d).Add(new object[] { "k", x[0], x[1] });
-                    Btns(d, Bt("🔍 Быстрая проверка", "scan", "p"), Bt("🛡 Windows", "wd"));
-                    Btns(d, Bt(Store.Settings.AvRealtime ? "⏸ Защита" : "▶ Защита", "rt"), Bt("🔄 База", "db"), Bt("🗂 Карантин", "ql"), Bt("⟳", "ref"));
+                    Btns(d, Bt("🔍 Быстрая проверка", "wd", "p"), Bt("⟳", "ref"));
                     return d;
                 }
             }
@@ -498,15 +491,6 @@ document.querySelectorAll('button').forEach(function(x){x.className=x==b?'a':''}
                     return T(j == null ? "Уже выполнено" : "✖ Отменено");
                 }
                 case ("defender", "ref"): Bg("defender", async () => { WCSet("wd", await Task.Run(DefenderRows)); return null; }); return null;
-                case ("defender", "scan"):
-                    Bg("defender", async () =>
-                    {
-                        var th = await Antivirus.QuickScan((_, _, _) => { }, CancellationToken.None);
-                        WCSet("avscan", $"{DateTime.Now:HH:mm} · " + (th.Count == 0 ? "🟢 " + T("чисто") : "🔴 " + T("найдено: ") + th.Count));
-                        if (th.Count > 0) await ReportScan(th, "Быстрая проверка");   // находки — сообщением с кнопками «В карантин»
-                        return null;
-                    });
-                    return T("🔍 Проверка запущена");
                 case ("defender", "wd"):
                     Bg("defender", async () =>
                     {
@@ -515,9 +499,6 @@ document.querySelectorAll('button').forEach(function(x){x.className=x==b?'a':''}
                         return Cut(System.Net.WebUtility.HtmlDecode(Regex.Replace(txt, "<[^>]+>", "")), 120);
                     });
                     return T("🛡 Защитник Windows проверяет… (2–10 мин)");
-                case ("defender", "rt"): return await Av2("rt", 0);
-                case ("defender", "db"): Bg("defender", async () => await Antivirus.UpdateDb() ?? T("🔄 База обновлена: ") + Antivirus.DbCount.ToString("N0")); return null;
-                case ("defender", "ql"): return await Av2("ql", 0);
             }
             return null;
         }

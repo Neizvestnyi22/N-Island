@@ -25,8 +25,8 @@ namespace NIsland.Pages
             var t = new TextBlock
             {
                 Text = s,
-                FontSize = size,
-                FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+                FontSize = NIsland.Core.Looks.Px(size),
+                FontWeight = bold ? FontWeights.SemiBold : NIsland.Core.Looks.Body,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -97,9 +97,16 @@ namespace NIsland.Pages
         {
             var back = new Border { Background = Hex("#18FFFFFF"), CornerRadius = new CornerRadius(Core.Looks.ButtonRadius(height)), BorderBrush = Res("SoftRimBrush"), BorderThickness = new Thickness(1) };
             row.Margin = new Thickness(2);
-            var glide = new Controls.Glider(row, back, Core.Looks.ButtonRadius(height - 4));
+            var glide = new Controls.Glider(row, null, Core.Looks.ButtonRadius(height - 4)) { Margin = new Thickness(0) };
+            // не помещается — крутится колесом или мышью; подложка стоит на месте
+            var roll = new Controls.SideScroll(glide, Controls.Glider.Room) { Margin = new Thickness(-Controls.Glider.Room) };
             string same = height + "|" + string.Join("|", row.Children.OfType<RadioButton>().Select(r => r.Content as string));
-            void Place(bool slide) => glide.MoveTo(row.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true), slide);
+            void Place(bool slide)
+            {
+                var on = row.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true);
+                glide.MoveTo(on, slide);
+                roll.Reveal(on, slide);
+            }
             foreach (var rb in row.Children.OfType<RadioButton>())
             {
                 rb.Style = St("SegmentIn");
@@ -119,7 +126,8 @@ namespace NIsland.Pages
                 if (on != null && from != null && from != glide && key == same && Environment.TickCount64 - tick < 900) { _railMoved = default; glide.Continue(from, on); }
                 else Place(false);
             };
-            return new Border { Height = height, HorizontalAlignment = HorizontalAlignment.Left, Child = glide };
+            roll.SizeChanged += (_, __) => roll.Reveal(row.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true), false);
+            return new Border { Height = height, HorizontalAlignment = HorizontalAlignment.Left, Child = new Grid().Add(back, roll) };
         }
 
         /// <summary>Готовый переключатель из пар «ключ — подпись».</summary>
@@ -232,8 +240,8 @@ namespace NIsland.Pages
         static GridLength Len(string s)
         {
             if (s == "a" || s == "auto") return GridLength.Auto;
-            if (s.EndsWith("*")) return new GridLength(s == "*" ? 1 : double.Parse(s[..^1]), GridUnitType.Star);
-            return new GridLength(double.Parse(s));
+            if (s.EndsWith("*")) return new GridLength(s == "*" ? 1 : double.Parse(s[..^1], System.Globalization.CultureInfo.InvariantCulture), GridUnitType.Star);
+            return new GridLength(double.Parse(s, System.Globalization.CultureInfo.InvariantCulture));
         }
 
         public static StackPanel Row(params UIElement[] items)

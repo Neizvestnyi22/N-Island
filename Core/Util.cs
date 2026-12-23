@@ -68,12 +68,21 @@ namespace NIsland.Core
                 }
                 r /= wsum; g /= wsum; b /= wsum;
                 ToHsv(r, g, b, out var hh, out var ss, out var vv);
-                ss = Math.Clamp(ss * 1.25, 0.45, 0.95);
+                // чёрно-белая обложка остаётся серой, а не краснеет от случайного оттенка
+                ss = ss < 0.1 ? ss : Math.Clamp(ss * 1.25, 0.45, 0.95);
                 vv = Math.Clamp(vv * 1.2, 0.6, 0.95);
                 FromHsv(hh, ss, vv, out r, out g, out b);
                 return Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
             }
             catch { return Color.FromRgb(0x0A, 0x84, 0xFF); }
+        }
+
+        public static void Hsv(Color c, out double h, out double s, out double v) => ToHsv(c.R / 255.0, c.G / 255.0, c.B / 255.0, out h, out s, out v);
+
+        public static Color Hsv(double h, double s, double v)
+        {
+            FromHsv((h % 360 + 360) % 360, Math.Clamp(s, 0, 1), Math.Clamp(v, 0, 1), out var r, out var g, out var b);
+            return Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
         }
 
         static void ToHsv(double r, double g, double b, out double h, out double s, out double v)

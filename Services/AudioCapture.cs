@@ -27,14 +27,14 @@ namespace NIsland.Services
         // ------------------------------------------------------------------
 
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IMMDeviceEnumerator
+        internal interface IMMDeviceEnumerator
         {
             int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
             int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
         }
 
         [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IMMDevice
+        internal interface IMMDevice
         {
             int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
             int OpenPropertyStore(int access, out IntPtr store);
@@ -42,7 +42,7 @@ namespace NIsland.Services
         }
 
         [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IAudioClient
+        internal interface IAudioClient
         {
             int Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
             int GetBufferSize(out uint frames);
@@ -59,7 +59,7 @@ namespace NIsland.Services
         }
 
         [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IAudioCaptureClient
+        internal interface IAudioCaptureClient
         {
             int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong devicePosition, out ulong qpcPosition);
             int ReleaseBuffer(uint frames);
@@ -103,6 +103,8 @@ namespace NIsland.Services
         public bool Running { get; private set; }
         /// <summary>Почему не работает (нет устройства вывода и т. п.) — для подсказки в интерфейсе.</summary>
         public string Error { get; private set; }
+        /// <summary>Придуманная музыка вместо звука компьютера — только для снимков страниц.</summary>
+        public bool Demo { get; set; }
         public int SampleRate => _rate;
 
         AudioCapture()
@@ -154,6 +156,14 @@ namespace NIsland.Services
         /// <summary>Снимок для отрисовки. Любой массив может быть null.</summary>
         public int Read(float[] bands, float[] peaks, float[] wave)
         {
+            if (Demo)
+            {
+                double t = Mono.Elapsed.TotalSeconds;
+                Controls.Visualizer.DemoSound(t, bands, peaks, wave, out float level, out float since);
+                (Level, Running, Bpm, _lastBeat) = (level, true, 120, t - since);
+                Beats = (int)(t * 2);
+                return Frame = (int)(t * 60);
+            }
             lock (_gate)
             {
                 if (bands != null) Array.Copy(_bands, bands, Math.Min(bands.Length, BandCount));
@@ -308,6 +318,7 @@ namespace NIsland.Services
 
         unsafe void Push(IntPtr data, int frames, int ch, int block, int bits, bool isFloat)
         {
+            _fresh += frames;
             if (Rust.Samples(data, frames, ch, block, bits, isFloat, _ring, ref _ringPos)) return;
             byte* p = (byte*)data;
             for (int f = 0; f < frames; f++)
@@ -328,6 +339,7 @@ namespace NIsland.Services
         void PushSilence(int frames)
         {
             frames = Math.Min(frames, N);
+            _fresh += frames;
             for (int i = 0; i < frames; i++) PushOne(0);
         }
 
@@ -354,7 +366,7 @@ namespace NIsland.Services
             // волна: последние 1024 отсчёта через один
             lock (_gate)
             {
-                for (int i = 0; i < WaveCount; i++) _wave[i] = _ring[start + N - WaveCount * 2 + i * 2];
+                Follow(start);
                 for (int b = 0; b < BandCount; b++)
                 {
                     float v = _raw[b], cur = _bands[b];
@@ -366,6 +378,29 @@ namespace NIsland.Services
                 Frame++;
             }
             DetectBeat(now);
+            Listen(now, level);
+        }
+
+        /// <summary>
+        /// Волна «стоит на месте»: из последних отсчётов берём кусок, больше всего похожий на показанный только что.
+        /// Без этого каждый кадр начинался со случайной точки и линия дёргалась, даже когда звучит одна нота.
+        /// </summary>
+        void Follow(int start)
+        {
+            int span = WaveCount * 2, room = Math.Min(N - span, 1200), last = start + N - span, best = 0;
+            float top = float.MinValue;
+            for (int back = 0; back <= room; back += 3)
+            {
+                float sum = 0;
+                for (int i = 0; i < WaveCount; i += 4) sum += _wave[i] * _ring[last - back + i * 2];
+                if (sum > top) (top, best) = (sum, back);
+            }
+            for (int i = 0; i < WaveCount; i++)
+            {
+                int at = last - best + i * 2;
+                float v = (_ring[at] * 2 + _ring[Math.Max(0, at - 2)] + _ring[Math.Min(_ring.Length - 1, at + 2)]) / 4;
+                _wave[i] += (v - _wave[i]) * 0.55f;
+            }
         }
 
         /// <summary>Спектр на C# — когда ядра на Rust нет. Возвращает энергию второй половины окна.</summary>
@@ -419,6 +454,37 @@ namespace NIsland.Services
                 return $"spectrum      C# {tc,8:0.0} us   Rust {tr,8:0.0} us   x{tc / tr:0.0}   diff {Math.Max(worst, Math.Abs(ea - eb) / Math.Max(1, ea)):0.00000}{(worst > 0.01 || a._ringPos != b._ringPos ? "  PROBLEM" : "")}";
             }
             finally { h.Free(); Rust.Off = false; }
+        }
+
+        // ---------------- слух: момент песни, вид музыки, тональность ----------------
+
+        Rust.Ear _ear;
+        Rust.Heard _heard = new() { Section = 1, Style = 1, Energy = 0.5f, Key = -1 };
+        int _fresh;            // сколько новых отсчётов в кольце с прошлого раза
+        double _earAt;
+        volatile bool _newSong;
+        /// <summary>Подсказки со стороны: 1 — сейчас припев, 0 — точно нет, −1 — неизвестно; вид музыки или −1.</summary>
+        public volatile int Hint = -1, Genre = -1;
+        /// <summary>Что слышно прямо сейчас.</summary>
+        public Rust.Heard Heard { get { lock (_gate) return _heard; } }
+        /// <summary>Начался другой момент песни: был, стал. Приходит из потока захвата.</summary>
+        public event Action<int, int> PartChanged;
+        public void NewSong() { _newSong = true; Hint = Genre = -1; }
+
+        void Listen(double now, float level)
+        {
+            if (!Rust.On) return;
+            _ear ??= new Rust.Ear();
+            if (_newSong) { _newSong = false; _ear.Reset(); _intervals.Clear(); }
+            int n = Math.Min(_fresh, N);
+            _fresh = 0;
+            _ear.Push(_ring, _ringPos + N - n, n, _rate);
+            double dt = now - _earAt;
+            _earAt = now;
+            if (!_ear.Hear(_raw, level, (float)Bpm, (float)Math.Clamp(dt, 0.001, 0.25), Hint, Genre, out var h)) return;
+            int was;
+            lock (_gate) { was = _heard.Section; _heard = h; }
+            if (was != h.Section) PartChanged?.Invoke(was, h.Section);
         }
 
         void DetectBeat(double now)

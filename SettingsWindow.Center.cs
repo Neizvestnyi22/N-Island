@@ -32,7 +32,7 @@ namespace NIsland
         List<Section> CenterSections() => new()
         {
             new("overview", "Обзор", "", "#0A84FF", Overview),
-            new("av", "Защитник N-Island", "", "#FF453A", AvSec),
+            new("safe", "Безопасность Windows", "", "#FF453A", SafeSec),
             new("health", "Здоровье ПК", "", "#30D158", HealthSec),
             new("clean", "Глубокая очистка", "", "#30D158", CleanSec),
             new("privacy", "Защита от слежки", "", "#5E5CE6", PrivacySec),
@@ -200,7 +200,7 @@ namespace NIsland
                 else head.ToolTip = explain + (effect != null ? "\n\nЧто изменится: " + effect : "");
             }
             if (full && !string.IsNullOrEmpty(effect))
-                text.Children.Add(new TextBlock { Text = "Что изменится: " + effect, FontSize = 11.5, Foreground = UI.Hex("#C09FD0FF"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+                text.Children.Add(new TextBlock { Text = "Что изменится: " + effect, FontSize = 12, Foreground = UI.Hex("#C9C9CE"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             if (extra != null) text.Children.Add(extra);
             var g = UI.Grid("*,a").M(14, 10, 14, 10).Add(text);
             if (control is FrameworkElement fe)
@@ -274,8 +274,25 @@ namespace NIsland
             bool cur;
             try { cur = get(); } catch { cur = false; }
             var c = new CheckBox { Style = UI.St("Switch"), IsChecked = cur };
-            c.Checked += (_, __) => { try { set(true); } catch { } };
-            c.Unchecked += (_, __) => { try { set(false); } catch { } };
+            bool busy = false;
+            async void Turn(bool on)
+            {
+                if (busy) return;
+                string why = null;
+                try { set(on); } catch (Exception e) { why = Integrations.Reason(e); Log.Info("toggle: " + e.Message); }
+                if (SelfTest.Dry) return;
+                // Windows могла не принять изменение (политика, права) — переключатель должен показывать правду
+                await Task.Delay(700);
+                bool real;
+                try { real = get(); } catch { return; }
+                if (c.IsChecked == real) return;
+                busy = true;
+                c.IsChecked = real;
+                busy = false;
+                App.Island?.Toast("\uE7BA", I18n.T("Windows не приняла изменение"), why == null ? null : I18n.T(why));
+            }
+            c.Checked += (_, __) => Turn(true);
+            c.Unchecked += (_, __) => Turn(false);
             return c;
         }
 
@@ -687,31 +704,8 @@ namespace NIsland
                 Item("Анимации окон", "Выключи на слабом ноутбуке — окна будут открываться мгновенно.", Safety.Safe,
                      SysToggle(Tweaks.Theme[5].Get, Tweaks.Theme[5].Set), "Окна перестанут плавно сворачиваться.")).ToArray()));
 
-            // процессы
-            var procs = new StackPanel();
-            void Fill()
-            {
-                procs.Children.Clear();
-                foreach (var p in Maint.TopProcesses(10))
-                {
-                    var pp = p;
-                    var kill = UI.Pill("Закрыть", () =>
-                    {
-                        if (!Confirm($"Закрыть «{pp.Name}»? Несохранённые данные в этой программе пропадут.")) return;
-                        int n = Maint.Kill(pp.Name);
-                        status.Text = n > 0 ? $"Закрыто: {pp.Name}" : "Не получилось — программа защищена или системная";
-                        Fill();
-                    });
-                    procs.Children.Add(UI.Grid("*,a,a").M(14, 6, 14, 6).Add(
-                        UI.Text(pp.Count > 1 ? $"{pp.Name} ×{pp.Count}" : pp.Name, 13),
-                        UI.Text(Maint.Size(pp.Bytes), 12.5, true, UI.Dim).M(12, 0, 12, 0).At(0, 1), kill.At(0, 2)));
-                }
-            }
-            Fill();
-            procs.Live(TimeSpan.FromSeconds(5), () => { Fill(); return Task.CompletedTask; });   // список памяти обновляется сам
-            page.Children.Add(Group("Кто занимает память", procs));
-            page.Children.Add(Buttons(Act("Обновить список", () => { Fill(); return Task.FromResult<string>(null); }),
-                                      Act("Освободить память", async () => "Освобождено " + Maint.Size(await Maint.OptimizeRam()), status)));
+            page.Children.Add(Group("Кто нагружает компьютер", Loads(status)));
+            page.Children.Add(Buttons(Act("Освободить память", async () => "Освобождено " + Maint.Size(await Maint.OptimizeRam()), status, false, "Windows выгрузит из памяти то, чем программы сейчас не пользуются")));
             page.Children.Add(Group("Сторож «прожорливых» программ",
                 Item("Предупреждать о зависших программах", "Если программа полторы минуты подряд грузит процессор — чёлка подскажет, кто виноват.", Safety.Safe,
                      Toggle(nameof(Settings.HungryWatch))),
@@ -763,16 +757,22 @@ namespace NIsland
                 Item("От зарядки", null, null, Seg(nameof(Settings.PlanOnAc), ("", "Авто"), ("perf", "Производ."), ("balanced", "Баланс"), ("saver", "Экономия"))),
                 Item("От батареи", null, null, Seg(nameof(Settings.PlanOnDc), ("", "Авто"), ("saver", "Экономия"), ("balanced", "Баланс"), ("perf", "Производ.")))));
 
-            UIElement Times(string what, bool battery) => UI.Row(new[] { (1, "1 мин"), (5, "5"), (10, "10"), (15, "15"), (30, "30"), (0, "никогда") }
-                .Select(x => (UIElement)UI.Pill(x.Item2, () => { Tweaks.SetTimeout(what, battery, x.Item1); status.Text = "Сохранено ✓"; }).M(0, 0, 4, 0)).ToArray());
+            // сверху видно, что стоит сейчас; своё число из параметров Windows показываем отдельной кнопкой
+            UIElement Times(string what, bool battery)
+            {
+                var opts = new List<(int Key, string Name)> { (1, "1 мин"), (5, "5"), (10, "10"), (15, "15"), (30, "30"), (0, "никогда") };
+                if (Tweaks.Timeout(what, battery) is not int now) now = -1;
+                else if (opts.All(o => o.Key != now)) opts.Insert(opts.FindIndex(o => o.Key > now || o.Key == 0), (now, now.ToString()));
+                return SegOf(opts, now, m => _ = Task.Run(() => Tweaks.SetTimeout(what, battery, m)), what + battery + GetHashCode());
+            }
+            int lid = Tweaks.LidAction(true) is int dc && dc == Tweaks.LidAction(false) ? dc : -1;
             page.Children.Add(Group("Экран и сон (минуты)",
                 Item("Экран гаснет — от батареи", null, null, Times("monitor", true)),
                 Item("Экран гаснет — от сети", null, null, Times("monitor", false)),
                 Item("Сон — от батареи", null, null, Times("standby", true)),
                 Item("Сон — от сети", null, null, Times("standby", false)),
                 Item("Когда закрываю крышку", "Для режима от батареи и от сети сразу", null,
-                     UI.Row(new[] { (0, "Ничего"), (1, "Сон"), (2, "Гибернация"), (3, "Выключить") }
-                        .Select(x => (UIElement)UI.Pill(x.Item2, () => { Tweaks.SetLidAction(x.Item1); status.Text = "Крышка: " + x.Item2.ToLower() + " ✓"; }).M(0, 0, 4, 0)).ToArray())),
+                     SegOf(new[] { (0, "Ничего"), (1, "Сон"), (2, "Гибернация"), (3, "Выключить") }, lid, a => _ = Task.Run(() => Tweaks.SetLidAction(a)), "lid" + GetHashCode())),
                 Item("Не давать уснуть", "Экран не гаснет и ноутбук не засыпает, пока включено — для загрузок и презентаций.", Safety.Safe,
                      SysToggle(() => sys.KeepAwake, v => sys.KeepAwake = v))));
             page.Children.Add(status);
@@ -809,95 +809,55 @@ namespace NIsland
         {
             var page = new StackPanel();
             var status = Status();
-            page.Children.Add(Group("Диски", Maint.Disks().Select(d =>
+            var disks = new StackPanel();
+            disks.Children.Add(Loading());
+            page.Children.Add(Group("Диски", disks));
+            // сетевой или спящий диск отвечает не сразу — окно его ждать не должно
+            Fill(Task.Run(Maint.Disks), list =>
             {
-                double used = 1 - (double)d.Free / Math.Max(1, d.Total);
-                return Item($"{d.Name} {d.Label}".Trim(), $"Свободно {Maint.Size(d.Free)} из {Maint.Size(d.Total)}", null,
-                    UI.Text($"{used * 100:0}%", 13, true), null, false, Bar(used, used > 0.9 ? "#FF453A" : used > 0.8 ? "#FF9F0A" : "#0A84FF"));
-            }).ToArray()));
+                disks.Children.Clear();
+                foreach (var d in list)
+                {
+                    double used = 1 - (double)d.Free / Math.Max(1, d.Total);
+                    disks.Children.Add(Item($"{d.Name} {d.Label}".Trim(), $"Свободно {Maint.Size(d.Free)} из {Maint.Size(d.Total)}", null,
+                        UI.Text($"{used * 100:0}%", 13, true), null, false, Bar(used, used > 0.9 ? "#FF453A" : used > 0.8 ? "#FF9F0A" : "#D8FFFFFF")));
+                }
+            }, disks);
+            page.Children.Add(Group("Карта места", DiskMap()));
+            page.Children.Add(Note("Программа только показывает. Файл уходит в корзину только по твоей кнопке, и его можно вернуть. У файлов Windows и программ такой кнопки нет."));
+
+            var old = new StackPanel();
+            page.Children.Add(Group("Старые загрузки", Item("Лежат в «Загрузках» дольше трёх месяцев", "Их не открывали и не меняли всё это время.", null, Act("Найти", async () =>
+            {
+                var list = await Cleaner.OldDownloads();
+                old.Children.Clear();
+                if (list.Count == 0) { old.Children.Add(Loading("Старых загрузок нет ✓")); return null; }
+                foreach (var f in list)
+                {
+                    Border row = null;
+                    var path = f.FullName;
+                    row = MapRow("\uE8A5", f.Name, f.LastWriteTime.ToString("d MMM yyyy", Fmt.Ru), f.Length, 0, Math.Max(1, list[0].Length), null,
+                        UI.IconBtn("\uE838", () => Tweaks.ShowInFolder(path), 12, 28, "Показать в папке"),
+                        UI.IconBtn("\uE74D", () =>
+                        {
+                            var why = Trash.Send(path);
+                            status.Text = why == null ? I18n.T("В корзине") + ": " + f.Name : I18n.T(why);
+                            if (why == null) row.Visibility = Visibility.Collapsed;
+                        }, 12, 28, "В корзину"));
+                    old.Children.Add(row);
+                }
+                return $"Найдено: {list.Count}, {Maint.Size(list.Sum(f => f.Length))}";
+            }, status)), old));
+            page.Children.Add(status);
+
             var health = new StackPanel();
             health.Children.Add(Loading("Проверяю здоровье дисков…"));
             page.Children.Add(Group("Здоровье дисков (SMART)", health));
-            _ = Maint.DiskHealth().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Maint.DiskHealth(), list =>
             {
                 health.Children.Clear();
-                foreach (var h in t.Result.DefaultIfEmpty("Нет данных — Windows не сообщает состояние этих дисков"))
-                    health.Children.Add(Loading(h));
-            }));
-
-            page.Children.Add(Note("Ниже — твои личные файлы. Мы только находим кандидатов; удаляешь ты сам, и всё уходит в корзину, откуда можно вернуть.").M(4, 0, 4, 10));
-            page.Children.Add(status);
-            var results = new StackPanel();
-
-            UIElement FileRow(FileInfo f, Action after, string extra = null)
-            {
-                var path = f.FullName;
-                return UI.Grid("*,a,a,a").M(14, 6, 14, 6).Add(
-                    UI.Col(UI.Text(f.Name, 13), UI.Text(extra ?? System.IO.Path.GetDirectoryName(path), 11, false, UI.Dim)),
-                    UI.Text(Maint.Size(f.Length), 12.5, true, UI.Dim).M(10, 0, 10, 0).At(0, 1),
-                    UI.IconBtn("", () => Tweaks.ShowInFolder(path), 12, 28, "Показать в папке").At(0, 2),
-                    UI.IconBtn("", () =>
-                    {
-                        if (Tweaks.ToRecycleBin(path)) { status.Text = "В корзине: " + f.Name; after(); }
-                        else status.Text = "Файл занят другой программой";
-                    }, 12, 28, "В корзину").At(0, 3));
-            }
-
-            void ShowList(string title, List<FileInfo> files, string empty)
-            {
-                results.Children.Clear();
-                if (files.Count == 0) { results.Children.Add(Group(title, Loading(empty))); return; }
-                var rows = new List<UIElement>();
-                foreach (var f in files)
-                {
-                    UIElement row = null;
-                    row = FileRow(f, () => row.Visibility = Visibility.Collapsed);
-                    rows.Add(row);
-                }
-                results.Children.Add(Group($"{title} · {files.Count} шт., {Maint.Size(files.Sum(f => f.Length))}", rows.ToArray()));
-            }
-
-            page.Children.Add(Buttons(
-                Act("Большие файлы", async () => { ShowList("Большие файлы", await Tweaks.LargeFiles(), "Файлов больше 200 МБ нет"); return null; }, status, false,
-                    "Файлы от 200 МБ в Загрузках, на Рабочем столе, в Документах, Видео, Музыке и Изображениях"),
-                Act("Старые загрузки", async () => { ShowList("В «Загрузках» дольше 3 месяцев", await Cleaner.OldDownloads(), "Старых загрузок нет ✓"); return null; }, status),
-                Act("Дубликаты", async () =>
-                {
-                    var groups = await Cleaner.Duplicates();
-                    results.Children.Clear();
-                    if (groups.Count == 0) { results.Children.Add(Group("Дубликаты", Loading("Одинаковых файлов не найдено ✓"))); return null; }
-                    var rows = new List<UIElement>();
-                    foreach (var g in groups)
-                    {
-                        rows.Add(new TextBlock { Text = $"Оставим: {g[0].FullName}", FontSize = 11.5, Foreground = UI.Hex("#30D158"), Margin = new Thickness(14, 8, 14, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-                        foreach (var copy in g.Skip(1))
-                        {
-                            UIElement row = null;
-                            row = FileRow(copy, () => row.Visibility = Visibility.Collapsed, "копия · " + System.IO.Path.GetDirectoryName(copy.FullName));
-                            rows.Add(row);
-                        }
-                    }
-                    long waste = groups.Sum(g => g[0].Length * (g.Count - 1));
-                    results.Children.Add(Group($"Дубликаты · можно освободить {Maint.Size(waste)}", rows.ToArray()));
-                    return "Самый старый файл в группе оставляем, копии можно отправить в корзину";
-                }, status, false, "Одинаковые по содержимому файлы от 512 КБ в личных папках"),
-                Act("Пустые папки", async () =>
-                {
-                    var dirs = await Cleaner.EmptyFolders();
-                    results.Children.Clear();
-                    if (dirs.Count == 0) { results.Children.Add(Group("Пустые папки", Loading("Пустых папок нет ✓"))); return null; }
-                    var rows = dirs.Take(50).Select(d => (UIElement)UI.Text(d, 12, false, UI.Dim).M(14, 4, 14, 4)).ToList();
-                    rows.Add(Item("Удалить все пустые", "Удаляются только папки, в которых точно ничего нет", Safety.Safe, Act("Удалить", () =>
-                    {
-                        int n = 0;
-                        foreach (var d in dirs) try { if (!Directory.EnumerateFileSystemEntries(d).Any()) { Directory.Delete(d); n++; } } catch { }
-                        results.Children.Clear();
-                        return Task.FromResult($"Удалено пустых папок: {n}");
-                    }, status)));
-                    results.Children.Add(Group($"Пустые папки · {dirs.Count}", rows.ToArray()));
-                    return null;
-                }, status)));
-            page.Children.Add(results);
+                foreach (var h in list.DefaultIfEmpty("Нет данных — Windows не сообщает состояние этих дисков")) health.Children.Add(Loading(h));
+            }, health);
             return page;
         }
 
@@ -910,7 +870,7 @@ namespace NIsland
             var page = new StackPanel();
             var status = Status();
             var wifi = UI.Text("…", 13, true);
-            _ = Maint.WifiInfo().ContinueWith(t => Dispatcher.Invoke(() => wifi.Text = t.Result));
+            Fill(Maint.WifiInfo(), r => wifi.Text = r);
             var speed = UI.Text("", 12.5, false, UI.Dim);
             page.Children.Add(Group("Подключение",
                 Item("Wi-Fi", null, null, wifi),
@@ -919,7 +879,13 @@ namespace NIsland
                 Item("Внешний IP и провайдер", null, null, Act("Узнать", ApiTools.PublicIp, status))));
             page.Children.Add(status);
 
-            var dnsNow = UI.Text(Laptop.CurrentDns(), 12.5, false, UI.Dim);
+            var dnsNow = UI.Text("…", 12.5, false, UI.Dim);
+            var dnsCards = new List<(string Name, Border Card)>();
+            void DnsNow(string r)
+            {
+                dnsNow.Text = r;
+                foreach (var (name, card) in dnsCards) card.BorderBrush = UI.Hex(r.StartsWith(name, StringComparison.Ordinal) ? "#B0FFFFFF" : "#10FFFFFF");
+            }
             var dnsGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(10, 4, 10, 10) };
             foreach (var p in Laptop.DnsPresets)
             {
@@ -935,42 +901,25 @@ namespace NIsland
                     status.Text = $"Ставлю DNS «{pp.Name}» — подтверди запрос Windows";
                     int code = await Laptop.SetDns(pp);
                     status.Text = code < 0 ? "Не дано разрешение администратора" : $"DNS «{pp.Name}» включён ✓";
-                    dnsNow.Text = Laptop.CurrentDns();
+                    DnsNow(await Task.Run(Laptop.CurrentDns));
                 };
+                dnsCards.Add((p.Name, card));
                 dnsGrid.Children.Add(card);
             }
+            Fill(Task.Run(Laptop.CurrentDns), DnsNow);
             page.Children.Add(Group("DNS — «адресная книга» интернета",
                 Item("Сейчас", "DNS превращает названия сайтов в адреса. Другой DNS может ускорить открытие сайтов, вырезать рекламу или защитить от мошенников.",
                      Safety.Safe, dnsNow, "Меняется только для текущего подключения. Вернуть — карточка «Автоматически».", true),
                 dnsGrid));
 
-            var conns = new StackPanel();
-            async Task<string> LoadConns()
-            {
-                conns.Children.Clear();
-                conns.Children.Add(Loading());
-                var list = await Laptop.Connections();
-                conns.Children.Clear();
-                foreach (var c in list.Take(15))
-                    conns.Children.Add(UI.Grid("*,a").M(14, 6, 14, 6).Add(
-                        UI.Col(UI.Text(c.Process, 13, true), UI.Text(c.Sample, 11, false, UI.Dim)),
-                        UI.Text(c.Connections + " соед.", 12.5, false, UI.Dim).At(0, 1)));
-                if (list.Count == 0) conns.Children.Add(Loading("Нет активных соединений"));
-                return null;
-            }
-            page.Children.Add(Group("Кто сейчас пользуется интернетом",
-                Item("Программы с открытыми соединениями", "Помогает найти программу, которая тайком качает или отправляет данные.", Safety.Safe,
-                     Act("Обновить", LoadConns)),
-                conns));
-            _ = LoadConns();
-            conns.Live(TimeSpan.FromSeconds(10), LoadConns);   // список программ с соединениями обновляется сам
+            page.Children.Add(Group("Кто сейчас пользуется интернетом", OnlineApps(status)));
 
             var nets = new StackPanel();
             nets.Children.Add(Loading());
-            _ = Tweaks.WifiProfiles().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Tweaks.WifiProfiles(), list =>
             {
                 nets.Children.Clear();
-                foreach (var name in t.Result.Take(30))
+                foreach (var name in list.Take(60))
                 {
                     var n = name;
                     var pass = UI.Text("", 12.5, true);
@@ -982,8 +931,8 @@ namespace NIsland
                             if (p != null) ClipboardService.I.CopyBack(p);
                         }, false, "Показать и скопировать пароль").At(0, 2)));
                 }
-                if (t.Result.Count == 0) nets.Children.Add(Loading("Сохранённых сетей нет"));
-            }));
+                if (list.Count == 0) nets.Children.Add(Loading("Сохранённых сетей нет"));
+            }, nets);
             page.Children.Add(Group("Сохранённые сети Wi-Fi", nets));
             page.Children.Add(Note("Пароль показывается только от сетей, к которым этот ноутбук уже подключался, и сразу копируется в буфер."));
             return page;
@@ -997,48 +946,66 @@ namespace NIsland
         {
             var page = new StackPanel();
             var status = Status();
-            var rows = new List<UIElement>();
-            foreach (var s in Maint.Startup())
+            var starts = new StackPanel();
+            starts.Children.Add(Loading());
+            page.Children.Add(Group("Автозагрузка — советник", starts));
+            Fill(Task.Run(() => Maint.Startup().Select(x => (Item: x, Advice: Laptop.Advise(x))).ToList()), all =>
             {
-                var item = s;
-                var adv = Laptop.Advise(s);
-                UIElement control = s.CanToggle
-                    ? SysToggle(() => item.Enabled, v => { Maint.SetStartup(item, v); status.Text = (v ? "Включено: " : "Отключено: ") + item.Name; })
-                    : UI.Pill("Диспетчер", () => SystemService.Run("taskmgr.exe"), false, "Программа для всех пользователей — переключается в Диспетчере задач");
-                rows.Add(Item(s.Name, adv.Why, adv.Level, control, null, false, null, adv.Verdict, adv.Level == Safety.NotRecommended ? "#64D2FF" : null));
-            }
-            page.Children.Add(Group("Автозагрузка — советник", rows.ToArray()));
+                starts.Children.Clear();
+                if (all.Count == 0) starts.Children.Add(Loading("Вместе с Windows ничего лишнего не запускается ✓"));
+                // сверху — то, что советуем отключить
+                foreach (var (s, adv) in all.OrderByDescending(x => x.Item.Enabled).ThenByDescending(x => x.Advice.Level))
+                {
+                    var item = s;
+                    UIElement control = s.CanToggle
+                        ? SysToggle(() => Maint.Startup().FirstOrDefault(x => x.Name == item.Name && x.Source == item.Source)?.Enabled ?? item.Enabled, v => { Maint.SetStartup(item, v); status.Text = (v ? "Включено: " : "Отключено: ") + item.Name; })
+                        : UI.Pill("Диспетчер", () => SystemService.Run("taskmgr.exe"), false, "Программа для всех пользователей — переключается в Диспетчере задач");
+                    starts.Children.Add(Item(System.Text.RegularExpressions.Regex.Replace(s.Name, "_[0-9A-Fa-f]{16,}$", ""), adv.Why, adv.Level, control, null, false, null, adv.Verdict, adv.Level == Safety.NotRecommended ? "#64D2FF" : null));
+                }
+            }, starts);
             page.Children.Add(status);
             page.Children.Add(Note("Отключение не удаляет программу — она просто не запускается вместе с Windows. Включить обратно можно здесь же."));
 
             var list = new StackPanel();
             var search = UI.Box("Найти программу", 260);
             List<InstalledApp> all = null;
+            string sort = "size";
+            int show = 40;
+            var kinds = new Border { HorizontalAlignment = HorizontalAlignment.Left };
+            void Sort(string key)
+            {
+                sort = key;
+                kinds.Child = UI.Tabs(new[] { ("size", "Большие"), ("date", "Новые"), ("name", "По имени") }, key, k => { Sort(k); Render(); }, 30, 12);
+            }
             void Render()
             {
                 list.Children.Clear();
                 if (all == null) { list.Children.Add(Loading()); return; }
                 var q = search.Text.Trim();
-                var shown = all.Where(a => q.Length == 0 || a.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || (a.Publisher ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
-                               .OrderByDescending(a => q.Length == 0 ? a.SizeKb : 0).Take(40);
-                foreach (var a in shown)
+                var found = all.Where(a => q.Length == 0 || a.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || (a.Publisher ?? "").Contains(q, StringComparison.OrdinalIgnoreCase));
+                var shown = (sort switch { "name" => found.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase), "date" => found.OrderByDescending(a => a.Installed ?? DateTime.MinValue), _ => found.OrderByDescending(a => a.SizeKb) }).ToList();
+                if (shown.Count == 0) list.Children.Add(Loading("Ничего не нашлось"));
+                long max = Math.Max(1, shown.Count > 0 ? shown.Max(a => a.SizeKb) : 1);
+                foreach (var a in shown.Take(show))
                 {
                     var app = a;
-                    list.Children.Add(UI.Grid("*,a,a").M(14, 6, 14, 6).Add(
-                        UI.Col(UI.Text(a.Name, 13), UI.Text(string.Join(" · ", new[] { a.Publisher, a.Version }.Where(x => !string.IsNullOrEmpty(x))), 11, false, UI.Dim)),
-                        UI.Text(a.SizeKb > 0 ? Maint.Size(a.SizeKb * 1024) : "", 12.5, false, UI.Dim).M(10, 0, 10, 0).At(0, 1),
-                        UI.Pill("Удалить", () =>
-                        {
-                            if (Confirm($"Запустить удаление «{app.Name}»? Откроется официальный деинсталлятор программы — дальше следуй его шагам."))
-                                Tweaks.Uninstall(app);
-                        }).At(0, 2)));
+                    var note = string.Join(" · ", new[] { a.Publisher, a.Version, a.Installed?.ToString("d MMM yyyy", Fmt.Ru) }.Where(x => !string.IsNullOrEmpty(x)));
+                    list.Children.Add(MapRow("\uE71D", a.Name, note, a.SizeKb > 0 ? a.SizeKb * 1024 : -1, 0, sort == "size" && a.SizeKb > 0 ? max * 1024 : 0, null, UI.Pill("Удалить", () =>
+                    {
+                        if (Confirm($"Запустить удаление «{app.Name}»? Откроется официальный деинсталлятор программы — дальше следуй его шагам."))
+                            Tweaks.Uninstall(app);
+                    }).Small()));
                 }
+                if (shown.Count > show) list.Children.Add(new Border { Margin = new Thickness(14, 8, 14, 12), HorizontalAlignment = HorizontalAlignment.Left, Child = UI.Pill($"{I18n.T("Показать ещё")}: {shown.Count - show}", () => { show += 100; Render(); }) });
             }
-            search.TextChanged += (_, __) => Render();
+            search.TextChanged += (_, __) => { show = 40; Render(); };
+            Sort(sort);
             Render();
-            _ = Tweaks.InstalledApps().ContinueWith(t => Dispatcher.Invoke(() => { if (t.IsFaulted) Log.Error(t.Exception); all = t.IsFaulted ? new() : t.Result; Render(); }));
+            async Task Load() { all = await Tweaks.InstalledApps(); Render(); }
+            Fill(Task.Run(Tweaks.InstalledApps), r => { all = r; Render(); }, list);
             page.Children.Add(Group("Установленные программы",
-                Item("Поиск", "Самые большие — сверху. Удаление идёт через родной деинсталлятор программы, как в параметрах Windows.", null, search),
+                Item("Поиск", "Удаление идёт через родной деинсталлятор программы, как в параметрах Windows.", null, search),
+                Item("Порядок", null, null, UI.Row(kinds, UI.IconBtn("\uE72C", () => _ = Load(), 13, 30, "Обновить список").M(8, 0, 0, 0))),
                 list));
             return page;
         }
@@ -1140,15 +1107,15 @@ namespace NIsland
                 ClipboardService.I.CopyBack(string.Join("\n", data.Select(d => $"{d.Name}: {d.Value}")));
                 App.Island?.Toast("", "Паспорт скопирован", null);
             }), UI.Pill("Отчёт о батарее", () => _ = Tweaks.OpenBatteryReport())));
-            _ = Laptop.Passport().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Laptop.Passport(), list =>
             {
-                data = t.Result.Select(d => (I18n.T(d.Name), I18n.T(d.Value ?? ""))).ToList();
+                data = list.Select(d => (I18n.T(d.Name), I18n.T(d.Value ?? ""))).ToList();
                 rows.Children.Clear();
                 foreach (var (name, value) in data)
                     rows.Children.Add(UI.Grid("170,*").M(14, 7, 14, 7).Add(UI.Text(name, 12.5, false, UI.Dim),
                         new TextBox { Text = value, IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Brushes.White,
                                       FontSize = 13, TextWrapping = TextWrapping.Wrap, Template = Ago.PlainBox() }.At(0, 1)));
-            }));
+            }, rows);
             var tools = new WrapPanel { Margin = new Thickness(10, 8, 10, 8) };
             foreach (var (name, glyph, target) in Maint.WinTools)
             {

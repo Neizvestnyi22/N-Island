@@ -16,11 +16,13 @@ namespace NIsland.Services
         {
             const int S = 96, N = 8;
             var only = System.Environment.GetEnvironmentVariable("NI_SKINS")?.Split(',');
-            var rows = new List<(string Skin, string Act)>();
+            var rows = new List<(string Skin, string Act, int Style, int Part)>();
+            // NI_SKINS=dance — только танцы: каждый вид музыки в каждый момент песни
+            bool dances = only is { Length: 1 } && only[0] == "dance";
             foreach (var (skin, _) in Mascot.Skins.Where(s => only == null || only.Contains(s.Key)))
-                foreach (var a in MascotRig.ActsOf(skin)) rows.Add((skin, a));
-            foreach (var c in new[] { "look", "stretch", "hop", "scratch", "tap", "tilt", "wiggle", "hum", "peek", "hug" }) if (only == null) rows.Add(("blob", c));
-            for (int i = 0; i < 3; i++) rows.Add((new[] { "cat", "dragon", "robot" }[i], null));
+                foreach (var a in MascotRig.ActsOf(skin)) rows.Add((skin, a, 1, 1));
+            foreach (var c in MascotRig.CommonActs) if (only == null || only[0] == "common") rows.Add(("blob", c, 1, 1));
+            for (int i = 0; i < 24; i++) if (dances || only == null && i % 7 == 0) rows.Add((new[] { "blob", "cat", "dragon", "robot", "bunny", "penguin" }[i / 4], null, i / 4, i % 4));
             var watch = Stopwatch.StartNew();
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
@@ -30,9 +32,9 @@ namespace NIsland.Services
                 for (int r = 0; r < rows.Count; r++)
                 {
                     double x = r / high * (S * N + 70), y = r % high * S;
-                    var film = MascotRig.Film(rows[r].Skin, rows[r].Act, N, S);
+                    var film = MascotRig.Film(rows[r].Skin, rows[r].Act, N, S, rows[r].Style, rows[r].Part);
                     for (int f = 0; f < N; f++) dc.DrawImage(film[f], new Rect(x + 70 + f * S, y, S, S));
-                    dc.DrawText(new FormattedText(rows[r].Skin + "\n" + (rows[r].Act ?? "dance"), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, Brushes.White, 1), new Point(x + 6, y + 34));
+                    dc.DrawText(new FormattedText(rows[r].Skin + "\n" + (rows[r].Act ?? MusicEar.Styles[rows[r].Style] + "\n" + MusicEar.Parts[rows[r].Part]), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, Brushes.White, 1), new Point(x + 6, y + 34));
                 }
                 watch.Stop();
             }

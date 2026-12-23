@@ -44,18 +44,6 @@ namespace NIsland.Services
             return sb.ToString();
         }
 
-        static string ShortStatus()
-        {
-            var sys = SystemService.I;
-            var m = MediaService.I;
-            var parts = new List<string> { $"⚙️ {sys.CpuPercent()}%", $"🧠 {sys.RamPercent()}%" };
-            if (sys.HasBattery) parts.Add($"🔋 {sys.BatteryPercent}%{(sys.Charging ? "⚡" : "")}");
-            parts.Add($"🔊 {(AudioService.I.Muted ? "выкл" : Math.Round(AudioService.I.Volume * 100) + "%")}");
-            var s = string.Join(" · ", parts);
-            if (m.HasSession) s += $"\n🎵 {(m.IsPlaying ? "▶" : "⏸")} {H(Cut(m.TrackLine, 60))}";
-            return s;
-        }
-
         static string DisksText() =>
             "💾 <b>Диски</b>\n\n" + string.Join("\n", DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable)
                 .Select(d => (d, used: 100 - d.AvailableFreeSpace * 100 / Math.Max(1, d.TotalSize)))
@@ -149,7 +137,7 @@ namespace NIsland.Services
                 var names = cpuTop.Concat(ramTop).Select(x => x.Name).Distinct().Where(n => !Protected.Contains(n.ToLowerInvariant())).Take(8);
                 keys.AddRange(Grid(names.Select(n => B("✕ " + Cut(n, 20), "kill:" + Cut(n, 50))), 2));
             }
-            keys.Add(Row(B("🔄", "nav:top"), B("⬅️ Назад", "nav:main")));
+            keys.Add(Row(B("🔄", "nav:top"), B("⬅️ Назад", "nav:sys")));
             return (sb.ToString(), K(keys.ToArray()));
         }
 

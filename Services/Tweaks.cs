@@ -16,7 +16,7 @@ namespace NIsland.Services
     /// <summary>Переключатель системной настройки Windows.</summary>
     public record Tweak(string Title, string Desc, Func<bool> Get, Action<bool> Set, string Note = null);
 
-    public record InstalledApp(string Name, string Version, string Publisher, long SizeKb, string Uninstall);
+    public record InstalledApp(string Name, string Version, string Publisher, long SizeKb, string Uninstall, DateTime? Installed = null);
 
     /// <summary>
     /// Настройки Windows для ноутбука: тема, панель задач, проводник, конфиденциальность, производительность,
@@ -220,6 +220,30 @@ namespace NIsland.Services
         public static void SetTimeout(string what, bool battery, int minutes) =>
             Maint.RunCmd("powercfg", $"/change {what}-timeout-{(battery ? "dc" : "ac")} {minutes}");
 
+        [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+        [DllImport("powrprof.dll")] static extern uint PowerReadACValueIndex(IntPtr root, IntPtr scheme, ref Guid group, ref Guid setting, out uint value);
+        [DllImport("powrprof.dll")] static extern uint PowerReadDCValueIndex(IntPtr root, IntPtr scheme, ref Guid group, ref Guid setting, out uint value);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+
+        static int? PowerValue(string group, string setting, bool battery)
+        {
+            if (PowerGetActiveScheme(IntPtr.Zero, out var scheme) != 0) return null;
+            try
+            {
+                Guid g = new(group), s = new(setting);
+                uint code = battery ? PowerReadDCValueIndex(IntPtr.Zero, scheme, ref g, ref s, out uint v) : PowerReadACValueIndex(IntPtr.Zero, scheme, ref g, ref s, out v);
+                return code == 0 ? (int)v : null;
+            }
+            finally { LocalFree(scheme); }
+        }
+
+        /// <summary>Через сколько минут сейчас гаснет экран (monitor) или засыпает ноутбук (standby); 0 — никогда.</summary>
+        public static int? Timeout(string what, bool battery) => (what == "monitor"
+            ? PowerValue("7516b95f-f776-4464-8c53-06167f40cc99", "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e", battery)
+            : PowerValue("238c9fa8-0aad-41ed-83f4-97be242c8f20", "29f6c1db-86da-48c5-9fdb-f2b67b1f44da", battery)) is int sec ? (sec + 30) / 60 : null;
+
+        public static int? LidAction(bool battery) => PowerValue("4f971e89-eebd-4455-a8de-9e59040e7347", "5ca83367-6e45-459f-a27b-476b1d01c936", battery);
+
         /// <summary>Действие при закрытии крышки: 0 — ничего, 1 — сон, 2 — гибернация, 3 — выключение.</summary>
         public static void SetLidAction(int action)
         {
@@ -263,7 +287,8 @@ namespace NIsland.Services
                         var un = a.GetValue("QuietUninstallString") as string ?? a.GetValue("UninstallString") as string;
                         long size = a.GetValue("EstimatedSize") is int s ? s : 0;
                         list[name] = new InstalledApp(name, a.GetValue("DisplayVersion") as string, a.GetValue("Publisher") as string, size,
-                            a.GetValue("UninstallString") as string ?? un);
+                            a.GetValue("UninstallString") as string ?? un,
+                                DateTime.TryParseExact(a.GetValue("InstallDate") as string, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day) ? day : null);
                     }
                 }
                 catch { }
@@ -297,50 +322,7 @@ namespace NIsland.Services
             catch { SystemService.Run("ms-settings:appsfeatures"); }
         }
 
-        // ------------------------------------------------------------------
-        //  Большие файлы
-        // ------------------------------------------------------------------
-        public static Task<List<FileInfo>> LargeFiles(long minBytes = 200L << 20) => Task.Run(() =>
-        {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var dirs = new[] { "Downloads", "Desktop", "Documents", "Videos", "Music", "Pictures" }.Select(d => Path.Combine(home, d)).Where(Directory.Exists);
-            var res = new List<FileInfo>();
-            foreach (var d in dirs)
-            {
-                try
-                {
-                    foreach (var f in Directory.EnumerateFiles(d, "*", new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System }))
-                    {
-                        try { var fi = new FileInfo(f); if (fi.Length >= minBytes) res.Add(fi); } catch { }
-                    }
-                }
-                catch { }
-            }
-            return res.OrderByDescending(f => f.Length).Take(25).ToList();
-        });
-
         public static void ShowInFolder(string path) => Process.Start(new ProcessStartInfo(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{path}\"") { UseShellExecute = true });
 
-        /// <summary>В корзину (обратимо), а не насовсем.</summary>
-        public static bool ToRecycleBin(string path)
-        {
-            try
-            {
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                return true;
-            }
-            catch { return false; }
-        }
-
-        public static long FolderSize(string dir)
-        {
-            try
-            {
-                return Directory.EnumerateFiles(dir, "*", new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
-                    .Sum(f => { try { return new FileInfo(f).Length; } catch { return 0; } });
-            }
-            catch { return 0; }
-        }
     }
 }

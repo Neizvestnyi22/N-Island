@@ -304,52 +304,6 @@ namespace NIsland.Services
         });
 
         // ------------------------------------------------------------------
-        //  Большие файлы и дубликаты
-        // ------------------------------------------------------------------
-
-        static IEnumerable<string> UserRoots() => new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.Desktop), Path.Combine(Home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
-        }.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
-
-        static IEnumerable<FileInfo> UserFiles() =>
-            UserRoots().SelectMany(r =>
-            {
-                try { return new DirectoryInfo(r).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint }); }
-                catch { return Enumerable.Empty<FileInfo>(); }
-            });
-
-        public static Task<List<FileInfo>> LargeFiles(int top = 30) => Task.Run(() =>
-            UserFiles().Where(f => f.Length > 100L * 1024 * 1024).OrderByDescending(f => f.Length).Take(top).ToList());
-
-        /// <summary>Одинаковые файлы (по размеру, затем по SHA-256). В каждой группе первым — самый старый (оригинал).</summary>
-        public static Task<List<List<FileInfo>>> Duplicates(Action<string> progress) => Task.Run(() =>
-        {
-            var bySize = UserFiles().Where(f => f.Length > 256 * 1024).GroupBy(f => f.Length).Where(g => g.Count() > 1).ToList();
-            var res = new List<List<FileInfo>>();
-            int done = 0;
-            foreach (var g in bySize)
-            {
-                if (++done % 20 == 0) progress?.Invoke($"Сравниваю файлы… {done} / {bySize.Count}");
-                var byHash = new Dictionary<string, List<FileInfo>>();
-                foreach (var f in g)
-                {
-                    try
-                    {
-                        using var s = f.OpenRead();
-                        var h = Convert.ToHexString(SHA256.HashData(s));
-                        if (!byHash.TryGetValue(h, out var l)) byHash[h] = l = new();
-                        l.Add(f);
-                    }
-                    catch { }
-                }
-                res.AddRange(byHash.Values.Where(l => l.Count > 1).Select(l => l.OrderBy(x => x.CreationTime).ToList()));
-            }
-            return res.OrderByDescending(l => l[0].Length * (l.Count - 1)).ToList();
-        });
-
-        // ------------------------------------------------------------------
         //  Обновления Windows, TRIM, память
         // ------------------------------------------------------------------
 

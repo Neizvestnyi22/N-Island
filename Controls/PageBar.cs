@@ -29,6 +29,7 @@ namespace NIsland.Controls
         StackPanel _strip;
         TranslateTransform _shift;
         Glider _glide;
+        SideScroll _roll;
 
         public PageBar()
         {
@@ -67,9 +68,10 @@ namespace NIsland.Controls
             string key = "tabs|" + S.ButtonShape + "|" + string.Join("|", _pages.Select(p => p.Title));
             bool fresh = key != _builtFor;
             if (fresh) { _builtFor = key; BuildTabs(); }
-            int shown = Math.Min(Seen, _pages.Count), first = Math.Clamp(_index - shown / 2, 0, _pages.Count - shown);
             for (int i = 0; i < _strip.Children.Count; i++) Paint(i, false);
-            _glide.MoveTo(new Rect(Glider.Room + Pad + Cell * (_index - first), Glider.Room + Pad, Cell, Tall), !fresh, -Cell * first);
+            _glide.MoveTo(new Rect(Glider.Room + Cell * _index, Glider.Room, Cell, Tall), !fresh);
+            var on = (FrameworkElement)_strip.Children[_index];
+            if (fresh) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _roll.Reveal(on, false)); else _roll.Reveal(on);
         }
 
         /// <summary>Выбранная страница — белая, остальные приглушены: цвет не спорит с содержимым.</summary>
@@ -83,8 +85,7 @@ namespace NIsland.Controls
         void BuildTabs()
         {
             Children.Clear();
-            _shift = new TranslateTransform();
-            _strip = new StackPanel { Orientation = Orientation.Horizontal, RenderTransform = _shift };
+            _strip = new StackPanel { Orientation = Orientation.Horizontal };
             for (int i = 0; i < _pages.Count; i++)
             {
                 int at = i;
@@ -100,10 +101,11 @@ namespace NIsland.Controls
                 cell.MouseLeftButtonUp += (_, e) => { Picked?.Invoke(at); e.Handled = true; };
                 _strip.Children.Add(cell);
             }
-            // лента длиннее окошка: Canvas не обрезает её до сдвига, как сделал бы Grid
-            var view = new Canvas { Width = Cell * Math.Min(Seen, _pages.Count), Height = Tall, Margin = new Thickness(Pad), ClipToBounds = true, Children = { _strip } };
-            var back = new Border { CornerRadius = new CornerRadius(Looks.ButtonRadius(Tall + Pad * 2)), Background = UI.Hex("#16FFFFFF"), BorderBrush = UI.Res("SoftRimBrush"), BorderThickness = new Thickness(1) };
-            Children.Add(_glide = new Glider(view, back, Looks.ButtonRadius(Tall), 0.19) { Strip = _strip, Shift = _shift });
+            // страниц больше, чем помещается: ленту крутят колесом или тянут, не переключая страницу
+            _glide = new Glider(_strip, null, Looks.ButtonRadius(Tall), 0.19) { Margin = new Thickness(0) };
+            _roll = new SideScroll(_glide, Glider.Room) { Width = Cell * Math.Min(Seen, _pages.Count) + Glider.Room * 2, Margin = new Thickness(Pad - Glider.Room) };
+            Children.Add(new Border { CornerRadius = new CornerRadius(Looks.ButtonRadius(Tall + Pad * 2)), Background = UI.Hex("#16FFFFFF"), BorderBrush = UI.Res("SoftRimBrush"), BorderThickness = new Thickness(1) });
+            Children.Add(_roll);
         }
 
         // ---------- дорожка ----------

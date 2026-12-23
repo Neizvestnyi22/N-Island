@@ -171,7 +171,7 @@ namespace NIsland.Controls
         {
             bool on = force ?? (IsLoaded && IsVisible);
             if (on && _clock == null) { _clock = NIsland.Core.FrameClock.Add(Step, 12); Retime(); }
-            else if (!on && _clock != null) { _clock.Dispose(); _clock = null; }
+            else if (!on && _clock != null) { _clock.Dispose(); _clock = null; Deaf(); }
         }
 
         /// <summary>Частота кадров по тому, что сейчас происходит.</summary>

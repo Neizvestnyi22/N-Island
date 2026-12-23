@@ -12,14 +12,13 @@ using NIsland.Services;
 
 namespace NIsland.Pages
 {
-    /// <summary>Плеер: полоса-волна, пластинка и панель «История · Избранное · О песне · Итоги».</summary>
+    /// <summary>Плеер: полоса-волна, пластинка и панель «История · Сохранённое · Части записи · О песне · Итоги».</summary>
     public partial class MediaPage
     {
         readonly WaveBar _wave = new();
         readonly Border _cover = new() { CornerRadius = new CornerRadius(12) };
         Grid _disc;
         AnimationClock _spin;
-        readonly TextBlock _bpm = UI.Text("", 11).Tint(UI.Dim);
         string _peekWas;
 
         readonly Grid _artHost = new() { RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
@@ -93,10 +92,9 @@ namespace NIsland.Pages
         void Artist()
         {
             if (_peekWas != null) return;
+            int bpm = S.PlayerBpm && !IsVideo ? TrackBook.I.Now?.Bpm ?? 0 : 0;
             _artist.Text = string.Join(" — ", new[] { M.Artist, S.PlayerShowAlbum ? M.Album : null }.Where(s => !string.IsNullOrWhiteSpace(s)))
-                + (S.PlayerPlayCount && M.PlayCount is int pc && pc > 1 ? $"  · ×{pc}" : "");
-            int bpm = S.PlayerBpm ? TrackBook.I.Now?.Bpm ?? 0 : 0;
-            _bpm.Text = bpm > 0 ? bpm + " BPM" : "";
+                + (S.PlayerPlayCount && M.PlayCount is int pc && pc > 1 ? $"  · ×{pc}" : "") + (bpm > 0 ? $"  · {bpm} BPM" : "");
         }
 
         /// <summary>Мышь над волной: время под курсором и строчка песни, которая там звучит.</summary>
@@ -106,6 +104,7 @@ namespace NIsland.Pages
             _peekWas = "";
             _pos.Text = Fmt.Time(TimeSpan.FromSeconds(sec));
             _pos.Foreground = Brushes.White;
+            if (M.Tracks?.LastOrDefault(t => t.Start <= sec) is { } part) { _artist.Text = part.Line; return; }
             if (!M.LyricsSynced || M.Lyrics == null) return;
             var at = TimeSpan.FromSeconds(sec);
             var line = M.Lyrics.LastOrDefault(l => l.Time <= at);
@@ -175,7 +174,7 @@ namespace NIsland.Pages
             _histHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _histClear = UI.PillSure("Очистить", () =>
             {
-                if (_tab == "fav") Store.Data.Favorites.Clear(); else if (_tab == "sum") TrackBook.I.Forget(); else Store.Data.Played.Clear();
+                if (_tab == "fav") foreach (var f in Store.Data.Favorites.ToList()) MediaService.Forget(f); else if (_tab == "sum") TrackBook.I.Forget(); else Store.Data.Played.Clear();
                 Store.SaveData();
                 RenderHistory();
             });
@@ -193,7 +192,7 @@ namespace NIsland.Pages
         {
             _tab = tab;
             if (_tabs != null) _histHead.Children.Remove(_tabs);
-            _tabs = UI.Tabs(new[] { ("played", "История"), ("fav", "Избранное"), ("song", "О песне"), ("sum", "Итоги") }, tab, t => { _tab = t; RenderHistory(); }, 26, 11);
+            _tabs = UI.Tabs(new[] { ("played", "История"), ("fav", "Сохранённое"), ("mix", M.TracksAreSongs || M.Tracks == null ? "Песни записи" : "Главы"), ("song", "О песне"), ("sum", "Итоги") }.Where(x => x.Item1 != "mix" || M.Tracks != null), tab, t => { _tab = t; RenderHistory(); }, 26, 11);
             _histHead.Children.Add(_tabs.At(0, 1).M(6, 0, 0, 0));
             _history.Visibility = Visibility.Visible;
             _player.Show(false);
@@ -214,11 +213,12 @@ namespace NIsland.Pages
             _histClear.Show(_tab switch { "played" => Store.Data.Played.Count > 0, "fav" => Store.Data.Favorites.Count > 0, "sum" => TrackBook.I.Days.Count > 0, _ => false });
             if (_tab == "song") { Song(); return; }
             if (_tab == "sum") { Totals(); return; }
-            var list = _tab == "fav" ? Store.Data.Favorites : Store.Data.Played;
+            if (_tab == "mix") { Tracks(); return; }
+            if (_tab == "fav") { Saved(); return; }
+            var list = Store.Data.Played;
             if (list.Count == 0)
             {
-                _histList.Children.Add(_tab == "fav" ? UI.Empty("\uEB51", "Избранного пока нет", "Нажми сердечко в плеере — трек появится здесь")
-                                                     : UI.Empty("\uE81C", "История пуста", "Включи музыку, и треки появятся здесь"));
+                _histList.Children.Add(UI.Empty("\uE81C", "История пуста", "Включи музыку, и треки появятся здесь"));
                 return;
             }
             foreach (var it in list.Take(60))
@@ -253,7 +253,7 @@ namespace NIsland.Pages
 
             int bpm = c.Bpm > 0 ? c.Bpm : Math.Max(0, TrackBook.I.Now?.Bpm ?? 0);
             var facts = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
-            foreach (var (k, v) in new[] { ("Альбом", c.Album), ("Год", c.Year), ("Темп", bpm > 0 ? bpm + " BPM" : ""), ("Поклонников", c.Fans > 0 ? Big(c.Fans) : "") })
+            foreach (var (k, v) in new[] { ("Альбом", c.Album), ("Год", c.Year), ("Темп", bpm > 0 ? bpm + " BPM" : ""), ("Тональность", KeyText()), ("Поклонников", c.Fans > 0 ? Big(c.Fans) : "") })
                 if (!string.IsNullOrEmpty(v)) facts.Children.Add(UI.Col(UI.Text(k, 10.5).Tint(UI.Dim), Cut(UI.Text(v, 13, true), 200)).M(0, 0, 22, 0));
             _histList.Children.Add(UI.Text(title + " — " + artist, 14, true).M(0, 0, 0, 4));
             _histList.Children.Add(facts);
@@ -269,6 +269,8 @@ namespace NIsland.Pages
             Chips("Популярное у исполнителя", c.Top, n => c.Artist + " " + n);
             Chips("Похожие исполнители", c.Similar, n => n);
         }
+
+        static string KeyText() => TrackBook.I.Now is { Key: > 0 } n ? MusicEar.KeyName(n.Key - 1) + " · " + MusicEar.Wheel(n.Key - 1) : "";
 
         static TextBlock Cut(TextBlock t, double w) { t.MaxWidth = w; t.TextTrimming = TextTrimming.CharacterEllipsis; return t; }
         static string Big(long n) => n >= 1_000_000 ? (n / 1e6).ToString("0.#") + " " + I18n.T("млн") : n >= 1000 ? n / 1000 + " " + I18n.T("тыс.") : n.ToString();

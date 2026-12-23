@@ -62,16 +62,6 @@ namespace NIsland.Services
         public static bool Tired => S.PetCare && State.Energy < 15;
 
         public static int Level => 1 + (int)Math.Floor(Math.Sqrt(Math.Max(0, State.Xp) / 30.0));
-        /// <summary>Доля пути до следующего уровня.</summary>
-        public static double LevelProgress
-        {
-            get
-            {
-                int l = Level;
-                double from = (l - 1) * (l - 1) * 30.0, to = l * l * 30.0;
-                return Math.Clamp((State.Xp - from) / (to - from), 0, 1);
-            }
-        }
 
         public static string Title => Level switch { < 3 => "новичок", < 6 => "приятель", < 10 => "друг", < 15 => "лучший друг", _ => "родная душа" };
 
@@ -248,7 +238,7 @@ namespace NIsland.Services
             if (Foods.FirstOrDefault(f => f.Key == Favorite).Name is { } dish) say.Add($"Моё любимое блюдо: {dish}. Намёк понятен?");
             int todo = Store.Data.Todos.Count(t => !t.Done);
             if (todo > 0) say.Add($"В списке дел осталось: {todo}. Справимся!");
-            if (WeatherService.Cached is { } w) say.Add($"За окном {Wx.T(w.Temp)}, {WeatherService.Describe(w.Code).Text?.ToLower()}.");
+            if (WeatherService.Cached is { } w) say.Add(I18n.T("За окном ") + $"{Wx.T(w.Temp)}, {I18n.T(WeatherService.Describe(w.Code).Text)?.ToLower()}.");
             if (MediaService.I.IsPlaying && !string.IsNullOrEmpty(MediaService.I.Title)) say.Add("О, я люблю эту песню!");
             if (PomodoroService.TodayCount > 0) say.Add($"Помидоров сегодня: {PomodoroService.TodayCount}. Горжусь!");
             if (State.Streak > 1) say.Add($"Ты заботишься обо мне {State.Streak} дней подряд!");

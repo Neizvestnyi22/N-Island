@@ -123,7 +123,6 @@ namespace NIsland.Services
             await Refuse("время напоминания словами", "reminder_add", "{\"text\":\"x\",\"at\":\"потом\"}");
             await Refuse("прошедшее время", "reminder_add", "{\"text\":\"x\",\"at\":\"2001-01-01 10:00\"}");
             await Refuse("параметры списком", "note_add", "[1]");
-            await Refuse("сетевой путь", "av_scan_file", "{\"path\":\"\\\\\\\\host\\\\share\\\\a.exe\"}");
             await Refuse("секретная настройка", "settings_set", "{\"name\":\"McpToken\",\"value\":\"x\"}");
             await Refuse("ширина вне границ", "settings_set", "{\"name\":\"ExpandedWidth\",\"value\":\"99999\"}");
             await Refuse("переключатель словом", "settings_set", "{\"name\":\"LiquidGlass\",\"value\":\"может быть\"}");
@@ -239,17 +238,29 @@ namespace NIsland.Services
 
                 var set = Path.Combine(tmp, ".claude", "settings.json");
                 File.WriteAllText(set, "");
-                c.Is("агент: пустой файл настроек", Agents.HookClaude(true) ?? "ok", "ok");
-                c.True("агент: хук добавлен", Agents.ClaudeHooked());
-                Agents.HookClaude(true);
+                c.Is("агент: пустой файл настроек", Agents.Hook("claude", true) ?? "ok", "ok");
+                c.True("агент: хук добавлен", Agents.Hooked("claude"));
+                Agents.Hook("claude", true);
                 c.Is("агент: повторное подключение не копит хуки", File.ReadAllText(set).Split("--agent claude").Length - 1, 2);
                 File.WriteAllText(set, "[1,2]");
-                c.True("агент: чужой формат не перезаписан", Agents.HookClaude(true) != null && File.ReadAllText(set) == "[1,2]");
+                c.True("агент: чужой формат не перезаписан", Agents.Hook("claude", true) != null && File.ReadAllText(set) == "[1,2]");
                 var toml = Path.Combine(tmp, ".codex", "config.toml");
                 File.WriteAllText(toml, "model = \"x\"\n[tui]\nnotify = true\n");
-                c.Is("агент: notify в другом разделе не мешает", Agents.HookCodex(true) ?? "ok", "ok");
+                c.Is("агент: notify в другом разделе не мешает", Agents.Hook("codex", true) ?? "ok", "ok");
                 c.True("агент: строка — до первого раздела", File.ReadAllText(toml).IndexOf("--agent", StringComparison.Ordinal) < File.ReadAllText(toml).IndexOf("[tui]", StringComparison.Ordinal));
-                Agents.HookCodex(false);
+                Agents.Hook("codex", false);
+            foreach (var (key, done) in new[] { ("gemini", "AfterAgent"), ("qwen", "Stop") })
+            {
+                var file = Path.Combine(Agents.HomeOverride, "." + key, "settings.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, "{\"theme\":\"x\",\"hooks\":{\"BeforeTool\":[]}}");
+                c.Is(key + ": хуки", Agents.Hook(key, true) ?? "ok", "ok");
+                c.True(key + ": свои события, чужое цело", Agents.Hooked(key) && File.ReadAllText(file) is var t && t.Contains(done) && t.Contains("Notification") && t.Contains("theme") && t.Contains("BeforeTool"));
+                Agents.Hook(key, false);
+                c.True(key + ": отключено", !Agents.Hooked(key) && File.ReadAllText(file).Contains("BeforeTool"));
+            }
+            c.Is("Gemini: закончил", Agents.ParseForTest("gemini", "{\"hook_event_name\":\"AfterAgent\",\"prompt_response\":\"Готово\",\"cwd\":\"C:/p\"}")?.Message, "Готово");
+            c.Is("Qwen: ждёт", Agents.ParseForTest("qwen", "{\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\"}")?.Kind, "idle");
                 c.Is("агент: отключение возвращает как было", File.ReadAllText(toml).Replace("\r", ""), "model = \"x\"\n[tui]\nnotify = true\n");
             }
             finally

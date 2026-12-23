@@ -398,7 +398,7 @@ namespace NIsland.Services
         //  Инструменты
         // ------------------------------------------------------------------
 
-        static JsonObject Schema(params (string Name, string Type, string Desc, bool Req)[] props)
+        internal static JsonObject Schema(params (string Name, string Type, string Desc, bool Req)[] props)
         {
             var p = new JsonObject();
             foreach (var (n, t, d, _) in props) p[n] = new JsonObject { ["type"] = t, ["description"] = d };
@@ -406,9 +406,15 @@ namespace NIsland.Services
             return new JsonObject { ["type"] = "object", ["properties"] = p, ["required"] = req };
         }
 
-        static string Str(JsonElement a, string k, string def = null) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? (v.ValueKind == JsonValueKind.String ? v.GetString() : v.ToString()) : def;
+        internal static string Str(JsonElement a, string k, string def = null) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v.ValueKind switch
+        {
+            JsonValueKind.String => v.GetString(),
+            // вместо строки «а|б» модели часто присылают список
+            JsonValueKind.Array when v.EnumerateArray().All(x => x.ValueKind == JsonValueKind.String) => string.Join("|", v.EnumerateArray().Select(x => x.GetString())),
+            _ => v.ToString(),
+        } : def;
         /// <summary>Число; не передано — def, передано не число — ошибка (а не подмена значением по умолчанию).</summary>
-        static double Num(JsonElement a, string k, double def)
+        internal static double Num(JsonElement a, string k, double def)
         {
             var s = Str(a, k);
             if (string.IsNullOrWhiteSpace(s)) return def;
@@ -486,6 +492,12 @@ namespace NIsland.Services
             return raw.Length > 300 ? throw new InvalidOperationException("Слишком длинное значение") : raw;
         }
 
+        // уровень внешних программ — из настроек; помощник внутри N-Island спрашивает разрешение сам
+        static readonly System.Threading.AsyncLocal<int?> Granted = new();
+        static int Level => Granted.Value ?? S.McpLevel;
+        internal static IDisposable Allow(int level) { var was = Granted.Value; Granted.Value = level; return new Back(() => Granted.Value = was); }
+        sealed class Back : IDisposable { readonly Action _a; public Back(Action a) => _a = a; public void Dispose() => _a(); }
+
         public static readonly List<Tool> Tools = new()
         {
             // ---------- чтение ----------
@@ -544,19 +556,7 @@ namespace NIsland.Services
             new("integrations_status", "Состояние интеграций", "Какие интеграции включены (Telegram, почта, GitHub, курсы…), работают ли они и что пишут о последней проверке. Ключи и токены не показываются.", 0, Schema(),
                 async _ => await Ui(() => Integrations.All.Where(i => i.Enabled).Select(i => new { key = i.Key, name = i.Name, ready = i.Ready, ok = i.Ok, status = i.Status }).ToList())),
             new("security_audit", "Проверка безопасности Windows", "Защитник и его базы, брандмауэр, UAC, SmartScreen, подмена сайтов в hosts, прокси, RDP, неподписанные программы в автозапуске.", 0, Schema(),
-                async _ => (await Antivirus.Audit()).Select(x => new { level = x.Level == 2 ? "danger" : x.Level == 1 ? "warning" : "ok", title = x.Title, advice = x.Advice }).ToList()),
-            new("av_scan_file", "Проверить файл на вирусы", "Проверка файла Защитником N-Island: база угроз, движок Windows (AMSI), подпись и эвристики. Возвращает оценку 0–100 и причины.", 1,
-                Schema(("path", "string", "полный путь к файлу", true)),
-                async a =>
-                {
-                    var p = Str(a, "path", "").Trim().Trim('"');
-                    // обращение к сетевому пути отправило бы чужому серверу отпечаток пароля Windows
-                    if (p.Replace('/', '\\').StartsWith(@"\\")) throw new InvalidOperationException("Сетевые пути не проверяю — скопируй файл на этот ПК");
-                    if (!System.IO.File.Exists(p)) throw new InvalidOperationException("Файл не найден: " + p);
-                    var t = await Task.Run(() => Antivirus.ScanFile(p));
-                    return new { path = t.Path, score = t.Score, verdict = t.Verdict, reasons = t.Reasons, sha256 = t.Sha256 };
-                }),
-
+                async _ => (await WinSafety.Audit()).Select(x => new { level = x.Level == 2 ? "danger" : x.Level == 1 ? "warning" : "ok", title = x.Title, advice = x.Advice }).ToList()),
             // ---------- управление ----------
             new("island_notify", "Уведомление в острове", "Показать всплывашку в чёлке острова: заголовок, текст, тип (info, success, warning, error, agent). Удобно сообщить о завершении задачи.", 1,
                 Schema(("title", "string", "заголовок", true), ("text", "string", "текст", false), ("kind", "string", "info | success | warning | error | agent", false), ("seconds", "number", "сколько показывать (по умолчанию 6)", false), ("sound", "boolean", "со звуком", false)),
@@ -590,7 +590,7 @@ namespace NIsland.Services
                     await tg.Send(new HubEvent("agent", "ИИ-агент", Str(a, "text", "")));
                     return "Отправлено";
                 }),
-            new("media_control", "Управление музыкой", "Действие с плеером: play, pause, toggle, next, prev, forward (+10 с), back (−10 с).", 1,
+            new("media_control", "Управление музыкой", "Действие с плеером: play, pause, toggle, next, prev, forward (+10 с), back (−10 с), chorus (к припеву).", 1,
                 Schema(("action", "string", "play | pause | toggle | next | prev | forward | back", true)),
                 async a =>
                 {
@@ -600,7 +600,7 @@ namespace NIsland.Services
                     {
                         var m = MediaService.I;
                         if (!m.HasSession) throw new InvalidOperationException("Сейчас ничего не играет");
-                        switch (act) { case "play": m.Play(); break; case "pause": m.Pause(); break; case "next": m.Next(); break; case "prev": m.Prev(); break; case "forward": m.SeekStep(1); break; case "back": m.SeekStep(-1); break; default: m.TogglePlay(); break; }
+                        switch (act) { case "play": m.Play(); break; case "pause": m.Pause(); break; case "chorus": if (!TrackBook.I.ToPeak()) throw new InvalidOperationException("Припев пока не найден"); break; case "next": m.Next(); break; case "prev": m.Prev(); break; case "forward": m.SeekStep(1); break; case "back": m.SeekStep(-1); break; default: m.TogglePlay(); break; }
                     });
                     return "Готово: " + act;
                 }),
@@ -667,7 +667,7 @@ namespace NIsland.Services
                     var t = Str(a, "target", "").Trim();
                     // ссылки — уровень «Управление»; файлы и программы запускают код — только при уровне «Настройка острова»
                     bool web = Regex.IsMatch(t, @"^https?://", RegexOptions.IgnoreCase);
-                    if (!web && S.McpLevel < 2) throw new InvalidOperationException("Открывать файлы и программы можно только с уровнем доступа «" + LevelName(2) + "». Ссылки https:// — можно");
+                    if (!web && Level < 2) throw new InvalidOperationException("Открывать файлы и программы можно только с уровнем доступа «" + LevelName(2) + "». Ссылки https:// — можно");
                     await Ui(() => { if (web) SystemService.OpenWeb(t); else SystemService.Run(t); });
                     return "Открыто: " + t;
                 }),

@@ -281,7 +281,7 @@ namespace NIsland
 
         static readonly System.Text.RegularExpressions.Regex LoveWords = new(@"\b(love|lover|кохаю|кохання|люблю|любовь|любви|любимая|любимый|сердце|серце|heart|amor|liebe)\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
-        DateTime _loveAt, _spinAt;
+        DateTime _loveAt;
         int _notifSeen = -1;
 
         /// <summary>Короткая эмоция персонажа, если он включён и реагирует на события.</summary>
@@ -367,8 +367,6 @@ namespace NIsland
                 _coldAt = DateTime.Now;
                 _mascot.Flash(Wet(w.Code) ? "rain" : "cold", Wet(w.Code) ? 5 : 3, jump: false);
             }
-            // под песню с текстом — время от времени подпевает
-            if (mood == "dance" && m.Lyrics is { Count: > 4 } && (DateTime.Now - _singAt).TotalSeconds > 38) { _singAt = DateTime.Now; _mascot.Flash("sing", 7, jump: false); }
             // забота: напоминает о себе редко и только жестом
             Pet.Tick();
             if (mood is "idle" or "work" && (Pet.Hungry || Pet.Tired) && (DateTime.Now - _askAt).TotalMinutes > 12) { _askAt = DateTime.Now; _mascot.Flash(Pet.Hungry ? "hungry" : "sleepy", 4, jump: false); }
@@ -395,7 +393,7 @@ namespace NIsland
             };
         }
 
-        DateTime _hotSince = DateTime.MinValue, _coldAt, _singAt, _askAt = DateTime.Now;
+        DateTime _hotSince = DateTime.MinValue, _coldAt, _askAt = DateTime.Now;
         bool _wasAway, _wasCharging, _seenBattery, _wasAiBusy;
 
         /// <summary>Цвет обложки бывает слишком тёмным — персонаж должен быть виден на тёмной чёлке.</summary>
@@ -581,18 +579,6 @@ namespace NIsland
                 double lv = Math.Min(1, AudioCapture.I.Level * 1.4);
                 _rimLevel = lv > _rimLevel ? lv : _rimLevel + (lv - _rimLevel) * Math.Min(1, dt * 4);
                 Rim.Opacity = 0.55 + _rimLevel * 0.9;
-                if (_mascot != null)
-                {
-                    _mascot.Level = _rimLevel;
-                    _mascot.Bpm = AudioCapture.I.Bpm;
-                    _mascot.SinceBeat = AudioCapture.I.SinceBeat;
-                    // мощный удар (дроп) — иногда кружится от восторга
-                    if (S.MascotDance && _mascot.Current == "dance" && lv > 0.92 && AudioCapture.I.SinceBeat < 0.06 && (DateTime.Now - _spinAt).TotalSeconds > 9)
-                    {
-                        _spinAt = DateTime.Now;
-                        _mascot.Flash("spin", 1.0, jump: true);
-                    }
-                }
             }
             else Rim.Opacity = 1;
 

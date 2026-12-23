@@ -76,8 +76,8 @@ namespace NIsland.Pages
         readonly GradientStop _glowStop = new(Colors.Transparent, 1);
         bool _seeking, _volSetting, _linesDirty = true;
 
-        bool VisualOn => S.MediaVisual && M.HasSession;
-        bool LyricsOn => S.LyricsOn && M.HasSession && !S.MediaVisual;
+        bool VisualOn => S.MediaVisual && M.HasSession && !IsVideo;
+        bool LyricsOn => S.LyricsOn && M.HasSession && !NoLyrics && (!S.MediaVisual || IsVideo);
         bool FocusMode => LyricsOn && S.LyricsFocus;
         public override double ExtraHeight => 8 + Math.Max(0, Math.Clamp(S.PlayerArtSize, 40, 80) - 64);
         public override double ExtraWidth => VisualOn || (LyricsOn && !FocusMode) ? LyricsW : 0;
@@ -137,7 +137,7 @@ namespace NIsland.Pages
             {
                 bool on = M.ToggleFavorite();
                 if (on) App.Island?.MascotLove();
-                App.Island.Toast(on ? "" : "", on ? "Добавлено в избранное" : "Убрано из избранного", M.TrackLine);
+                App.Island.Toast(on ? "" : "", on ? "Сохранено" : "Убрано из сохранённого", M.TrackLine);
             }, "В избранное", 12, 26);
 
             _vizBtn = UI.IconBtn("\uE9D9", ToggleVisual, 13, 30, "Визуализатор под музыку");
@@ -154,14 +154,15 @@ namespace NIsland.Pages
                 Small("", () => { if (S.PgEq) App.Island.Expand("eq"); else App.ShowSettings("eq"); }, "Эквалайзер", 12, 26),
                 Small("", () => App.Island.Expand("sound"), "Микшер и устройство вывода", 12, 26));
             _moreBtn = Small("\uE712", () => { S.PlayerMore = !S.PlayerMore; ShowMore(true); }, "Ещё: таймер сна, повтор куска, эквалайзер, микшер", 13, 26);
-            var extras = UI.Row(_rate.M(0, 0, 2, 0), _more, _fav, Small("", () => ShowHistory("played"), "История и избранное", 12, 26), _moreBtn);
+            BuildKinds();
+            var extras = UI.Row(_rate.M(0, 0, 2, 0), _more, _showBtn, _peakBtn, _fav, Small("", () => ShowHistory("played"), "История и сохранённое", 12, 26), _moreBtn);
             extras.VerticalAlignment = VerticalAlignment.Top;
 
             _artHost.Children.Add(_art);
-            var top = UI.Grid("a,*,a").Add(_artHost, UI.Col(_title, _artist).At(0, 1).M(14, 0, 4, 0), extras.At(0, 2));
-            var prog = UI.Grid("a,*,a").M(0, 8, 0, 0).Add(_pos, _seek.At(0, 1).M(8, 0, 8, 0), _wave.At(0, 1).M(8, 0, 8, 0), _rem.At(0, 2));
+            var top = UI.Grid("a,*,a").Add(_artHost, UI.Col(_title, _artist, _mixLine.M(0, 2, 0, 0)).At(0, 1).M(14, 0, 4, 0), extras.At(0, 2));
+            var prog = UI.Grid("a,*,a").M(0, 8, 0, 0).Add(_pos, _seek.At(0, 1).M(8, 0, 8, 0), _wave.At(0, 1).M(8, 0, 8, 0), _marks.At(0, 1).M(8, 0, 8, 0), _rem.At(0, 2));
             var ctrl = UI.Grid("*,a,*").M(0, 2, 0, 0).Add(
-                UI.Row(_lyricsBtn, _vizBtn, _source.M(4, 0, 0, 0), _bpm.M(9, 0, 0, 0)),
+                UI.Row(_lyricsBtn, _vizBtn, _source.M(4, 0, 0, 0), _kindBtn.M(3, 0, 0, 0)),
                 UI.Row(_shuffle, _back10, _prev, PlayGlass().M(6, 0, 6, 0), _next, _fwd10, _repeat).At(0, 1),
                 UI.Row(_volBtn, _vol.M(2, 0, 0, 0)).At(0, 2).HA(HorizontalAlignment.Right));
             _main = UI.Grid(null, "a,a,a").M(6, 0, 4, 0).VA(VerticalAlignment.Center);
@@ -248,7 +249,7 @@ namespace NIsland.Pages
             _viz.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) { VisualizerWindow.Open(); e.Handled = true; } };
             _vizPane.MouseEnter += (_, __) => vizBar.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180)));
             _vizPane.MouseLeave += (_, __) => vizBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(400)));
-            _vizPane.Add(new Border { CornerRadius = new CornerRadius(12), ClipToBounds = true, Child = _viz }, _vizLyric, vizBar);
+            _vizPane.Add(_viz, _vizLyric, vizBar);
             _vizPane.Visibility = Visibility.Collapsed;
 
             _player = new Grid();
@@ -361,7 +362,11 @@ namespace NIsland.Pages
         {
             _viz.VisualStyle = S.VizStyle;
             _viz.Palette = S.VizPalette;
-            _viz.BaseColor = M.Art != null ? M.ArtColor : (UI.Res("AccentBrush") as SolidColorBrush)?.Color ?? Colors.DodgerBlue;
+            var t = Tones.Now;
+            _viz.Tint(t);
+            _viz.Soft = S.VizSoft;
+            _vizName.Foreground = new SolidColorBrush(t.Ink);
+            _vizLyric.Foreground = new SolidColorBrush(t.Ink);
             _vizName.Text = I18n.T(NIsland.Controls.Visualizer.NameOf(S.VizStyle));
         }
 
@@ -425,14 +430,14 @@ namespace NIsland.Pages
             double art = Math.Clamp(S.PlayerArtSize, 40, 80);
             _art.Width = _art.Height = art;
             ShapeArt(art);
-            bool wave = S.PlayerSeekStyle != "line";
+            bool wave = S.PlayerSeekStyle != "line" && !IsVideo;
             _wave.Show(wave);
             _seek.Show(!wave);
             _wave.Tint = S.ProgressArtColor ? M.ArtColor : ((SolidColorBrush)UI.Res("AccentBrush")).Color;
             _source.Content = M.SourceName;
             _source.Show(!string.IsNullOrEmpty(M.AppName));
-            _prev.IsEnabled = M.CanPrev;
-            _next.IsEnabled = M.CanNext;
+            _prev.IsEnabled = M.CanPrev || M.Tracks != null;
+            _next.IsEnabled = M.CanNext || M.Tracks != null;
             _back10.Show(S.PlayerSeekButtons && M.CanSeek);
             _fwd10.Show(S.PlayerSeekButtons && M.CanSeek);
             SetLabel(_back10, "−" + MediaService.Step);
@@ -446,6 +451,7 @@ namespace NIsland.Pages
             if (S.ProgressArtColor) _seek.Foreground = new SolidColorBrush(M.ArtColor); else _seek.ClearValue(ForegroundProperty);
             _glowStop.Color = ColorUtil.WithAlpha(M.ArtColor, 0.55);
             _focusTitle.Text = M.TrackLine;
+            ApplyKind();
             UpdatePlay();
             UpdatePos();
             UpdateVol();
@@ -484,6 +490,7 @@ namespace NIsland.Pages
                 _wave.Opacity = has ? 1 : 0.4;
                 _wave.Set(has ? p.TotalSeconds : 0, M.Duration.TotalSeconds);
             }
+            _marks.Set(M.Tracks, M.Duration.TotalSeconds, M.Kind == MediaKind.Video ? null : TrackBook.I.Parts);
             string approx = M.TimeEstimated && has ? "≈" : "";
             _rem.Text = !has ? "--:--" : S.ShowRemaining ? "-" + approx + Fmt.Time(M.Duration - p) : approx + Fmt.Time(M.Duration);
             string tip = M.TimeEstimated
@@ -702,8 +709,8 @@ namespace NIsland.Pages
             {
                 if (i == idx) continue;
                 var c = i < idx ? Past : Dim;
-                if (_wordRuns[i] is { } runs) foreach (var (_, br, _) in runs) br.Color = c;
-                else _lineBlocks[i].Foreground = new SolidColorBrush(c);
+                if (_wordRuns[i] is { } runs) foreach (var (_, br, _) in runs) { if (br.Color != c) br.Color = c; }
+                else if (_lineBlocks[i].Foreground is not SolidColorBrush had || had.Color != c) _lineBlocks[i].Foreground = new SolidColorBrush(c);
             }
             // текущая строка чуть крупнее остальных; дальше — по стилю
             var style = S.LyricsStyle ?? "apple";
@@ -741,7 +748,7 @@ namespace NIsland.Pages
                 };
                 if (Math.Abs(_lineRows[i].Opacity - op) > 0.01)
                 {
-                    if (animate) _lineRows[i].BeginAnimation(OpacityProperty, new DoubleAnimation(op, TimeSpan.FromMilliseconds(380)));
+                    if (animate && d < 9) _lineRows[i].BeginAnimation(OpacityProperty, new DoubleAnimation(op, TimeSpan.FromMilliseconds(380)));
                     else { _lineRows[i].BeginAnimation(OpacityProperty, null); _lineRows[i].Opacity = op; }
                 }
             }

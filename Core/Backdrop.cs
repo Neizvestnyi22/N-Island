@@ -36,9 +36,7 @@ namespace NIsland.Core
                 if (w < 4 || h < 4) return null;
                 var px = new int[w * h];
                 src.CopyPixels(px, w * 4, 0);
-                var tmp = new int[px.Length];
-                for (int pass = 0; pass < 3; pass++) { Blur(px, tmp, w, h, 1, w); Blur(tmp, px, h, w, w, 1); }
-                for (int i = 0; i < px.Length; i++) px[i] = Vivid(px[i]);
+                Soften(px, w, h, 3, 1.55);
                 var res = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, px, w * 4);
                 res.Freeze();
                 return res;
@@ -46,18 +44,27 @@ namespace NIsland.Core
             catch (Exception e) { Log.Info("backdrop: " + e.Message); return null; }
         }
 
+        /// <summary>Размывает картинку на месте (0x00RRGGBB) тремя проходами; vivid > 0 — ещё и насыщенность.</summary>
+        internal static void Soften(int[] px, int w, int h, int r, double vivid = 0) { if (!Rust.Soft(px, w, h, r, 3, vivid)) SoftenSlow(px, w, h, r, vivid); }
+
+        internal static void SoftenSlow(int[] px, int w, int h, int r, double vivid)
+        {
+            var tmp = new int[px.Length];
+            for (int pass = 0; pass < 3; pass++) { Blur(px, tmp, w, h, 1, w, r); Blur(tmp, px, h, w, w, 1, r); }
+            if (vivid > 0) for (int i = 0; i < px.Length; i++) px[i] = Vivid(px[i], vivid);
+        }
+
         /// <summary>Цвет насыщеннее: под тёмным стеклом обычный цвет обоев выглядел бы серым.</summary>
-        static int Vivid(int c)
+        static int Vivid(int c, double k)
         {
             double r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255, l = r * 0.3 + g * 0.59 + b * 0.11;
-            static int V(double v, double l) => (int)Math.Clamp(l + (v - l) * 1.55, 0, 255);
+            int V(double v, double l) => (int)Math.Clamp(l + (v - l) * k, 0, 255);
             return V(r, l) << 16 | V(g, l) << 8 | V(b, l);
         }
 
         /// <summary>Среднее по соседям вдоль строки (step — шаг к соседу, line — шаг к следующей строке).</summary>
-        static void Blur(int[] from, int[] to, int len, int lines, int step, int line)
+        static void Blur(int[] from, int[] to, int len, int lines, int step, int line, int R)
         {
-            const int R = 3;
             for (int y = 0; y < lines; y++)
                 for (int x = 0; x < len; x++)
                 {
@@ -67,7 +74,7 @@ namespace NIsland.Core
                         int p = from[y * line + Math.Clamp(x + k, 0, len - 1) * step];
                         r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255;
                     }
-                    const int n = 2 * R + 1;
+                    int n = 2 * R + 1;
                     to[y * line + x * step] = r / n << 16 | g / n << 8 | b / n;
                 }
         }

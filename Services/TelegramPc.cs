@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -45,6 +45,8 @@ namespace NIsland.Services
 
         static readonly string[] HiddenProcs = { "nisland", "textinputhost", "shellexperiencehost", "searchhost", "startmenuexperiencehost", "lockapp" };
 
+        /// <summary>Самопроверка смотрит на своё же окно.</summary>
+        internal static bool TestOwn;
         public static List<Win> ListWindows()
         {
             var list = new List<Win>();
@@ -65,7 +67,7 @@ namespace NIsland.Services
                     GetWindowThreadProcessId(h, out var pid);
                     string proc = "";
                     try { using var p = Process.GetProcessById((int)pid); proc = p.ProcessName; } catch { }
-                    if (HiddenProcs.Contains(proc.ToLowerInvariant())) return true;
+                    if (HiddenProcs.Contains(proc.ToLowerInvariant()) && !TestOwn) return true;
                     list.Add(new Win(h, title, proc, IsIconic(h), h == fg));
                 }
                 catch { }
@@ -90,8 +92,12 @@ namespace NIsland.Services
         public static void Focus(IntPtr h)
         {
             if (IsIconic(h)) ShowWindow(h, 9 /*SW_RESTORE*/);
-            Key(0x12, false); Key(0x12, true);
+            if (GetForegroundWindow() == h) return;
+            // Windows пускает вперёд только того, кто нажимал клавиши. Одинокий Alt открыл бы в программе меню,
+            // поэтому внутри него — пустая клавиша 0xE8: она ничего не значит, но меню отменяет
+            Key(0x12, false); Key(0xE8, false); Key(0xE8, true);
             SetForegroundWindow(h);
+            Key(0x12, true);
         }
 
         public static string WindowAction(IntPtr h, char act)
@@ -158,6 +164,13 @@ namespace NIsland.Services
             }
             if (name.Length >= 2 && (name[0] is 'f' or 'F') && int.TryParse(name[1..], out var f) && f is >= 1 and <= 24) return (ushort)(0x70 + f - 1);
             return null;
+        }
+
+        /// <summary>Коды клавиш сочетания; null — такого не бывает.</summary>
+        internal static int[] Keys(string combo)
+        {
+            var all = (combo ?? "").Replace(" ", "").Split('+', StringSplitOptions.RemoveEmptyEntries).Select(Parse).ToArray();
+            return all.Length is 0 or > 4 || all.Any(k => k == null) ? null : all.Select(k => k is 0x5B or 0x5C ? 0x5B : (int)k.Value).ToArray();
         }
 
         /// <summary>Сочетание клавиш: «ctrl+shift+esc», «alt+f4», «space». Возвращает null, если всё нажато.</summary>
@@ -244,6 +257,13 @@ namespace NIsland.Services
             return SystemParametersInfo(0x14 /*SPI_SETDESKWALLPAPER*/, 0, path, 3) ? null : "Windows не приняла картинку";
         }
 
+        /// <summary>Снять кусок экрана. Заблокированный экран Windows не отдаёт — говорим об этом словами.</summary>
+        internal static void Copy(System.Drawing.Graphics g, System.Drawing.Rectangle r)
+        {
+            try { g.CopyFromScreen(r.Left, r.Top, 0, 0, r.Size); }
+            catch (System.ComponentModel.Win32Exception) { throw new InvalidOperationException(I18n.T("Экран ПК заблокирован — снимок получится после входа в Windows")); }
+        }
+
         /// <summary>Снимок экрана: все мониторы, один монитор (1, 2…) или активное окно (-1). JPEG — быстро, PNG — без потерь.</summary>
         public static byte[] Screenshot(int which, bool png)
         {
@@ -255,7 +275,7 @@ namespace NIsland.Services
             else
                 r = System.Windows.Forms.SystemInformation.VirtualScreen;
             using var bmp = new System.Drawing.Bitmap(r.Width, r.Height);
-            using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(r.Left, r.Top, 0, 0, r.Size);
+            using (var g = System.Drawing.Graphics.FromImage(bmp)) Copy(g, r);
             using var ms = new MemoryStream();
             if (png) bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
             else
@@ -321,21 +341,43 @@ namespace NIsland.Services
         //  Голос: прочитать текст вслух на ПК
         // ------------------------------------------------------------------
 
-        public static async Task Speak(string text, string language = null)
+        /// <summary>Сказать вслух: живым голосом, если он скачан, иначе голосом Windows.</summary>
+        public static async Task Speak(string text, string language = null, double rate = 1, CancellationToken ct = default)
+        {
+            if (Tongue.On && (language is null || language.Length >= 2 && language[..2].ToLowerInvariant() is "ru" or "uk" or "en"))
+            {
+                // длинный текст — по предложениям: первое звучит сразу, остальные готовятся на ходу
+                var next = Task.FromResult<Tongue.Voice>(null); var parts = System.Text.RegularExpressions.Regex.Split(text, @"(?<=[.!?…])\s+|\n+").Where(x => x.Trim() != "").ToList();
+                for (int i = 0; i < parts.Count && !ct.IsCancellationRequested; i++)
+                {
+                    int at = i; var v = await (i == 0 ? Task.Run(() => Tongue.Say(parts[at], rate, lang: language?[..2].ToLowerInvariant()), ct) : next);
+                    if (v == null) { await SpeakPlain(string.Join(" ", parts.Skip(i)), language, rate, ct); return; }
+                    next = i + 1 < parts.Count ? Task.Run(() => Tongue.Say(parts[at + 1], rate, lang: language?[..2].ToLowerInvariant()), ct) : next;
+                    await Speaker.Play(v.Wav, ct);
+                }
+                return;
+            }
+            await SpeakPlain(text, language, rate, ct);
+        }
+
+        /// <summary>Голос, который уже есть в Windows.</summary>
+        public static async Task SpeakPlain(string text, string language = null, double rate = 1, CancellationToken ct = default)
         {
             using var synth = new global::Windows.Media.SpeechSynthesis.SpeechSynthesizer();
+            synth.Options.SpeakingRate = Math.Clamp(rate, 0.5, 3);
             string lang = language is { Length: >= 2 } ? language[..2].ToLowerInvariant() : text.Any(c => c is 'і' or 'ї' or 'є' or 'ґ' or 'І' or 'Ї' or 'Є') ? "uk" : text.Any(c => c is >= 'А' and <= 'я') ? "ru" : "en";
             var voice = global::Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Language.StartsWith(lang, StringComparison.OrdinalIgnoreCase))
                         ?? (lang == "uk" ? global::Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Language.StartsWith("ru")) : null);
             if (voice != null) synth.Voice = voice;
             using var stream = await synth.SynthesizeTextToStreamAsync(text);
             var wav = await Read(stream);
-            await Task.Run(() =>
-            {
-                using var ms = new MemoryStream(wav);
-                using var player = new System.Media.SoundPlayer(ms);
-                player.PlaySync();
-            });
+            using var ms = new MemoryStream(wav);
+            using var player = new System.Media.SoundPlayer(ms);
+            // длину берём из заголовка: SoundPlayer не говорит, когда закончил, а ждать его «до конца» — значит не уметь замолчать
+            double sec = wav.Length > 44 ? (wav.Length - 44) / (double)Math.Max(8000, BitConverter.ToInt32(wav, 28)) : 0;
+            if (ct.IsCancellationRequested) return;
+            player.Play();
+            try { await Task.Delay(TimeSpan.FromSeconds(sec + 0.12), ct); } catch (OperationCanceledException) { player.Stop(); }
         }
 
         // ------------------------------------------------------------------
@@ -417,10 +459,7 @@ namespace NIsland.Services
 
         public static void Recycle(string path)
         {
-            if (Directory.Exists(path))
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-            else
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            if (Trash.Send(path) is string why) throw new IOException(why);
         }
 
         /// <summary>Упаковать папку во временный zip (для отправки). null — папка слишком большая.</summary>

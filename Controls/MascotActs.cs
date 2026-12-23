@@ -23,7 +23,8 @@ namespace NIsland.Controls
         uint _danceSeed = 1;
 
         static readonly (string Key, double Sec)[] Common =
-            { ("look", 2.6), ("stretch", 2.4), ("hop", 1.1), ("scratch", 1.9), ("tap", 2.2), ("tilt", 2.0), ("wiggle", 1.4), ("hum", 2.6), ("peek", 2.4), ("hug", 2.0) };
+            { ("look", 2.6), ("stretch", 2.4), ("hop", 1.1), ("scratch", 1.9), ("tap", 2.2), ("tilt", 2.0), ("wiggle", 1.4), ("hum", 2.6), ("peek", 2.4), ("hug", 2.0),
+                ("bow", 2.2), ("flex", 2.6), ("shrug", 1.7), ("balance", 3.0), ("peekaboo", 2.8), ("plane", 3.0), ("clap", 1.8), ("dust", 2.2) };
 
         static (string Key, double Sec)[] Own(string skin) => skin switch
         {
@@ -90,17 +91,17 @@ namespace NIsland.Controls
         void Start(string act, double sec) { _act = act; _actLen = sec; _actAt = _t; _forced = true; }
 
         /// <summary>Лента кадров для проверки: привычка или танец, снятые через равные промежутки.</summary>
-        internal static System.Windows.Media.Imaging.BitmapSource[] Film(string skin, string act, int frames, int size)
+        internal static System.Windows.Media.Imaging.BitmapSource[] Film(string skin, string act, int frames, int size, int style = 1, int section = 1)
         {
-            var rig = new MascotRig(5) { Skin = skin, Hat = "none", Tint = OwnColor(skin), Accent = System.Windows.Media.Color.FromRgb(0x30, 0xD5, 0xFF), Shadow = true, Bpm = 120, Level = 0.7 };
+            var rig = new MascotRig(5) { Skin = skin, Hat = "none", Tint = OwnColor(skin), Accent = System.Windows.Media.Color.FromRgb(0x30, 0xD5, 0xFF), Shadow = true, Bpm = 120, Level = 0.7, Style = style, Section = section, Energy = section == 3 ? 0.9 : 0.5, Sing = true };
             rig._blinkAt = 1e9;
             for (int i = 0; i < 20; i++) rig.Step(0.05, act == null ? "dance" : "idle");
-            double sec = act == null ? 8 * frames * 0.5 + 0.2 : Own(skin).Concat(Common).First(a => a.Key == act).Sec;
+            double sec = act == null ? 2.13 * frames : Own(skin).Concat(Common).First(a => a.Key == act).Sec;
             if (act != null) rig.Start(act, sec);
             var r = new System.Windows.Media.Imaging.BitmapSource[frames];
             for (int f = 0; f < frames; f++)
             {
-                for (double t = 0; t < sec / (frames + 1); t += 0.04) rig.Step(0.04, act == null ? "dance" : "idle");
+                for (double t = 0; t < sec / (frames + 1); t += 0.04) { rig.Held += 0.04; rig.Step(0.04, act == null ? "dance" : "idle"); }
                 var px = new int[size * size];
                 rig.Draw(px, size, size, size * 0.27, size * 0.5, size * 0.60, out _);
                 r[f] = System.Windows.Media.Imaging.BitmapSource.Create(size, size, 96, 96, System.Windows.Media.PixelFormats.Pbgra32, null, px, size * 4);
@@ -108,6 +109,7 @@ namespace NIsland.Controls
             return r;
         }
         internal static string[] ActsOf(string skin) => Own(skin).Select(a => a.Key).ToArray();
+        internal static string[] CommonActs => Common.Select(a => a.Key).ToArray();
 
         /// <summary>Полный оборот: вторую половину считаем от минус половины, чтобы в конце не раскручиваться обратно.</summary>
         static double Whirl(double u) { double a = Ease(u) * Math.PI * 2; return a > Math.PI ? a - Math.PI * 2 : a; }
@@ -129,6 +131,25 @@ namespace NIsland.Controls
                 case "hum": p.Roll += F(Sin(s * 3.4) * 0.10); Eyes(ref p, 2); Mouth(ref p, 0.06, 0.2, 0.25); Rise(2, U(Accent), 2, 0.55, 0.14, 0.5, 0.4); break;
                 case "peek": p.X += F(arc * 0.22); p.Roll -= F(arc * 0.16); p.Yaw += F(arc * 0.35); p.LookX = 1; p.Eye = 1.1f; Mouth(ref p, 0.06, 0.1, 0.25); break;
                 case "hug": Hands(ref p, -0.30, -0.24, 0.84, 0.30, -0.30, 0.86); Eyes(ref p, 1); p.Blush = 0.8f; p.Roll += F(Sin(s * 4) * 0.05); Mouth(ref p, 0.13, 1); break;
+                case "bow": { double b = Ease(Math.Min(1, Math.Min(u, 1 - u) * 3.6)); p.Pitch += F(0.42 * b); Hands(ref p, -0.88 + 0.70 * b, -0.32 + 0.12 * b, 0.28 + 0.58 * b, 0.88 + 0.08 * b, -0.32 + 0.30 * b, 0.28 - 0.2 * b); Eyes(ref p, 1); Mouth(ref p, 0.13, 1); break; }
+                case "flex":
+                {
+                    double b = 0.5 + 0.5 * Sin(s * 7); Hands(ref p, -0.82 + 0.10 * b, 0.34 + 0.10 * b, 0.30, 0.82 - 0.10 * b, 0.34 + 0.10 * b, 0.30);
+                    p.Squash *= F(1 - 0.03 * b); Brows(ref p, 0.3, 0.3, -0.05); Mouth(ref p, 0.14, 0.7, 0.2, 0, 1); if (u > 0.4) Add(1, Gold, 0.80, 0.66, 0.9, 0.12 * arc, s * 2, arc); break;
+                }
+                case "shrug": Hands(ref p, -0.98, -0.02 + 0.10 * arc, 0.42, 0.98, -0.02 + 0.10 * arc, 0.42); p.Y += F(0.02 * arc); p.Roll += F(0.13 * arc); p.LookY = 0.5f; Brows(ref p, 0.1, 0.1, 0.5, 0.7); Mouth(ref p, 0.08, -0.4); break;
+                case "balance":
+                    p.FootR += F(0.20 * arc); p.Roll += F(Sin(s * 5.5) * 0.15 * arc); p.X += F(Sin(s * 5.5 + 1) * 0.04); Hands(ref p, -0.98, 0.10 + Sin(s * 5.5) * 0.20, 0.10, 0.98, 0.10 - Sin(s * 5.5) * 0.20, 0.10);
+                    Mouth(ref p, 0.07, 0.1, 0.3); p.Eye = 1.06f; break;
+                case "peekaboo":
+                {
+                    double h = u < 0.55 ? 1 : 1 - Ease((u - 0.55) / 0.10); Hands(ref p, -0.88 + 0.60 * h, -0.32 + 0.50 * h, 0.28 + 0.62 * h, 0.88 - 0.60 * h, -0.32 + 0.50 * h, 0.28 + 0.62 * h);
+                    if (h > 0.5) { Eyes(ref p, 2); Mouth(ref p, 0.09, 0.6); } else { p.Eye = 1.14f; Mouth(ref p, 0.17, 1, 0.8, 0.8); p.Y += F(0.10 * Up(Sin((u - 0.55) * 14))); p.Blush = 0.5f; }
+                    break;
+                }
+                case "plane": p.Roll += F(Sin(u * Math.PI * 4) * 0.24); p.X += F(Sin(u * Math.PI * 2) * 0.26); p.Y += F(0.10 * arc); p.Yaw += F(Math.Cos(u * Math.PI * 2) * 0.4 * arc); Hands(ref p, -1.0, 0.04, 0.0, 1.0, 0.04, 0.0); Mouth(ref p, 0.12, 0.9, 0.35); Eyes(ref p, 1); break;
+                case "clap": { double b = Math.Pow(Math.Abs(Sin(s * 9)), 2); Hands(ref p, -0.12 - 0.46 * b, 0.0, 0.88 - 0.2 * b, 0.12 + 0.46 * b, 0.0, 0.88 - 0.2 * b); Eyes(ref p, 1); Mouth(ref p, 0.15, 1, 0.35, 0.6); break; }
+                case "dust": { bool r = u > 0.5; double b = Sin(s * 15) * 0.07; if (r) { p.Rx = F(-0.60 + b); p.Ry = 0.06f; p.Rz = 0.72f; } else { p.Lx = F(0.60 + b); p.Ly = 0.06f; p.Lz = 0.72f; } p.Yaw += r ? -0.2f : 0.2f; p.LookX = r ? -0.8f : 0.8f; p.LookY = -0.2f; p.Lid = 0.2f; break; }
                 // --- свои повадки
                 case "groom":
                     Hands(ref p, -0.88, -0.32, 0.28, 0.46 - 0.10 * Sin(s * 9), -0.04 + 0.16 * Sin(s * 9), 0.74); p.Roll += F(0.10); p.Yaw += 0.15f;
@@ -188,36 +209,34 @@ namespace NIsland.Controls
             if (SinceBeat < 0.08) _beat += (Math.Round(_beat - SinceBeat * Bpm / 60.0) - (_beat - SinceBeat * Bpm / 60.0)) * 0.22;
         }
 
-        /// <summary>Десять движений; каждые восемь ударов — новое, порядок у каждой песни свой.</summary>
+        /// <summary>Что слышно в музыке: момент песни, её вид, сила, удар, сколько длится момент и поют ли сейчас.</summary>
+        public int Section = 1, Style = 1;
+        public double Energy = 0.5, Punch, Held;
+        public bool Sing;
+        int _move = -1, _part = -1;
+        bool _half;
+
+        /// <summary>
+        /// Танец: движение выбирает и рисует ядро (native/src/dance.rs) — по виду музыки и моменту песни.
+        /// Здесь — плавная смена движений, ноты и конфетти на припеве.
+        /// </summary>
         void Dance(ref Rust.Pose p)
         {
-            double ph = _beat * Math.PI * 2, half = ph / 2, lv = Math.Clamp(Level, 0, 1), side = Sin(half), bar = _beat % 8;
-            p.Y = F(Math.Abs(Sin(half)) * (0.10 + lv * 0.20));
-            p.Squash = F(1 + Math.Cos(ph) * 0.06 * (0.5 + lv));
-            p.Roll = F(side * 0.13);
-            p.FootL = F(Up(side) * 0.16); p.FootR = F(Up(-side) * 0.16);
-            p.Tail = F(side * 1.2); p.Wing = F(Sin(ph) * 0.8);
-            uint n = (uint)(_beat / 8) + 1;
-            switch ((int)(((n * 2654435761u ^ _danceSeed * 40503u) >> 7) % 10))
+            // быстрые песни танцуют вполовину: за каждым ударом на 170 BPM никто не успевает
+            bool half = _half ? Bpm > 148 : Bpm > 160;
+            var s = new Rust.Step
             {
-                case 0: Hands(ref p, -0.95, -0.05 + side * 0.38, 0.35, 0.95, -0.05 - side * 0.38, 0.35); p.Yaw += F(side * 0.30); break;
-                case 1: Hands(ref p, -0.78 + side * 0.16, 0.62, 0.25, 0.78 + side * 0.16, 0.62, 0.25); break;
-                case 2: Hands(ref p, -0.55, -0.15 + Sin(ph) * 0.10, 0.78, 0.55, -0.15 - Sin(ph) * 0.10, 0.78); p.Yaw += F(Sin(half / 2) * 0.8); break;
-                case 3: { bool r = Sin(half / 2) > 0; Hands(ref p, r ? -0.7 : -0.98, r ? -0.4 : 0.60, 0.4, r ? 0.98 : 0.7, r ? 0.60 : -0.4, 0.4); break; }
-                case 4:   // полный оборот раз в четыре удара
-                    p.Yaw += F(Ease(Math.Clamp(bar % 4 / 1.6, 0, 1)) * Math.PI * 2); Hands(ref p, -1.0, 0.12, 0.1, 1.0, 0.12, 0.1); break;
-                case 5:   // волна из руки в руку
-                    Hands(ref p, -0.96, 0.08 + 0.34 * Sin(ph / 2), 0.25, 0.96, 0.08 + 0.34 * Sin(ph / 2 - 1.6), 0.25); p.Roll = F(Sin(ph / 2 - 0.8) * 0.16); break;
-                case 6:   // «флосс»: руки в одну сторону, корпус в другую
-                    Hands(ref p, -0.62 + side * 0.42, -0.42, 0.35 + 0.3 * side, 0.62 + side * 0.42, -0.42, 0.35 + 0.3 * side); p.X -= F(side * 0.12); break;
-                case 7:   // хлопки точно в удар
-                    { double c = Math.Pow(Math.Abs(Math.Cos(half)), 3); Hands(ref p, -0.70 + 0.58 * c, 0.02, 0.62 + 0.25 * c, 0.70 - 0.58 * c, 0.02, 0.62 + 0.25 * c); break; }
-                case 8:   // руки качают потолок
-                    Hands(ref p, -0.70, 0.52 + 0.22 * Math.Abs(side), 0.3, 0.70, 0.52 + 0.22 * Math.Abs(side), 0.3); p.Pitch -= 0.08f; break;
-                default:  // лунная походка
-                    p.X += F(Sin(half / 4) * 0.30); p.Yaw += F(0.9 * Math.Sign(Math.Cos(half / 4))); p.Y *= 0.3f; p.Pitch += 0.08f;
-                    Hands(ref p, -0.80, -0.35 + side * 0.18, 0.3 + side * 0.3, 0.80, -0.35 - side * 0.18, 0.3 - side * 0.3); break;
+                Beat = F((_beat < 0 ? 0 : _beat) * (half ? 0.5 : 1)), Energy = F(Energy), Punch = F(Punch), Level = F(Math.Clamp(Level, 0, 1)), Held = F(Held),
+                Section = Section, Style = Style, Seed = _danceSeed, Skin = p.Skin, Sing = Sing ? 1 : 0,
+            };
+            int id = Rust.Dance(s, ref p);
+            if (id != _move || Section != _part || half != _half)
+            {
+                if (_any && _move >= 0 && _blend >= 1) { _from = _shown; _blend = 0; }
+                if (Section == 3 && _part is >= 0 and < 3 && Style != 0) { Burst(2, 5, U(Accent)); Burst(4, 9); }
+                (_move, _part, _half) = (id, Section, half);
             }
+            if (Section != 2) Rise(2, U(Accent), Section == 3 ? 4 : 2, Section == 3 ? 0.7 : 0.4, 0.15, 0, 0.95);
         }
 
         /// <summary>Новая песня — новый порядок движений.</summary>

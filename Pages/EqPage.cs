@@ -27,7 +27,6 @@ namespace NIsland.Pages
             _status.Foreground = UI.Dim;
             _status.TextWrapping = TextWrapping.Wrap;
             _status.TextTrimming = TextTrimming.None;
-            _status.MaxHeight = 44;
             _device.Foreground = UI.Faint;
             _on.Checked += (_, __) => { if (!_syncing) Equalizer.SetOn(true); };
             _on.Unchecked += (_, __) => { if (!_syncing) Equalizer.SetOn(false); };
@@ -60,12 +59,10 @@ namespace NIsland.Pages
             BoostText();
             var head = UI.Grid("a,*,a,a").Add(_on, UI.Fit(UI.Text("Эквалайзер", 13.5, true)).At(0, 1).M(8, 0, 6, 0), boost.At(0, 2).M(0, 0, 4, 0),
                 UI.IconBtn("\uE713", () => App.ShowSettings("eq"), 11, 24, "Настройки эквалайзера").At(0, 3));
-            var left = UI.Grid(null, "a,a,a,*").Add(
+            var left = UI.Grid(null, "a,*").Add(
                 head,
-                _status.At(1, 0).M(0, 4, 0, 2),
-                UI.Col(_install, _device).At(2, 0).M(0, 2, 0, 4),
-                new ScrollViewer { Content = _presets, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 6) }.At(3, 0));
-            left.Width = 200;
+                new ScrollViewer { Content = UI.Col(_status.M(0, 0, 0, 2), _install, _device.M(0, 2, 0, 6), _presets), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 4, 0, 4) }.At(1, 0));
+            left.Width = 210;
 
             // во время перетаскивания применяем не чаще 6 раз в секунду — APO перечитывает файл при каждом изменении
             var throttle = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };

@@ -409,60 +409,6 @@ namespace NIsland.Services
             return UserFiles(UserDirs("Downloads")).Where(f => f.LastWriteTime < cutoff && f.LastAccessTime < cutoff)
                                                     .OrderByDescending(f => f.Length).Take(60).ToList();
         });
-
-        /// <summary>Дубликаты (одинаковое содержимое) в личных папках: сначала по размеру, потом по хешу.</summary>
-        public static Task<List<List<FileInfo>>> Duplicates(long minBytes = 512 * 1024) => Task.Run(() =>
-        {
-            var bySize = UserFiles(UserDirs("Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music"))
-                .Where(f => f.Length >= minBytes).GroupBy(f => f.Length).Where(g => g.Count() > 1);
-            var res = new List<List<FileInfo>>();
-            foreach (var g in bySize)
-            {
-                foreach (var h in g.GroupBy(f => Hash(f)).Where(h => h.Key != null && h.Count() > 1))
-                    res.Add(h.OrderBy(f => f.CreationTime).ToList());
-                if (res.Count >= 40) break;
-            }
-            return res.OrderByDescending(l => l[0].Length * (l.Count - 1)).ToList();
-        });
-
-        static string Hash(FileInfo f)
-        {
-            try
-            {
-                using var s = f.OpenRead();
-                // первые и последние 1 МБ + размер — быстро и надёжно для фото/видео/архивов
-                var buf = new byte[Math.Min(f.Length, 1 << 20)];
-                int n = s.Read(buf, 0, buf.Length);
-                using var sha = SHA1.Create();
-                sha.TransformBlock(buf, 0, n, null, 0);
-                if (f.Length > buf.Length * 2L)
-                {
-                    s.Seek(-buf.Length, SeekOrigin.End);
-                    n = s.Read(buf, 0, buf.Length);
-                }
-                sha.TransformFinalBlock(buf, 0, n);
-                return Convert.ToHexString(sha.Hash) + f.Length;
-            }
-            catch { return null; }
-        }
-
-        /// <summary>Пустые папки в личных каталогах (без системных и скрытых).</summary>
-        public static Task<List<string>> EmptyFolders() => Task.Run(() =>
-        {
-            var res = new List<string>();
-            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden };
-            foreach (var d in UserDirs("Downloads", "Desktop", "Documents"))
-            {
-                try
-                {
-                    foreach (var sub in Directory.EnumerateDirectories(d, "*", opts))
-                        try { if (!Directory.EnumerateFileSystemEntries(sub).Any()) res.Add(sub); } catch { }
-                }
-                catch { }
-                if (res.Count > 200) break;
-            }
-            return res;
-        });
     }
 
     /// <summary>

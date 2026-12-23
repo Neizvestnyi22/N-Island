@@ -204,6 +204,5 @@ namespace NIsland.Services
         internal Task<bool> TestPushEvent(string kind, string title, bool silent) => PushEvent(kind, "🔔", title, "", null, silent);
         internal Task<bool> TestPushPcText(string html) => PushPcText(html);
         internal void TestRememberSent(long id, string kind) { lock (_widgets) _widgets[id] = (kind, DateTime.Now); lock (_wSentAt) _wSentAt[id] = DateTime.Now; }
-        internal long TestEventsMsg => _eventsMsg;
     }
 }

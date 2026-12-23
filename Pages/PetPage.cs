@@ -144,7 +144,7 @@ namespace NIsland.Pages
             Mirror();
             var st = Pet.State;
             _name.Text = Pet.Name;
-            _level.Text = $"Уровень {Pet.Level} · {I18n.T(Pet.Title)}";
+            _level.Text = I18n.T("Уровень ") + $"{Pet.Level} · {I18n.T(Pet.Title)}";
             _level.ToolTip = $"Опыт: {st.Xp} · кормили {st.Fed}, играли {st.Played}, гладили {st.Petted}";
             double[] v = { st.Food, st.Energy, st.Joy };
             for (int i = 0; i < 3; i++)

@@ -117,10 +117,10 @@ mod tests {
 
     #[test]
     fn counts_the_source_folder() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let sum = |p: PathBuf| -> u64 { std::fs::read_dir(p).unwrap().map(|e| e.unwrap().metadata().unwrap()).filter(|m| m.is_file()).map(|m| m.len()).sum() };
-        let t = size(&wide(root), 0, true, 5000);
-        assert_eq!((t.bytes as u64, t.partial), (sum(root.into()) + sum(root.join("src")), 0));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        fn sum(p: &Path) -> u64 { std::fs::read_dir(p).unwrap().map(|e| e.unwrap()).map(|e| { let m = e.metadata().unwrap(); if m.is_dir() { sum(&e.path()) } else { m.len() } }).sum() }
+        let t = size(&wide(&root), 0, true, 5000);
+        assert_eq!((t.bytes as u64, t.partial), (sum(&root), 0));
         assert!(t.files >= 8);
     }
 

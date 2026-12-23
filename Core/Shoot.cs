@@ -16,7 +16,7 @@ namespace NIsland.Core
     /// NISLAND_SHOOT_WHAT = settings | center | island, NISLAND_SHOOT_ONLY = ключи через запятую.
     /// NISLAND_SHOOT_WINDOW = снимать окно целиком, NISLAND_SHOOT_SCALE = во сколько раз крупнее.
     /// </summary>
-    static class Shoot
+    static partial class Shoot
     {
         internal static string Env(string n) => Environment.GetEnvironmentVariable(n) ?? "";
 
@@ -35,7 +35,7 @@ namespace NIsland.Core
                 int part = half.Length == 2 ? int.Parse(half[0]) : 0, parts = half.Length == 2 ? int.Parse(half[1]) : 1, n = 0;
                 bool Mine(string key) => (only.Length == 0 || only.Contains(key)) && n++ % parts == part;
                 await Task.Delay(1500);
-                if (Env("NISLAND_SHOOT_MUSIC") != "") { Services.MediaService.I.Demo(); Services.TrackBook.I.Demo(); }
+                if (Env("NISLAND_SHOOT_MUSIC") != "") { Services.MediaService.I.Demo(); Services.TrackBook.I.Demo(); Services.AudioCapture.I.Demo = true; }
                 if (Env("NISLAND_SHOOT_WHAT") == "notify")
                 {
                     foreach (var (name, wait) in App.Island.DemoNotify())
@@ -45,14 +45,30 @@ namespace NIsland.Core
                     }
                 }
                 else if (Env("NISLAND_SHOOT_WHAT") == "glide") { Controls.Glider.Flat = false; await Glide(dir); }
+                else if (Env("NISLAND_SHOOT_WHAT") == "lag") await Lag(dir);
                 else if (Env("NISLAND_SHOOT_WHAT") == "fields") await FieldCrawl.Run(dir);
                 else if (Env("NISLAND_SHOOT_WHAT") == "lang") await Untranslated(dir);
+                else if (Env("NISLAND_SHOOT_WHAT") == "viz")
+                {
+                    VisualizerWindow.Open();
+                    foreach (var (name, w, h, tab) in new[] { ("dock", 1100, 660, ""), ("cover", 1100, 660, ""), ("lyrics", 1100, 660, ""), ("split", 1100, 660, ""), ("styles", 1100, 660, "styles"), ("color", 1100, 660, "color"), ("fx", 1100, 660, "fx"), ("sound", 1100, 660, "sound"), ("view", 1100, 660, "view"), ("text", 1100, 660, "text"), ("audio", 1100, 660, "audio"), ("player", 1100, 660, "player"), ("songs", 1100, 660, "songs"), ("looks", 1100, 660, "looks"), ("vinyl", 1100, 660, ""), ("small", 560, 360, ""), ("mini", 380, 214, "") })
+                    {
+                        if (!Mine(name)) continue;
+                        Store.Settings.VizLayout = name is "cover" or "lyrics" or "split" ? name : name == "vinyl" ? "cover" : "scene";
+                        Store.Settings.VizCoverShape = name == "vinyl" ? "vinyl" : "round";
+                        VisualizerWindow.Stage(w, h, tab);
+                        await Task.Delay(tab == "styles" ? 9000 : 1800);
+                        Save((FrameworkElement)VisualizerWindow.Current.Content, Colors.Transparent, Path.Combine(dir, "p-" + name + ".png"));
+                    }
+                }
                 else if (Env("NISLAND_SHOOT_WHAT") == "picker")
                 {
                     var box = SettingsWindow.SoundPopup(App.Island.Island, "drop", "Как у всех", _ => { });
                     await Task.Delay(900);
                     Save(box, Colors.Transparent, Path.Combine(dir, "p-picker.png"));
                 }
+                else if (Env("NISLAND_SHOOT_WHAT") == "chat") await ShootChat(dir);
+                else if (Env("NISLAND_SHOOT_WHAT") == "windows") await ShootWindows(dir);
                 else if (Env("NISLAND_SHOOT_WHAT") == "island")
                 {
                     foreach (var (key, _, on) in App.Island.PageList())
@@ -64,8 +80,9 @@ namespace NIsland.Core
                         var (all, dead) = Services.SelfTest.DeadButtons(App.Island.Island);
                         File.AppendAllText(Path.Combine(dir, "buttons.txt"), $"{key}\t{all}\t{string.Join("; ", dead)}\n");
                         if (key == "media" && Env("NISLAND_SHOOT_MUSIC") != "" && App.Island.PageOf("media") is Pages.MediaPage player)
-                            foreach (var tab in new[] { "played", "song", "sum" })
+                            foreach (var tab in new[] { "played", "fav", "mix", "song", "sum" })
                             {
+                                if (tab == "mix" && Services.MediaService.I.Tracks == null) continue;
                                 player.ShowHistory(tab);
                                 await Task.Delay(tab == "song" ? 3500 : 700);
                                 Save(App.Island.Island, Colors.Transparent, Path.Combine(dir, "p-media-" + tab + ".png"));
@@ -81,7 +98,7 @@ namespace NIsland.Core
                     {
                         if (!Mine(key)) continue;
                         w.Open(key);
-                        await Task.Delay(key == "overview" ? 20000 : center ? 4000 : 650);
+                        await Task.Delay(key == "overview" ? 20000 : center || key == "agents" ? 6000 : 650);
                         if (Env("NISLAND_SHOOT_CLICK") != "") await Press(w.PageRoot);
                         Save(Env("NISLAND_SHOOT_WINDOW") != "" ? (FrameworkElement)w.Content : w.PageRoot, Looks.Bg, Path.Combine(dir, (center ? "c-" : "s-") + key + ".png"));
                     }
@@ -110,10 +127,15 @@ namespace NIsland.Core
             var boxes = All(root).OfType<System.Windows.Controls.TextBox>().Where(b => !b.IsReadOnly).ToList();
             foreach (var t in Env("NISLAND_SHOOT_TYPE").Split(';', StringSplitOptions.RemoveEmptyEntries))
                 boxes[int.Parse(t[..t.IndexOf('=')])].Text = t[(t.IndexOf('=') + 1)..];
-            var names = Env("NISLAND_SHOOT_CLICK").Split(';');
-            foreach (var b in All(root).OfType<System.Windows.Controls.Button>().Where(b => b.IsEnabled && names.Contains(b.Content as string ?? (b.Content as System.Windows.Controls.TextBlock)?.Text)).ToList())
-                b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            await Task.Delay(1000 * (int.TryParse(Env("NISLAND_SHOOT_WAIT"), out var s) ? s : 10));
+            // «Раз;Два>Три» — сначала нажать первые две кнопки, подождать и нажать третью
+            foreach (var step in Env("NISLAND_SHOOT_CLICK").Split('>'))
+            {
+                var names = step.Split(';');
+                foreach (var b in All(root).OfType<System.Windows.Controls.Primitives.ButtonBase>().Where(b => b.IsEnabled && names.Contains(b.Content as string ?? (b.Content as System.Windows.Controls.TextBlock)?.Text)).ToList())
+                    if (b is System.Windows.Controls.RadioButton rb) rb.IsChecked = true;
+                    else b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                await Task.Delay(1000 * (int.TryParse(Env("NISLAND_SHOOT_WAIT"), out var s) ? s : 10));
+            }
         }
 
         /// <summary>
@@ -179,6 +201,66 @@ namespace NIsland.Core
                 await Task.Delay(1600);
             }
             File.WriteAllText(Path.Combine(dir, "glide.txt"), log.ToString());
+        }
+
+        /// <summary>
+        /// Рывки плеера: паузы между кадрами окна и сколько времени основной поток занят. Раскрытие, спокойная игра, вкладки, сворачивание.
+        /// </summary>
+        static async Task Lag(string dir)
+        {
+            var at = new List<double>();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            TimeSpan last = default;
+            CompositionTarget.Rendering += (_, e) =>
+            {
+                var t = ((RenderingEventArgs)e).RenderingTime;
+                if (t == last) return;
+                last = t;
+                at.Add(watch.Elapsed.TotalMilliseconds);
+            };
+            double busy = 0, began = 0;
+            var hooks = App.Current.Dispatcher.Hooks;
+            int deep = 0;
+            hooks.OperationStarted += (_, __) => { if (deep++ == 0) began = watch.Elapsed.TotalMilliseconds; };
+            hooks.OperationCompleted += (_, __) => { if (--deep == 0) busy += watch.Elapsed.TotalMilliseconds - began; };
+            var log = new System.Text.StringBuilder();
+            async Task Part(string name, int ms, Action act)
+            {
+                at.Clear(); busy = 0;
+                double t0 = watch.Elapsed.TotalMilliseconds;
+                act();
+                await Task.Delay(ms);
+                var gaps = at.Zip(at.Skip(1), (a, b) => b - a).ToList();
+                if (gaps.Count == 0) { log.AppendLine(name + ": кадров не было"); return; }
+                gaps.Sort();
+                log.AppendLine($"{name,-12} кадров/с {gaps.Count * 1000.0 / (at[^1] - at[0]),3:0}  95% до {gaps[(int)(gaps.Count * 0.95)],3:0} мс  худший {gaps[^1],3:0}  дольше 25 мс {gaps.Count(g => g > 25),2}  занят {100 * busy / (watch.Elapsed.TotalMilliseconds - t0),3:0}%");
+            }
+            if (Env("NISLAND_SHOOT_ONLY") == "window")
+            {
+                App.Island.Collapse();
+                VisualizerWindow.Open();
+                await Task.Delay(1500);
+                foreach (var (name, layout) in new[] { ("рисунок", "scene"), ("обложка", "cover"), ("текст", "lyrics"), ("пополам", "split") })
+                {
+                    Store.Settings.VizLayout = layout;
+                    VisualizerWindow.Stage(1100, 660, "");
+                    await Task.Delay(1500);
+                    await Part(name, 4000, () => { });
+                }
+                Store.Settings.VizLayout = "scene";
+                await Part("панель", 1500, () => VisualizerWindow.Stage(1100, 660, "fx"));
+                await Part("размер", 1500, () => VisualizerWindow.Stage(900, 560, ""));
+                File.WriteAllText(Path.Combine(dir, "lag.txt"), log.ToString());
+                return;
+            }
+            foreach (int round in new[] { 1, 2 })
+            {
+                await Part("раскрытие", 1200, () => App.Island.Expand("media", true));
+                await Part("играет", 8000, () => { });
+                await Part("свернуть", 1000, () => App.Island.Collapse());
+                await Part("в покое", 2500, () => { });
+            }
+            File.WriteAllText(Path.Combine(dir, "lag.txt"), log.ToString());
         }
 
         /// <summary>Открыть все страницы и записать надписи, в которых осталась кириллица: язык берётся из настроек.</summary>

@@ -39,6 +39,22 @@ namespace NIsland.Controls
         [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
         [DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
 
+        IDisposable _ear;
+        /// <summary>Танцует — слушает музыку сам, где бы ни стоял: в островке, в окне плеера или на странице.</summary>
+        void Hear()
+        {
+            bool dance = Current is "dance" or "sing" && NIsland.Core.Rust.On && Store.Settings?.LiteMode != true;
+            if (!dance) { Deaf(); return; }
+            var a = NIsland.Services.AudioCapture.I;
+            _ear ??= a.Use(30);
+            if (!a.Running) return;
+            var h = a.Heard;
+            _rig.Level = a.Level; _rig.Bpm = a.Bpm; _rig.SinceBeat = a.SinceBeat;
+            _rig.Section = h.Section; _rig.Style = h.Style; _rig.Energy = h.Energy; _rig.Punch = h.Punch; _rig.Held = h.Held;
+            _rig.Sing = !string.IsNullOrWhiteSpace(NIsland.Services.MediaService.I.CurrentLyric);
+        }
+        void Deaf() { _ear?.Dispose(); _ear = null; }
+
         void StepSolid(double dt)
         {
             double s = Math.Min(ActualWidth, ActualHeight);
@@ -64,6 +80,7 @@ namespace NIsland.Controls
             _rig.LookY += (ly - _rig.LookY) * q;
             _rig.Skin = _skin; _rig.Hat = Hat; _rig.Tint = Tint; _rig.Bpm = Bpm; _rig.Level = Level; _rig.Jump = _jump; _rig.Spin = _spin;
             _rig.SinceBeat = SinceBeat; _rig.Acts = Store.Settings?.MascotActs != false && Store.Settings?.LiteMode != true;
+            Hear();
             bool was = _rig.Acting;
             _rig.Step(dt, Current);
             if (was != _rig.Acting) Retime();

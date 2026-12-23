@@ -19,6 +19,34 @@ namespace NIsland
 
         static (string Key, string Text, bool Ok)? _aiNote;   // итог «Добавить и проверить» — для страницы, которая откроется следом
 
+        static readonly (string Key, string Name)[] Protocols = { ("openai", "Chat Completions"), ("responses", "Responses API"), ("anthropic", "Anthropic (Claude)") };
+
+        /// <summary>Точка у имени: бесплатно, платно, лимит, подписка.</summary>
+        static string PriceWord(AiPrice x) => I18n.T(x.Kind switch { "free" => "бесплатно", "paid" => "платно", "tier" => "бесплатный лимит", "plan" => "подписка", _ => "цена неизвестна" });
+
+        /// <summary>Сколько стоит выбранная модель, откуда это известно и сколько уже потрачено.</summary>
+        UIElement[] MoneyRows(AiProvider cur)
+        {
+            var price = Ai.Price(cur);
+            var rows = new List<UIElement>();
+            var head = PriceWord(price) + (price.Known ? $" · {Ai.Money(price.Rates[0])} {I18n.T("вход")}, {Ai.Money(price.Rates[1])} {I18n.T("ответ за млн токенов")}" : "");
+            var seg = new[] { ("auto", "Определять"), ("free", "Бесплатный"), ("paid", "Платный") };
+            if (cur.Kind != "agent")
+                rows.Add(Row(head, I18n.T(price.Why), UI.Tabs(seg, S.AiPaid.GetValueOrDefault(cur.Key, "auto"), k => { if (k == "auto") S.AiPaid.Remove(cur.Key); else S.AiPaid[cur.Key] = k; Store.SaveSettings(); Open("ai"); }, 30, 12)));
+            else rows.Add(Row(head, I18n.T(price.Why), null));
+            if (cur.Custom && !price.Known && price.Kind != "free" && !Ai.Local(cur) || S.AiRates.ContainsKey(cur.Key))
+                rows.Add(Row("Своя цена", "Доллары за миллион токенов: вход и ответ. Например: 0.4 1.6", Field(S.AiRates.GetValueOrDefault(cur.Key, ""), 120, v => { if (v.Trim() == "") S.AiRates.Remove(cur.Key); else S.AiRates[cur.Key] = v.Trim(); Store.SaveSettings(); }, "0.4 1.6")));
+            if (Ai.Left(cur) is { Length: > 0 } left) rows.Add(Row("Лимит", null, UI.Text(left, 12, false, UI.Dim).Own()));
+            var day = Ai.SpentBy(cur.Key, 1); var month = Ai.SpentBy(cur.Key, 30);
+            string Sum(AiSpent x) => (x.Cost > 0 ? Ai.Money(x.Cost) + " · " : "") + $"{x.In + x.Out:N0} {I18n.T("ток.")}";
+            var note = month.Read > 0 && month.In > 0 ? $"{I18n.T("Из кэша взято")} {100.0 * month.Read / month.In:0}% {I18n.T("входа")}. " : "";
+            if (month.Blind > 0) note += $"{I18n.T("Ответов без известной цены:")} {month.Blind}.";
+            rows.Add(Row("Расход", note.Trim(), UI.Text($"{I18n.T("сегодня")} {Sum(day)}\n{I18n.T("за 30 дней")} {Sum(month)}", 12, false, UI.Dim).Own()));
+            rows.Add(Row("Беречь токены", "Только там, где за них платят: короче список инструментов, меньше лишнего из страниц и файлов, начало разговора читается из кэша", Toggle(nameof(Settings.AiSave))));
+            rows.Add(Row("Лимит в день", "Когда расход дойдёт до него, платные запросы остановятся, а отвечать будет запасной бесплатный", UI.Tabs(new[] { ("0", "Нет"), ("0.5", "$0.5"), ("1", "$1"), ("3", "$3"), ("10", "$10") }, S.AiDayLimit.ToString(System.Globalization.CultureInfo.InvariantCulture), k => S.AiDayLimit = double.Parse(k, System.Globalization.CultureInfo.InvariantCulture), 30, 12)));
+            return rows.ToArray();
+        }
+
         UIElement AiSec()
         {
             var cur = Ai.Current;
@@ -51,7 +79,7 @@ namespace NIsland
                             ToolTip = ready ? I18n.T("Готов к работе") : I18n.T(p.NeedsKey ? "Нужен ключ" : "Не настроен"),
                             Child = UI.Grid("a,*").Add(dot, UI.Col(
                                 new TextBlock { Text = p.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                                new TextBlock { Text = Ai.Model(p), FontSize = 10.5, Foreground = UI.Dim, TextTrimming = TextTrimming.CharacterEllipsis }).At(0, 1)),
+                                new TextBlock { Text = PriceWord(Ai.Price(p)) + (Ai.Model(p) == "" ? "" : " · " + Ai.Model(p)), FontSize = 10.5, Foreground = UI.Dim, TextTrimming = TextTrimming.CharacterEllipsis }).At(0, 1)),
                         };
                         card.MouseLeftButtonUp += (_, __) => { _aiFilter = search.Text; S.AiProvider = prov.Key; Open("ai"); };
                         wrap.Children.Add(card);
@@ -169,11 +197,29 @@ namespace NIsland
                 }
                 catch (Exception e) { test.Foreground = UI.Hex("#FF9F0A"); test.Text = I18n.T("Ошибка: ") + e.Message; }
             }, true);
+            bool probing = false;
+            var full = UI.Pill("Полная проверка", async () =>
+            {
+                if (probing) return;
+                probing = true;
+                test.Foreground = UI.Dim;
+                var lines = new List<string>();
+                test.Text = I18n.T("Проверяю ответ, действия, картинки…");
+                try
+                {
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(4));
+                    var all = await Ai.Probe(Now(), c => Dispatcher.BeginInvoke(new Action(() => { lines.Add($"{(c.Mark == "ok" ? "✓" : c.Mark == "no" ? "–" : "✕")} {I18n.T(c.Name)}: {c.Say}"); test.Text = string.Join("\n", lines); })), cts.Token);
+                    test.Foreground = UI.Hex(all.All(c => c.Mark != "bad") ? "#30D158" : "#FF9F0A");
+                }
+                catch (OperationCanceledException) { test.Text += "\n" + I18n.T("Проверка заняла слишком много времени"); }
+                probing = false;
+            });
+            full.ToolTip = I18n.T("Шесть коротких запросов: ответ, скорость, действия, результат, картинки, цена");
             var testAll = UI.Pill("Проверить все настроенные", async () =>
             {
                 test.Foreground = UI.Dim;
                 var lines = new List<string>();
-                foreach (var p in Ai.All.Where(x => Ai.Ready(x, out _) && (x.Key is "free" or "llm7" || Ai.HasKey(x) || x.Custom)).ToList())
+                foreach (var p in Ai.All.Where(x => Ai.Ready(x, out _) && (x.Key is "free" or "llm7" or "ovh" || Ai.HasKey(x) || x.Custom)).ToList())
                 {
                     test.Text = string.Join("\n", lines.Append(p.Name + " …"));
                     var sw = Stopwatch.StartNew();
@@ -191,13 +237,14 @@ namespace NIsland
             // ---------------- подключение выбранного ----------------
             var conn = new List<UIElement> { Row(cur.Name, cur.Note, null) };
             if (cur.NeedsKey || cur.Custom || cur.Key == "llm7") conn.Add(Wide("API-ключ", cur.Key == "llm7" ? "Необязательно: без ключа работает модель default." : null, keyRow));
-            conn.Add(Wide("Модель", cur.Kind == "anthropic"
-                ? "По умолчанию claude-opus-5-5. Можно выбрать claude-sonnet-5-5 или claude-haiku-5-5 — быстрее и дешевле."
+            if (cur.Key == "own") conn = BrainRows();
+            else conn.Add(Wide("Модель", cur.Kind == "anthropic"
+                ? "По умолчанию claude-opus-5-6. Можно выбрать claude-sonnet-5-6 или claude-haiku-5-5 — быстрее и дешевле."
                 : "Начни печатать — список отфильтруется. Список обновляется сам раз в 3 дня.", modelRow));
-            if (!cur.Custom)
+            if (!cur.Custom && cur.Key != "own")
                 conn.Add(Wide("Адрес сервера", cur.Kind == "anthropic" ? "Пусто — официальный api.anthropic.com. Можно указать свой прокси." : "Базовый адрес API (…/v1). Можно вставить и полный адрес с /chat/completions — он поправится сам.",
                     Field(Ai.Url(cur), 420, v => { Ai.SetUrl(cur, v); }, cur.BaseUrl)));
-            conn.Add(Wide("Проверка", null, UI.Col(UI.Row(testBtn, testAll.M(6, 0, 0, 0)), test.M(0, 6, 0, 0))));
+            if (cur.Key != "own" || HomeBrain.Installed) conn.Add(Wide("Проверка", null, UI.Col(UI.Row(testBtn, full.M(6, 0, 0, 0), testAll.M(6, 0, 0, 0)), test.M(0, 6, 0, 0))));
 
             // ---------------- редактирование своего провайдера ----------------
             UIElement edit = null;
@@ -209,7 +256,7 @@ namespace NIsland
                 var eHeaders = new TextBox { AcceptsReturn = true, Height = 54, Template = NIsland.Pages.Ago.PlainBox(), Foreground = Brushes.White, CaretBrush = Brushes.White, FontSize = 12, Text = Ai.Headers(c) };
                 eHeaders.LostFocus += (_, __) => Ai.UpdateCustom(cur.Key, x => Ai.SetHeaders(x, eHeaders.Text));
                 var eKind = new StackPanel { Orientation = Orientation.Horizontal };
-                foreach (var (k, label) in new[] { ("openai", "OpenAI-совместимый"), ("anthropic", "Anthropic (Claude)") })
+                foreach (var (k, label) in Protocols)
                 {
                     var kk = k;
                     var rb = new RadioButton { Style = UI.St("Segment"), Content = label, GroupName = "editkind", IsChecked = c.Kind == k };
@@ -223,6 +270,7 @@ namespace NIsland
                     Wide("Протокол", null, UI.Rail(eKind)),
                     Wide("Адрес API", "Вставь как в документации — «/chat/completions» и лишний «/» уберутся сами", eUrl),
                     Wide("Доп. заголовки", "По строке «Имя: значение». {key} — подставить ключ, например «api-key: {key}» для Azure (тогда «Bearer» не добавляется)", eHeaders),
+                    Wide("Не отвечает?", "Найдёт верный адрес, протокол и модель сам — несколькими короткими запросами", Fix(cur.Key)),
                     Row("Нужен API-ключ", null, eNeed),
                     Row("Удалить этого провайдера", null, UI.PillSure("Удалить", () => { Ai.RemoveCustom(cur.Key); Open("ai"); })));
             }
@@ -233,15 +281,29 @@ namespace NIsland
             var nModel = Field("", 260, null, "имя модели (можно выбрать позже из списка)");
             var nHeaders = new TextBox { AcceptsReturn = true, Height = 54, Template = NIsland.Pages.Ago.PlainBox(), Foreground = Brushes.White, CaretBrush = Brushes.White, FontSize = 12 };
             var nKey = new PasswordBox { Width = 300 };
+            bool chosen = false;   // протокол выбрал человек — не перебираем остальные
             string kind = "openai";
+            var kindBy = new Dictionary<string, RadioButton>();
             var kindSeg = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var (k, label) in new[] { ("openai", "OpenAI-совместимый"), ("anthropic", "Anthropic (Claude)") })
+            foreach (var (k, label) in Protocols)
             {
                 var kk = k;
                 var rb = new RadioButton { Style = UI.St("Segment"), Content = label, GroupName = "newkind", IsChecked = k == "openai" };
-                rb.Checked += (_, __) => kind = kk;
+                rb.Checked += (_, __) => { kind = kk; if (rb.IsMouseOver || rb.IsKeyboardFocused) chosen = true; };
+                kindBy[k] = rb;
                 kindSeg.Children.Add(rb);
             }
+            // пример из документации (curl, Python, .env) разбираем сами: адрес, ключ, модель, протокол
+            DataObject.AddPastingHandler(nUrl, (_, e) =>
+            {
+                if (e.DataObject.GetData(DataFormats.UnicodeText) is not string s || !s.Trim().Any(char.IsWhiteSpace) || Ai.Recipe(s) is not { } got) return;
+                e.CancelCommand();
+                nUrl.Text = Ai.Normalize(got.Url, "openai");
+                if (got.Key != null) nKey.Password = got.Key;
+                if (got.Model != null) nModel.Text = got.Model;
+                if (got.Headers != "") nHeaders.Text = got.Headers;
+                if (got.Kind != null) kindBy[got.Kind].IsChecked = true;
+            });
             var addState = UI.Text("", 11.5, false, UI.Dim);
             addState.TextWrapping = TextWrapping.Wrap;
             bool adding = false;
@@ -260,27 +322,21 @@ namespace NIsland
                 Ai.UpdateCustom("c:" + c.Id, x => Ai.SetHeaders(x, nHeaders.Text));
                 var p = Ai.Find("c:" + c.Id);
                 if (c.NeedsKey) Ai.SetKey(p, nKey.Password);
-                addState.Text = I18n.T("Добавлен. Ищу модели на сервере…");
-                // модель не указана — берём первую подходящую из списка сервера
-                string listed = null;
+                addState.Text = I18n.T("Ищу верный адрес, протокол и модель…");
                 try
                 {
-                    var models = await Ai.Models(p, true);
-                    if (string.IsNullOrWhiteSpace(c.Model) && models.Count > 0) c.Model = Ai.ForChat(models).FirstOrDefault() ?? models[0];
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(120));
+                    var (ok, say) = await System.Threading.Tasks.Task.Run(() => Ai.Detect(p.Key, cts.Token, !chosen));
+                    if (ok)
+                    {
+                        addState.Text = I18n.T("Отправляю тестовый запрос…");
+                        var ans = await Ai.Ask(new[] { new AiMessage("user", "Ответь одним словом: да") }, null, cts.Token, Ai.Find(p.Key) ?? p);
+                        _aiNote = (p.Key, $"{I18n.T("Работает ✓")} · {Protocols.First(x => x.Key == c.Kind).Name} · {c.BaseUrl} · {c.Model}\n{ans.Trim()}", true);
+                    }
+                    else _aiNote = (p.Key, I18n.T("Провайдер добавлен, но не отвечает: ") + I18n.T(say), false);
                 }
-                catch (Exception e) { listed = I18n.T("Список моделей не загрузился: ") + I18n.T(e.Message); }
-                if (string.IsNullOrWhiteSpace(c.Model)) c.Model = "default";
-                Store.SaveSettings();
-                // обещали проверить — спрашиваем по-настоящему и показываем ответ на странице нового провайдера
-                addState.Text = I18n.T("Отправляю тестовый запрос…");
-                try
-                {
-                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(40));
-                    var ans = await Ai.Ask(new[] { new AiMessage("user", "Ответь одним словом: да") }, null, cts.Token, Ai.Find(p.Key) ?? p);
-                    _aiNote = (p.Key, $"{I18n.T("Работает ✓")} · {c.Model}\n{ans.Trim()}", true);
-                }
-                catch (OperationCanceledException) { _aiNote = (p.Key, I18n.T("Провайдер добавлен, но за 40 секунд не ответил. Проверь адрес и модель."), false); }
-                catch (Exception e) { _aiNote = (p.Key, I18n.T("Провайдер добавлен, но не отвечает: ") + I18n.T(e.Message) + (listed != null ? "\n" + listed : ""), false); }
+                catch (OperationCanceledException) { _aiNote = (p.Key, I18n.T("Провайдер добавлен, но не ответил вовремя. Проверь адрес и модель."), false); }
+                catch (Exception e) { _aiNote = (p.Key, I18n.T("Провайдер добавлен, но не отвечает: ") + I18n.T(e.Message), false); }
                 S.AiProvider = "c:" + c.Id;
                 adding = false;
                 if (_current == "ai") Open("ai");   // пока ждали сервер, могли уйти на другую страницу
@@ -294,9 +350,14 @@ namespace NIsland
                 list.M(0, 0, 0, 12),
                 Group("Подключение", conn.ToArray()),
                 edit,
+                cur.Key == "own" ? null : Group("Расход", MoneyRows(cur)),
                 Group("Надёжность",
                     Row("Запасной провайдер", "Если основной не ответил (нет связи, лимит, ошибка) — ответит этот. «Авто» — бесплатный Pollinations или LLM7",
                         Seg(nameof(Settings.AiFallback), fallbackOpts.ToArray())),
+                    Row("Модель видит картинки", "«Авто» — по имени модели и по опыту. Модель без зрения получает экран и картинки словами",
+                        UI.Tabs(new[] { ("auto", "Авто · " + I18n.T(Ai.Sees(cur) ? "видит" : "не видит")), ("yes", "Да"), ("no", "Нет") }, Ai.Told(cur) switch { true => "yes", false => "no", _ => "auto" }, k => Ai.Sight(cur, Ai.Model(cur), k == "auto" ? null : k == "yes"), 28, 12)),
+                    Row("Картинки для модели без зрения", "Текст с картинки читается прямо на ПК. Другая модель опишет точнее, но картинка уйдёт и ей",
+                        Seg(nameof(Settings.AiEyes), Ai.All.Where(p => p.Key != cur.Key && (Ai.HasKey(p) || p.Custom) && Ai.Sees(p)).Take(3).Select(p => ((object)p.Key, p.Name.Split(' ')[0])).Prepend(("", "Текст на ПК")).ToArray())),
                     Row("Сам подбирать модель", "Если провайдер убрал выбранную модель — взять похожую из его списка и запомнить", Toggle(nameof(Settings.AiAutoModel))),
                     Row("Тайм-аут", null, Stepper(nameof(Settings.AiTimeout), 10, 900, 10, v => v + " с"))),
                 Group("Параметры ответа",
@@ -313,6 +374,7 @@ namespace NIsland
                 Group("Чат",
                     Row("Сохранять диалог", "Переписка остаётся после перезапуска", Toggle(nameof(Settings.AiKeepChat))),
                     Row("Общий диалог с Telegram-ботом", "Вопросы из бота (/ai) и ответы видны в чате острова, и наоборот — один разговор", Toggle(nameof(Settings.AiShareTelegram))),
+                    Row("Оформление чата", "Тема, фон, ширина и шрифт — с живым просмотром в самом чате", UI.Pill("Настроить", () => ChatWindow.OpenLook())),
                     Row("Размер текста", null, Stepper(nameof(Settings.AiFontSize), 10, 18, 1, v => v + " pt")),
                     Row("Очистить диалог", null, UI.Pill("Очистить", () => Ai.ClearChat()))),
                 Group("Характер",
@@ -322,15 +384,36 @@ namespace NIsland
                     Wide("Быстрые действия", "Кнопки под чатом. Формат: «Название | текст запроса», {clip} — текст из буфера обмена. Каждое с новой строки.",
                         InputMulti(nameof(Settings.AiActions), 110))),
                 Group("Свой провайдер",
-                    Wide("Адрес API", "Любой OpenAI-совместимый сервер: vLLM, LocalAI, Jan, text-generation-webui, корпоративный прокси, Azure", nUrl),
-                    Wide("Протокол", null, UI.Rail(kindSeg)),
+                    Wide("Адрес API", "Любой сервер: vLLM, LocalAI, Jan, LiteLLM, корпоративный прокси, Azure. Можно вставить пример из документации целиком (curl, Python) — разберу сам", nUrl),
+                    Wide("Протокол", "Можно не выбирать: определится сам", UI.Rail(kindSeg)),
                     Wide("Название", "Необязательно — возьмём имя сайта", nName),
                     Wide("API-ключ", "Необязательно", nKey),
                     Wide("Модель", "Необязательно — возьмём первую из списка сервера", nModel),
                     Wide("Доп. заголовки", "Необязательно. По строке: «Имя: значение», {key} — ключ", nHeaders),
                     Wide(null, null, UI.Col(add.HA(HorizontalAlignment.Left), addState.M(0, 6, 0, 0)))),
-                Note("Ctrl+Alt+A — открыть чат. Claude подключается через официальный SDK Anthropic. Для claude-opus-5-5 включена серверная резервная модель: " +
+                Note("Ctrl+Alt+A — открыть чат. Claude подключается через официальный SDK Anthropic. Для Claude Opus 5 включена серверная резервная модель: " +
                      "если фильтр безопасности отклонит запрос, ответ продолжит подходящая модель в том же вызове."));
+        }
+
+        /// <summary>«Не отвечает?»: заново найти адрес, протокол и модель своего сервера.</summary>
+        UIElement Fix(string key)
+        {
+            var btn = UI.Pill("Определить заново", null);
+            btn.Click += async (_, __) =>
+            {
+                btn.IsEnabled = false;
+                try
+                {
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(120));
+                    var (ok, say) = await System.Threading.Tasks.Task.Run(() => Ai.Detect(key, cts.Token));
+                    var c = S.AiCustom.FirstOrDefault(x => "c:" + x.Id == key);
+                    if (c != null) _aiNote = (key, ok ? $"{I18n.T("Работает ✓")} · {Protocols.First(x => x.Key == c.Kind).Name} · {c.BaseUrl} · {c.Model}" : I18n.T(say), ok);
+                }
+                catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { _aiNote = (key, I18n.T(e.Message), false); }
+                btn.IsEnabled = true;
+                if (_current == "ai") Open("ai");
+            };
+            return btn.HA(HorizontalAlignment.Left);
         }
     }
 }

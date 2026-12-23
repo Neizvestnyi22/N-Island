@@ -37,7 +37,6 @@ namespace NIsland
 
         static Settings S => Store.Settings;
         readonly TextBox _box = new();
-        readonly TextBlock _hint = UI.Text("", 18);
         readonly StackPanel _list = new();
         readonly Border _answer = new() { Visibility = Visibility.Collapsed };
         readonly TextBlock _answerText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, Foreground = Brushes.White, Tag = "no-translate" };
@@ -236,17 +235,12 @@ namespace NIsland
             hits.AddRange(Quick(q, ql));
 
             // программы
-            foreach (var a in AppIndex.Apps)
-            {
-                double s = Match(a.Name, ql);
-                if (s > 0) hits.Add(AppHit(a, s));
-            }
+            foreach (var (a, s) in Rank(AppIndex.Apps, x => x.Name, ql)) hits.Add(AppHit(a, s));
 
             // параметры Windows и разделы N-Island
-            foreach (var (name, target, glyph) in WinSettings)
+            foreach (var ((name, target, glyph), s) in Rank(WinSettings, x => x.Name, ql))
             {
-                double s = Match(name, ql);
-                if (s > 0) hits.Add(new Hit { Title = name, Sub = "Параметры Windows", Glyph = glyph, Score = s - 6, Key = "set:" + target, Run = () => SystemService.Run(target) });
+                hits.Add(new Hit { Title = name, Sub = "Параметры Windows", Glyph = glyph, Score = s - 6, Key = "set:" + target, Run = () => SystemService.Run(target) });
             }
             foreach (var (name, key) in IslandSections)
             {
@@ -256,10 +250,9 @@ namespace NIsland
 
             // недавние файлы
             if (q.Length >= 3)
-                foreach (var f in Recent())
+                foreach (var (f, s) in Rank(Recent().ToList(), x => Path.GetFileNameWithoutExtension(x), ql))
                 {
-                    double s = Match(Path.GetFileNameWithoutExtension(f), ql);
-                    if (s > 0) hits.Add(new Hit { Title = Path.GetFileNameWithoutExtension(f), Sub = "Недавний файл", Icon = FileIcons.Get(f), Score = s - 12, Run = () => SystemService.Run(f) });
+                    hits.Add(new Hit { Title = Path.GetFileNameWithoutExtension(f), Sub = "Недавний файл", Icon = FileIcons.Get(f), Score = s - 12, Run = () => SystemService.Run(f) });
                 }
 
             // буфер обмена
@@ -535,7 +528,19 @@ namespace NIsland
             return sb.ToString();
         }
 
-        public static double Match(string name, string q)
+        /// <summary>Подходящие к запросу; оценивает все названия за один вызов ядра.</summary>
+        static List<(T Item, double Score)> Rank<T>(IReadOnlyList<T> all, Func<T, string> name, string q)
+        {
+            var names = all.Select(name).ToList();
+            var s = Rust.Find(q, names, true);
+            var res = new List<(T, double)>();
+            for (int i = 0; i < names.Count; i++) if ((s != null ? s[i] : MatchSlow(names[i], q)) is > 0 and var v) res.Add((all[i], v));
+            return res;
+        }
+
+        public static double Match(string name, string q) => string.IsNullOrEmpty(name) || q.Length == 0 ? 0 : Rust.Find(q, new[] { name }, false) is { } s ? s[0] : MatchSlow(name, q);
+
+        internal static double MatchSlow(string name, string q)
         {
             if (string.IsNullOrEmpty(name) || q.Length == 0) return 0;
             var n = name.ToLowerInvariant();
@@ -571,10 +576,10 @@ namespace NIsland
         static double Raw(string n, string q)
         {
             if (n == q) return 100;
-            if (n.StartsWith(q)) return 92 - Math.Min(10, (n.Length - q.Length) * 0.15);
+            if (n.StartsWith(q, StringComparison.Ordinal)) return 92 - Math.Min(10, (n.Length - q.Length) * 0.15);
             if (Regex.IsMatch(n, @"(^|[\s\-_.(«""])" + Regex.Escape(q))) return 82;
             var initials = string.Concat(Regex.Matches(n, @"(?<=^|[\s\-_.])\w").Select(x => x.Value));
-            if (q.Length >= 2 && initials.StartsWith(q)) return 74;
+            if (q.Length >= 2 && initials.StartsWith(q, StringComparison.Ordinal)) return 74;
             if (q.Length >= 3 && n.Contains(q)) return 64;
             if (q.Length >= 3)
             {

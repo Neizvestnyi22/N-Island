@@ -1159,11 +1159,17 @@ fn glasses(v: &mut Vec<Part>, p: &Pose) {
             v.push(Part::cube(o + V(0.0, 0.0, 0.05), V(0.21, 0.15, 0.012), 0.04, V(0.85, 0.85, 0.88)).rot(0.0, s * 0.30, 0.0).shine(0.3, 24.0).cast());
             v.push(Part::cube(o + V(0.0, 0.0, 0.075), V(0.17, 0.11, 0.012), 0.035, lin(if s < 0.0 { 0xFF2A2A } else { 0x1E6BFF })).rot(0.0, s * 0.30, 0.0).shine(1.6, 110.0));
         } else if p.glasses == 2 {
-            v.push(Part::cube(o + V(0.0, -0.01, 0.06), V(0.19, 0.11, 0.015), 0.055, c).rot(0.0, s * 0.30, -s * 0.05).shine(1.6, 110.0).cast());
+            // круглые: тёмное стекло в тонкой чёрной оправе; глаза под ними не рисуются
+            let r = 0.215 * er;
+            v.push(Part::ell(o + V(0.0, 0.0, 0.07), V(r, r, 0.035), V(0.012, 0.013, 0.02)).rot(0.0, s * 0.30, 0.0).shine(1.9, 160.0).cast());
+            v.push(Part::ring(o + V(0.0, 0.0, 0.075), r, 0.026, PI, c).rot(0.0, s * 0.30, 0.0).shine(1.1, 90.0));
         } else {
             v.push(Part::ring(o + V(0.0, 0.0, 0.08), 0.235 * er, 0.032, PI, c).rot(0.0, s * 0.30, 0.0).shine(0.9, 60.0));
         }
-        v.push(Part::limb(V(s * 0.58 + x, y + 0.03, z - 0.12), V(s * 0.84, y + 0.05, 0.05), 0.03, 0.03, c).shine(0.9, 60.0));
+        // дужка огибает голову: прямая уходила внутрь и торчала с боков двумя точками
+        let bend = V(s * 0.775, y + 0.045, 0.40);
+        v.push(Part::limb(V(s * (ex + 0.20 * er) + x, y + 0.03, z - 0.01), bend, 0.026, 0.026, c).shine(0.9, 60.0));
+        v.push(Part::limb(bend, V(s * 0.868, y + 0.05, 0.02), 0.026, 0.026, c).shine(0.9, 60.0));
     }
     v.push(Part::limb(V(-0.12 + x, y + 0.03, z + 0.10), V(0.12 + x, y + 0.03, z + 0.10), 0.03, 0.03, c).shine(0.9, 60.0));
 }
@@ -1480,7 +1486,9 @@ fn toes(z: &Part, p: V, px: f32) -> V {
     }
     let l = p - z.pos;
     let d = ((l.0.abs() - z.a.0 * 0.30).abs()).max(-l.2 + z.a.2 * 0.55);
-    z.col * (1.0 - 0.55 * step(0.022, 0.004, d) * step(-z.a.1 * 0.7, 0.0, l.1 + z.a.1 * 0.4))
+    // неглубокая ложбинка в нижней половине лапы: длинные тёмные полосы вблизи выглядели царапинами
+    let low = step(-z.a.1 * 0.7, 0.0, l.1 + z.a.1 * 0.4) * step(z.a.1 * 0.30, -z.a.1 * 0.35, l.1);
+    z.col * (1.0 - 0.26 * step(0.036, 0.0, d) * low)
 }
 
 fn face(sc: &Scene, p: V, w: f32) -> Skin {
@@ -1682,7 +1690,7 @@ fn face(sc: &Scene, p: V, w: f32) -> Skin {
     for side in [-1.0f32, 1.0] {
         let (kind, open) = if side < 0.0 { (pose.eye_l, pose.open_l) } else { (pose.eye_r, pose.open_r) };
         let (x, y) = (u - side * eye_x, v - eye_y);
-        if x.abs() > er * 2.2 || y.abs() > er * 2.6 { continue; }
+        if x.abs() > er * 2.2 || y.abs() > er * 2.6 || pose.glasses == 2 { continue; }
         let pen = 0.044f32.max(w * 1.1);
         // у панды линии глаз должны читаться на чёрном пятне
         let line = if sk == PANDA { WHITE } else { ink };

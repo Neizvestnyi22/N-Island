@@ -28,8 +28,6 @@ namespace NIsland.Services
             ("cleanscan", "Найти мусор"),
         };
 
-        internal static IEnumerable<string> TestCommands5 => Commands5.Select(c => c.Cmd);
-
         /// <summary>Сообщение на телефон от сторожей ПК (лимиты, IP, загрузки, процессы, нагрузка, будильник, отчёт).</summary>
         public bool PushText(string html)
         {

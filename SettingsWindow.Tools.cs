@@ -254,21 +254,23 @@ namespace NIsland
             return res.GroupBy(r => r.Item2, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).OrderBy(r => r.Item1).ToList();
         }
 
-        UIElement AppTuneCard(AppTune a, TextBlock status, Action refresh)
+/// <summary>Выбор одного из нескольких. Если текущее значение неизвестно, ничего не отмечено.</summary>
+        static UIElement SegOf<T>(IEnumerable<(T Key, string Name)> opts, T cur, Action<T> set, string group)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var (k, n) in opts)
+            {
+                var kk = k;
+                var rb = new RadioButton { Style = UI.St("Segment"), Content = n, GroupName = group, IsChecked = Equals(k, cur), FontSize = 11.5 };
+                rb.Checked += (_, __) => set(kk);
+                sp.Children.Add(rb);
+            }
+            return UI.Rail(sp, 28);
+        }
+
+                UIElement AppTuneCard(AppTune a, TextBlock status, Action refresh)
         {
             var exe = a.Exe;
-            UIElement SegOf<T>(IEnumerable<(T Key, string Name)> opts, T cur, Action<T> set, string group)
-            {
-                var sp = new StackPanel { Orientation = Orientation.Horizontal };
-                foreach (var (k, n) in opts)
-                {
-                    var kk = k;
-                    var rb = new RadioButton { Style = UI.St("Segment"), Content = n, GroupName = group, IsChecked = Equals(k, cur), FontSize = 11.5 };
-                    rb.Checked += (_, __) => set(kk);
-                    sp.Children.Add(rb);
-                }
-                return UI.Rail(sp, 28);
-            }
             string id = Guid.NewGuid().ToString("N");
             var compat = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             var flags = Optimize.GetCompat(exe);
@@ -344,10 +346,9 @@ namespace NIsland
             var sites = new StackPanel();
             sites.Children.Add(Loading("Читаю настройки браузеров…"));
             page.Children.Add(Group("Что разрешено сайтам в браузерах", sites));
-            _ = Tracking.SitePermissions().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Tracking.SitePermissions(), list =>
             {
                 sites.Children.Clear();
-                var list = t.Result;
                 if (list.Count == 0) { sites.Children.Add(Loading("Сайты пока ничего не запрашивали (или браузер не поддерживается)")); return; }
                 foreach (var g in list.GroupBy(x => (x.Browser, x.Site)).Take(40))
                 {
@@ -362,47 +363,51 @@ namespace NIsland
                 sites.Children.Add(Item("Забрать разрешения", "В настройках браузера: Конфиденциальность → Настройки сайтов. Для Chrome и Edge откроется сразу нужная страница.", null,
                     UI.Row(UI.Pill("Chrome", () => OpenBrowser("chrome", "chrome://settings/content")),
                            UI.Pill("Edge", () => OpenBrowser("msedge", "edge://settings/content")).M(6, 0, 0, 0))));
-            }));
+            }, sites);
 
             // запуски программ
             var runs = new StackPanel();
             runs.Children.Add(Loading());
             page.Children.Add(Group("Какие программы и когда запускались", runs));
-            _ = Tracking.Launches().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Tracking.Launches(), list =>
             {
                 runs.Children.Clear();
-                foreach (var l in t.Result.Take(25))
+                foreach (var l in list.Take(25))
                     runs.Children.Add(Line("", l.Name, I18n.T("запусков") + $": {l.Count}" + (l.Focus.TotalMinutes >= 1 ? " · " + I18n.T("в фокусе") + " " + Fmt.Time(l.Focus) : "") + " · " + l.Path,
                         l.Last is DateTime d ? Rel(d) : ""));
-                if (t.Result.Count == 0) runs.Children.Add(Loading("Windows не ведёт историю запусков (выключено «Отслеживание запуска приложений»)"));
-            }));
+                if (list.Count == 0) runs.Children.Add(Loading("Windows не ведёт историю запусков (выключено «Отслеживание запуска приложений»)"));
+            }, runs);
 
             // уведомления
             var notif = new StackPanel();
             notif.Children.Add(Loading());
             page.Children.Add(Group("Кто присылал уведомления за неделю", notif));
-            _ = Tracking.NotificationStats().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Tracking.NotificationStats(), list =>
             {
                 notif.Children.Clear();
-                foreach (var n in t.Result.Take(15)) notif.Children.Add(Line("", n.App, null, $"{n.Count} шт. · {Rel(n.Last)}"));
-                if (t.Result.Count == 0) notif.Children.Add(Loading("Уведомлений за неделю не было"));
-            }));
+                foreach (var n in list.Take(15)) notif.Children.Add(Line("", n.App, null, $"{n.Count} шт. · {Rel(n.Last)}"));
+                if (list.Count == 0) notif.Children.Add(Loading("Уведомлений за неделю не было"));
+            }, notif);
 
             // установки и флешки
             var inst = new StackPanel();
             var usb = new StackPanel();
+            inst.Children.Add(Loading());
+            usb.Children.Add(Loading());
             page.Children.Add(Group("Что устанавливалось за 3 месяца", inst));
             page.Children.Add(Group("Какие флешки и диски подключались", usb));
-            _ = Tracking.RecentInstalls().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Tracking.RecentInstalls(), list =>
             {
-                foreach (var i in t.Result.Take(25)) inst.Children.Add(Line("", i.Name, i.Publisher == "" ? null : i.Publisher, i.Date.ToString("d MMM yyyy", Fmt.Ru)));
-                if (t.Result.Count == 0) inst.Children.Add(Loading("За 3 месяца ничего не устанавливалось"));
-            }));
-            _ = Tracking.UsbHistory().ContinueWith(t => Dispatcher.Invoke(() =>
+                inst.Children.Clear();
+                foreach (var i in list.Take(25)) inst.Children.Add(Line("", i.Name, i.Publisher == "" ? null : i.Publisher, i.Date.ToString("d MMM yyyy", Fmt.Ru)));
+                if (list.Count == 0) inst.Children.Add(Loading("За 3 месяца ничего не устанавливалось"));
+            }, inst);
+            Fill(Tracking.UsbHistory(), list =>
             {
-                foreach (var u in t.Result.Take(20)) usb.Children.Add(Line("", u.Name, null, u.Last is DateTime d ? Rel(d) : ""));
-                if (t.Result.Count == 0) usb.Children.Add(Loading("Флешки не подключались"));
-            }));
+                usb.Children.Clear();
+                foreach (var u in list.Take(20)) usb.Children.Add(Line("", u.Name, null, u.Last is DateTime d ? Rel(d) : ""));
+                if (list.Count == 0) usb.Children.Add(Loading("Флешки не подключались"));
+            }, usb);
             page.Children.Add(Note("Подозрительно? Неизвестная программа включала камеру или сайт получил доступ к микрофону — забери разрешение в браузере " +
                                    "или запрети в «Защита от слежки → Настройки доступа Windows»."));
             return page;

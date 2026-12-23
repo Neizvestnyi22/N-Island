@@ -23,6 +23,7 @@ namespace NIsland.Pages
         {
             Foreground = Brushes.White;
             Focusable = false;
+            Loaded += (_, __) => NIsland.Controls.SoftEdges.Attach(this);
         }
     }
 }

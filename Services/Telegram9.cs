@@ -57,7 +57,7 @@ namespace NIsland.Services
             ["keys"] = new[] { "k" },
             ["slides"] = new[] { "left", "right", "f5", "sf5", "b", "w", "esc", "home", "end", "space" },
             ["jobs"] = new[] { "x", "q" },
-            ["defender"] = new[] { "scan", "wd", "rt", "db", "ql" },
+            ["defender"] = new[] { "wd" },
             // третья партия
             ["mouse"] = new[] { "mv", "c", "w", "step" },
             ["typer"] = new[] { "in", "k" },

@@ -1,6 +1,6 @@
 ﻿<div align="center">
 
-<img src="../logo.png" width="96" alt="N-Island"/>
+<img src="../logo.png" width="220" alt="N-Island"/>
 
 # N-Island
 

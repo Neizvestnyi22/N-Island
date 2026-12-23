@@ -21,3 +21,7 @@ desktop.ini
 /widget-audit/
 /game.html
 /chess-state-*.json
+
+# сборка Rust
+/native/target/
+/native/guest/target/

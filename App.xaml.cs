@@ -87,6 +87,8 @@ namespace NIsland
 
             System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             Store.Load();
+            FontStore.Sweep();
+            Looks.ApplyText();
             Updater.Cleanup();   // после обновления: старый exe и временные файлы больше не нужны
             I18n.Init();
             Perf.Watch(Dispatcher);
@@ -114,15 +116,15 @@ namespace NIsland
             Safe("windows", WinShell.Start);
             Safe("weather", WeatherService.Start);
             Safe("desklyrics", DesktopLyricsWindow.Apply);
-            Safe("av", () =>
+            Safe("safety", () =>
             {
-                Antivirus.OnThreat = t => Current?.Dispatcher.BeginInvoke(new Action(() => OnThreat(t)));
-                Antivirus.OnNewAutorun = (name, cmd) => Current?.Dispatcher.BeginInvoke(new Action(() =>
+                WinSafety.OnNewAutorun = (name, cmd) => Current?.Dispatcher.BeginInvoke(new Action(() =>
                 {
                     Island?.ShowActivity(new Activity { Kind = "alert", Glyph = "", Tint = Color.FromRgb(0xFF, 0x9F, 0x0A), Title = "Новая программа в автозагрузке: " + name, Sub = cmd, Seconds = 10, Wide = true, OnClick = () => ShowCenter("apps") });
                     Integrations.Publish("alert", "Новая программа в автозагрузке: " + name, cmd);
                 }));
-                Antivirus.Start();
+                WinSafety.Watch();
+                System.Threading.Tasks.Task.Run(OldQuarantine.Tidy);
             });
             Safe("pcwatch", PcWatch.Start);
             Safe("eqcheck", () => _ = Equalizer.CheckForUpdateLater());
@@ -135,7 +137,7 @@ namespace NIsland
             {
                 Agents.EventArrived += ev => Current?.Dispatcher.BeginInvoke(new Action(() => OnAgentEvent(ev)));
                 Agents.Listen();
-                System.Threading.Tasks.Task.Run(Agents.RepairHooks);
+                System.Threading.Tasks.Task.Run(async () => { Agents.RepairHooks(); await Agents.Detect(); });
             });
             Safe("ai", () =>
             {
@@ -148,6 +150,10 @@ namespace NIsland
 
             Island = new IslandWindow();
             Island.Show();
+            Safe("marks", SlipstreamPill.Wire);
+            var saver = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+            saver.Tick += (_, __) => VisualizerWindow.Saver();
+            saver.Start();
             CreateTray();
             // VPN-программы ищем в фоне через несколько секунд — чтобы всплывашка знала, какой именно VPN включился
             var vpnScan = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
@@ -200,28 +206,6 @@ namespace NIsland
         }
 
         static string SignalFile => System.IO.Path.Combine(Store.Dir, "signal.txt");
-
-        /// <summary>Защита в реальном времени нашла опасный файл: всплывашка с кнопкой «В карантин» и сообщение на телефон.</summary>
-        static void OnThreat(Threat t)
-        {
-            var name = System.IO.Path.GetFileName(t.Path);
-            Sound.Play(SoundEvent.Alert);
-            Island?.ShowActivity(new Activity
-            {
-                Kind = "alert", Glyph = "", Tint = t.Score >= 70 ? Color.FromRgb(0xFF, 0x45, 0x3A) : Color.FromRgb(0xFF, 0x9F, 0x0A),
-                Title = (t.Score >= 70 ? "Опасный файл: " : "Подозрительный файл: ") + name, Sub = t.Reasons.FirstOrDefault() ?? "", Seconds = 20, Wide = true,
-                ActionText = "В карантин",
-                Action = () =>
-                {
-                    var e = Antivirus.Quarantine(t.Path, string.Join("; ", t.Reasons.Take(3)));
-                    Island?.Toast("", e == null ? "Файл в карантине" : "Не удалось", e ?? name);
-                },
-                OnClick = () => ShowCenter("av"),
-            });
-            var tg = Integrations.Get("telegram") as TelegramHub;
-            bool toTg = tg?.ThreatAlert(t) == true;
-            Integrations.Publish("alert", (t.Score >= 70 ? "Опасный файл: " : "Подозрительный файл: ") + name, string.Join("; ", t.Reasons.Take(2)) + " · " + t.Path, toTg ? tg : null);
-        }
 
         /// <summary>Мост агента не достучался до сервера. Выключенный MCP включает только человек: просим, а не включаем сами.</summary>
         static void AskMcp()
@@ -405,6 +389,21 @@ namespace NIsland
             _centerWin.Topmost = false;
         }
 
+        static SettingsWindow _guard;
+        /// <summary>«Защита» отдельным окном: настройки Windows, слежка, сеть.</summary>
+        public static void ShowGuard()
+        {
+            if (_guard == null || !_guard.IsLoaded)
+            {
+                _guard = new SettingsWindow(true, "N-Island — защита", "safe", "privacy", "wifi", "osint", "health");
+                _guard.Closed += (_, __) => _guard = null;
+                _guard.Show();
+                _guard.Open("safe");
+            }
+            if (_guard.WindowState == WindowState.Minimized) _guard.WindowState = WindowState.Normal;
+            _guard.Activate();
+        }
+
         /// <summary>Перезапуск N-Island (после смены языка): новая копия ждёт, пока эта закроется.</summary>
         public static void Restart(string args = "")
         {
@@ -431,8 +430,11 @@ namespace NIsland
 
         protected override void OnExit(ExitEventArgs e)
         {
+            HomeBrain.Stop();
             Store.Flush();
             TrackBook.I.Save();
+            Plugins.Stop();
+            Linux.Bye();
             base.OnExit(e);
         }
     }

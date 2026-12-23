@@ -81,9 +81,26 @@ namespace NIsland
             });
 
             // ---------------- уведомления ----------------
-            var hookState = Info("");
-            void HookUpd() => hookState.Text = $"Claude Code: {(Agents.ClaudeHooked() ? "подключено ✓" : "не подключено")} · Codex: {(Agents.CodexHooked() ? "подключено ✓" : "не подключено")}";
-            HookUpd();
+            var hooks = new StackPanel();
+            void FillHooks(List<AgentFound> all)
+            {
+                hooks.Children.Clear();
+                foreach (var k in Agents.Known.Where(k => k.Hooks && (all.Any(a => a.Kind == k) || Agents.Hooked(k.Key))))
+                {
+                    var key = k.Key;
+                    var t = new CheckBox { Style = UI.St("Switch"), IsChecked = Agents.Hooked(key) };
+                    t.Click += (_, __) =>
+                    {
+                        var err = Agents.Hook(key, t.IsChecked == true);
+                        if (err != null) App.Island.Toast("\uE7BA", k.Name, err);
+                        t.IsChecked = Agents.Hooked(key);
+                    };
+                    var row = Row(k.Name, key switch { "codex" => "Строка notify в ~/.codex/config.toml: сообщит, когда ход закончен", _ => "Хуки в настройках агента: сообщит, когда ждёт подтверждения и когда закончил" }, t);
+                    if (hooks.Children.Count > 0) hooks.Children.Add(Divider(row));
+                    hooks.Children.Add(row);
+                }
+                if (hooks.Children.Count == 0) hooks.Children.Add(Info("Уведомления умеют Claude Code, Codex, Gemini CLI и Qwen Code. Поставь любого — здесь появится переключатель."));
+            }
 
             // ---------------- запущенные ----------------
             var running = new StackPanel();
@@ -116,47 +133,60 @@ namespace NIsland
                     new TextBlock { Text = $"{ev.Agent}: {ev.Message}" + (string.IsNullOrEmpty(ev.Folder) ? "" : " · " + System.IO.Path.GetFileName(ev.Folder.TrimEnd('\\', '/'))), FontSize = 12, TextWrapping = TextWrapping.Wrap, Tag = "no-translate" }.At(0, 1)));
             if (log.Children.Count == 0) log.Children.Add(Info("Здесь появятся события: агент ждёт подтверждения, закончил задачу."));
 
-            _ = Agents.Detect().ContinueWith(t => Dispatcher.Invoke(() =>
+            UIElement Line(AgentKind kind, AgentFound a)
             {
-                if (t.IsFaulted) { Log.Error(t.Exception); found.Children.Clear(); found.Children.Add(Info(I18n.T("Не удалось проверить программы"))); return; }
-                agents = t.Result;
-                found.Children.Clear();
-                foreach (var k in Agents.Known)
+                var acts = UI.Row();
+                void Add(string text, Action act, string tip = null) => acts.Children.Add(UI.Pill(text, act, false, tip).M(acts.Children.Count > 0 ? 6 : 0, 0, 0, 0));
+                if (a?.App != null) Add("Открыть", () => { var err = Agents.OpenApp(a); if (err != null) App.Island.Toast("\uE7BA", kind.Name, err); }, "Окно программы");
+                if (a?.Path != null)
+                    Add(a.App != null ? "В терминале" : "Открыть", () =>
+                    {
+                        var err = Agents.Launch(a, string.IsNullOrWhiteSpace(folder.Text) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : folder.Text.Trim(), null);
+                        if (err != null) App.Island.Toast("\uE7BA", kind.Name, err);
+                    }, "Терминал в папке проекта");
+                if (Agents.McpCommand(a ?? new(kind, null, null)) is { } mcp && S.McpOn) Add("Дать инструменты", () => Agents.OpenTerminal(mcp), "Подключить к агенту остров через MCP: музыка, окна, заметки, файлы. Откроется терминал с командой\n" + mcp);
+                if (kind.Key == "claude" && a?.Where == "команда" && !a.Path.Contains("Claude-Data", StringComparison.OrdinalIgnoreCase)) Add("Обновить", () => Agents.OpenTerminal($"\"{a.Path}\" update"));
+                if (a?.Path == null && kind.Install != null) Add(a == null ? "Установить" : "Поставить команду", () => Agents.OpenTerminal(kind.Install), kind.Install);
+                if (a == null) Add("Сайт", () => SystemService.Run(kind.Site));
+                string about = a == null ? kind.Install ?? "Установка — на сайте" : a.Version + " · " + I18n.T(a.Where) + (a.Path == null && kind.Command != null ? " · " + I18n.T("для заданий из острова нужна ещё команда") : "");
+                var row = Row(kind.Name, about, acts);
+                if (a != null && (a.Path ?? a.App) is { } at) ((FrameworkElement)row).ToolTip = at;
+                return row;
+            }
+
+            async Task Find()
+            {
+                try
                 {
-                    var a = agents.FirstOrDefault(x => x.Kind == k);
-                    var kind = k;
-                    UIElement actions = a != null
-                        ? UI.Row(UI.Pill("Открыть", () =>
-                                 {
-                                     var err = Agents.Launch(a, string.IsNullOrWhiteSpace(folder.Text) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : folder.Text.Trim(), null);
-                                     if (err != null) App.Island.Toast("\uE7BA", a.Kind.Name, err);
-                                 }),
-                                 kind.Key == "claude" && !a.Path.Contains("Claude-Data", StringComparison.OrdinalIgnoreCase) ? UI.Pill("Обновить", () => Agents.OpenTerminal($"\"{a.Path}\" update")).M(6, 0, 0, 0) : null)
-                        : kind.Install != null
-                            ? UI.Row(UI.Pill("Установить", () => Agents.OpenTerminal(kind.Install), false, kind.Install), UI.Pill("Сайт", () => SystemService.Run(kind.Site)).M(6, 0, 0, 0))
-                            : UI.Pill("Сайт", () => SystemService.Run(kind.Site));
-                    found.Children.Add(Row(kind.Name + (a != null ? "  ✓" : ""), a != null ? $"{a.Version} · {a.Path}" : I18n.T("не установлен") + (kind.Install != null ? " · " + kind.Install : ""), actions));
+                    var all = await Agents.Look();
+                    agents = all.Where(a => a.Path != null).ToList();
+                    found.Children.Clear();
+                    void Part(string title, IEnumerable<AgentKind> kinds)
+                    {
+                        var list = kinds.ToList();
+                        if (list.Count == 0) return;
+                        found.Children.Add(Group(title, list.Select(k => Line(k, all.FirstOrDefault(a => a.Kind == k))).ToArray()));
+                    }
+                    Part("Есть на этом ПК", Agents.Known.Where(k => all.Any(a => a.Kind == k)));
+                    Part("Программы с ИИ", Agents.Programs.Where(k => all.Any(a => a.Kind == k)));
+                    var rest = Agents.Known.Where(k => all.All(a => a.Kind != k)).ToList();
+                    found.Children.Add(Fold("Можно поставить", $"{rest.Count}", () => Group(null, rest.Select(k => Line(k, null)).ToArray())));
+                    FillSeg(); FillHooks(all);
                 }
-                FillSeg();
-                _ = Refresh();
-            }));
+                catch (Exception e) { Log.Error(e); found.Children.Clear(); found.Children.Add(Info(I18n.T("Не удалось проверить программы"))); }
+                await Refresh();
+            }
+            _ = Find();
 
             page.Children.Add(Group("Запустить агента",
                 Wide("Папка проекта", null, UI.Col(UI.Row(folder, browse.M(6, 0, 0, 0)), recent)),
                 Wide("Агент", null, agentSeg),
                 Wide("Задание", "Пусто — просто открыть агента в этой папке. «Выполнить и показать ответ» — задание без окна (claude -p, codex exec): агент работает с теми разрешениями, что у него настроены", prompt),
                 Wide(null, null, UI.Col(UI.Row(launch, oneShot.M(6, 0, 0, 0)), launchRes.M(0, 4, 0, 0)))));
-            page.Children.Add(Group("Уведомления от агентов",
-                Item("Claude Code", "Добавляет в настройки Claude Code хуки: когда агент ждёт подтверждения или закончил задачу — всплывашка в острове (клик — к окну агента) и сообщение в Telegram. Твои хуки остаются, копия настроек — settings.json.nisland-backup.", Safety.Safe,
-                    UI.Row(Act("Подключить", () => { var e = Agents.HookClaude(true); HookUpd(); return Task.FromResult(e ?? I18n.T("Готово ✓ Действует с новой сессии Claude Code")); }, null, true),
-                           Act("Отключить", () => { var e = Agents.HookClaude(false); HookUpd(); return Task.FromResult(e); }).M(6, 0, 0, 0))),
-                Item("Codex CLI", "Добавляет в ~/.codex/config.toml строку notify — когда Codex закончил ход, приходит всплывашка с его ответом.", Safety.Safe,
-                    UI.Row(Act("Подключить", () => { var e = Agents.HookCodex(true); HookUpd(); return Task.FromResult(e ?? I18n.T("Готово ✓")); }, null, true),
-                           Act("Отключить", () => { var e = Agents.HookCodex(false); HookUpd(); return Task.FromResult(e); }).M(6, 0, 0, 0))),
-                Row("Звук", "Сигнал, когда агент ждёт подтверждения", Toggle(nameof(Settings.AgentSound))),
-                hookState));
+            page.Children.Add(found);
+            page.Children.Add(Group("Уведомления от агентов", hooks, Row("Звук", "Сигнал, когда агент ждёт подтверждения", Toggle(nameof(Settings.AgentSound)))));
+            page.Children.Add(Note("Всплывашка в острове ведёт к окну агента, то же сообщение приходит в Telegram. Твои хуки остаются на месте, копия настроек — settings.json.nisland-backup."));
             page.Children.Add(Group("Работают сейчас", Item("Обновить", "Сессии агентов на этом ПК и расход токенов Claude Code за сегодня", Safety.Safe, Act("Обновить", Refresh)), running));
-            page.Children.Add(Group("Установленные агенты", found));
             page.Children.Add(Group("Последние события", log));
             page.Children.Add(Note("С телефона: в Telegram-боте /agents — кто работает и последние события, /agent задание — выполнить задание в последней папке (нужно разрешение «Команды Windows»)."));
             return page;

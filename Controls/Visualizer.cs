@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -14,25 +14,6 @@ namespace NIsland.Controls
     /// </summary>
     public partial class Visualizer : FrameworkElement
     {
-        public record StyleInfo(string Key, string Name, string Desc, string Group = "Классика");
-
-        public static readonly StyleInfo[] Styles = new StyleInfo[]
-        {
-            new("bars", "Полосы", "Спектр столбиками с падающими пиками"),
-            new("barswave", "Полосы и волна", "Классика старых плееров: спектр с отражением и волна сверху"),
-            new("scope", "Осциллограф", "Форма звуковой волны со светящимся следом"),
-            new("leds", "Светодиоды", "Шкала как у музыкального центра: зелёный, жёлтый, красный"),
-            new("ambience", "Амбиент", "Кольцо звука закручивается в спираль"),
-            new("alchemy", "Алхимия", "Калейдоскоп из лучей, которые тянутся к центру"),
-            new("tunnel", "Тоннель", "Кольца летят на тебя на каждый удар"),
-            new("radial", "Круговой спектр", "Лучи вокруг круга, который дышит в такт"),
-            new("mirror", "Зеркало", "Плавный симметричный спектр, как в Apple Music"),
-            new("particles", "Частицы", "Искры разлетаются на каждый удар баса"),
-            new("spectrogram", "Спектрограмма", "Бегущая карта частот: видно, как меняется музыка"),
-            new("neon", "Неоновые волны", "Бас, середина и верха — отдельными светящимися волнами"),
-            new("blob", "Капля", "Жидкая капля меняет форму под музыку"),
-        }.Concat(MoreStyles).Concat(NewStyles).Concat(Styles4).ToArray();
-
         public static readonly (string Key, string Name)[] Palettes =
         {
             ("art", "Цвет обложки"), ("accent", "Акцент"), ("rainbow", "Радуга"), ("fire", "Огонь"), ("ocean", "Океан"), ("neon", "Неон"), ("mono", "Белый"),
@@ -59,11 +40,17 @@ namespace NIsland.Controls
         public string VisualStyle
         {
             get => _style;
-            set { value = Replacement(value ?? "bars"); if (_style == value) return; _style = value; ResetState(); }
+            set { value = Replacement(value ?? "bars"); if (_style == value) return; _style = value; if (_share < 1) { _share = 1; _bmp = null; } (_paced, _cost) = (0, 0); ResetState(); }
         }
 
         public string Palette { get => _palette; set { value ??= "art"; if (_palette != value) { _palette = value; _lutKey = null; } } }
         public Color BaseColor { get => _base; set { if (_base != value) { _base = value; _lutKey = null; } } }
+        /// <summary>Фон «Цвет обложки»: тёмный тон темы с оттенком обложки.</summary>
+        public Color Ground { get; set; } = Color.FromRgb(0x10, 0x10, 0x16);
+        /// <summary>Растворить картинку к краям: в островке нет ни рамки, ни прямоугольника.</summary>
+        public bool Soft { get; set; }
+        /// <summary>Цвета рисунка и фона под тему и то, что играет.</summary>
+        public void Tint(NIsland.Core.Tones t) => (BaseColor, Ground) = (t.Mark, t.Ground);
         /// <summary>Сколько пикселей рисовать (дальше WPF плавно растягивает): маленькое окно — мало, большое — больше.</summary>
         public int MaxPixels { get => _maxPx; set { if (_maxPx != value) { _maxPx = value; _bmp = null; } } }
         int _maxPx = 360 * 200;
@@ -74,15 +61,14 @@ namespace NIsland.Controls
 
         WriteableBitmap _bmp;
         int _w, _h;
-        uint[] _px, _tmp;
+        uint[] _px, _out;
         IDisposable _lease;
         bool _hooked;
         readonly float[] _bands = new float[AudioCapture.BandCount], _peaks = new float[AudioCapture.BandCount], _wave = new float[AudioCapture.WaveCount];
         int _lastBeats;
         bool _beat;
-        double _t, _lastT, _gain = 2, _sinceBeat = 9;
+        double _t, _lastT, _sinceBeat = 9;
         float _level;
-        readonly Random _rnd = new();
         readonly uint[] _lut = new uint[256];
         string _lutKey;
 
@@ -111,25 +97,36 @@ namespace NIsland.Controls
                 CompositionTarget.Rendering -= OnFrame;
                 _lease?.Dispose();
                 _lease = null;
+                Settle();
+                _show?.Dispose();   // спрятали — память рисунка больше не нужна
+                _show = null;
             }
         }
 
         protected override void OnRenderSizeChanged(SizeChangedInfo info)
         {
             base.OnRenderSizeChanged(info);
-            Allocate();
+            if (_bmp == null) { Allocate(); return; }
+            // окно тянут за край: пока размер меняется, растягиваем готовую картинку, а новую заводим, когда остановились
+            _resized ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(160), System.Windows.Threading.DispatcherPriority.Background, (_, __) => { _resized.Stop(); Allocate(); }, Dispatcher);
+            _resized.Stop();
+            _resized.Start();
         }
+
+        System.Windows.Threading.DispatcherTimer _resized;
 
         void Allocate()
         {
             double W = ActualWidth, H = ActualHeight;
             if (W < 4 || H < 4) return;
-            double k = Math.Min(1.5, Math.Sqrt(MaxPixels / (W * H)));
+            double k = Math.Min(1.5, Math.Sqrt(MaxPixels * _share / (W * H)));
             int w = Math.Max(32, (int)(W * k)), h = Math.Max(24, (int)(H * k));
             if (_bmp != null && w == _w && h == _h) return;
+            Settle();
+            _ready = null;
             _w = w; _h = h;
             _px = new uint[w * h];
-            _tmp = new uint[w * h];
+            _out = null;
             _bmp = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null);
             ResetState();
             InvalidateVisual();
@@ -144,7 +141,23 @@ namespace NIsland.Controls
         {
             if (_bmp == null) { Allocate(); if (_bmp == null) return; }
             double now = ((RenderingEventArgs)e).RenderingTime.TotalSeconds;
-            if (_lastT > 0 && now - _lastT < 1 / Fps - 0.002) return;
+            // тишина дольше трёх секунд: рисунок почти замер, хватит и двенадцати кадров
+            _quiet = _level > 0.004 ? 0 : _quiet + (now - _seen);
+            _seen = now;
+            double fps = St.VizPauseSave && _quiet > 3 ? Math.Min(12, Fps) : Fps;
+            // кадры — через равное число обновлений экрана: 45 из 60 чередовали бы короткие и длинные паузы, а это и есть рывки
+            double gap = now - _tick;
+            _tick = now;
+            if (gap > 0.002 && gap < 0.05) _refresh += (gap - _refresh) * 0.05;
+            if (_lastT > 0 && now - _lastT < Math.Max(1, Math.Round(1 / (fps * _refresh))) * _refresh - _refresh * 0.4) return;
+            if (_job is { IsCompleted: false }) return;   // прошлый кадр ещё рисуется — основной поток не ждёт его
+            if (_ready != null)
+            {
+                _bmp.WritePixels(new Int32Rect(0, 0, _w, _h), _ready, _w * 4, 0);
+                _ready = null;
+                Pace(_took);
+                if (_bmp == null) return;
+            }
             double dt = _lastT == 0 ? 1 / Fps : Math.Min(0.1, now - _lastT);
             _lastT = now;
             double speed = Math.Clamp(St.VizSpeed, 10, 400) / 100.0;
@@ -152,46 +165,93 @@ namespace NIsland.Controls
 
             var cap = AudioCapture.I;
             cap.Read(_bands, _peaks, _wave);
-            Tune();
-            _level = (float)Math.Min(1, cap.Level * Sens);
+            SoundBalance.Apply(_bands, _peaks, cap.Frame, now);
+            Smooth((float)dt);
+            float loud = SoundBalance.Level(cap.Level);
+            _level += (loud - _level) * (1 - MathF.Exp(-(float)dt * (loud > _level ? 22 : 7)));
             int beats = cap.Beats;
             _beat = beats != _lastBeats && cap.Running && St.VizBeatFx > 0;
             _lastBeats = beats;
             _sinceBeat = _beat ? 0 : _sinceBeat + dt;
             BuildLut();
 
-            try { Draw(dt * speed); }
-            catch (Exception ex) { NIsland.Core.Log.Info("visualizer: " + ex.Message); }
-            _bmp.WritePixels(new Int32Rect(0, 0, _w, _h), Post(), _w * 4, 0);
+            // рисуем в стороне: кнопки, текст и анимации окна не ждут картинку, она появится со следующим обновлением экрана
+            _job = System.Threading.Tasks.Task.Run(() =>
+            {
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                try { Draw(dt * speed); _ready = Post(); }
+                catch (Exception ex) { NIsland.Core.Log.Info("visualizer: " + ex.Message); }
+                _took = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+            });
+        }
+
+        System.Threading.Tasks.Task _job;
+        volatile uint[] _ready;
+        double _took, _tick, _refresh = 1 / 60.0;
+
+        /// <summary>Дождаться кадра, который рисуется прямо сейчас: дальше меняем размер или убираем рисунок.</summary>
+        void Settle() { if (_job is { IsCompleted: false } j) j.Wait(); }
+
+        double _cost, _share = 1, _quiet, _seen;
+        int _paced;
+
+        /// <summary>Кадр не успевает — уменьшаем картинку (её сглаживает видеокарта), чтобы движение и весь компьютер оставались плавными.</summary>
+        void Pace(double ms)
+        {
+            _cost = _cost == 0 ? ms : _cost * 0.94 + ms * 0.06;
+            if (++_paced < 40 || !St.VizAdaptive) return;
+            if (_cost < 1000 / Fps * 0.7 || _share < 0.3) return;
+            _share *= 0.7;
+            (_paced, _cost, _bmp) = (0, 0, null);
+        }
+
+        Core.Rust.Show _show;
+        int _kind = -1;
+
+        readonly float[] _sm = new float[AudioCapture.BandCount], _speed = new float[AudioCapture.BandCount];
+        readonly float[] _top = new float[AudioCapture.BandCount], _fall = new float[AudioCapture.BandCount], _hold = new float[AudioCapture.BandCount];
+
+        /// <summary>
+        /// Плавность: каждая полоса — пружина без отскока, вверх быстрее, вниз мягче. Идёт по времени, а не по кадрам,
+        /// поэтому на любой частоте экрана движение одинаковое и без ступенек. Пик задерживается и падает с разгоном.
+        /// </summary>
+        void Smooth(float dt)
+        {
+            float s = Math.Clamp(St.VizSmooth, 0, 90) / 90f, up = 50 - 38 * s, down = 20 - 15 * s;
+            for (int i = 0; i < _bands.Length; i++)
+            {
+                float goal = _bands[i], w = goal > _sm[i] ? up : down, e = MathF.Exp(-w * dt), d = _sm[i] - goal, t = (_speed[i] + w * d) * dt;
+                _speed[i] = (_speed[i] - w * t) * e;
+                float x = _bands[i] = _sm[i] = Math.Clamp(goal + (d + t) * e, 0, 1.2f);
+                if (x >= _top[i]) (_top[i], _fall[i], _hold[i]) = (x, 0, 0.16f);
+                else if ((_hold[i] -= dt) < 0) { _fall[i] += 1.5f * dt; _top[i] = Math.Max(x, _top[i] - _fall[i] * dt); }
+                _peaks[i] = _top[i];
+            }
         }
 
         void Draw(double dt)
         {
-            switch (_style)
+            _show ??= new Core.Rust.Show();
+            if (_kind < 0) _kind = Core.Rust.Show.Kind(_style);
+            var cue = new Core.Rust.Cue
             {
-                case "barswave": BarsWave(); break;
-                case "scope": Scope(); break;
-                case "leds": Leds(); break;
-                case "ambience": Ambience(); break;
-                case "alchemy": Alchemy(); break;
-                case "tunnel": Tunnel(); break;
-                case "radial": Radial(); break;
-                case "mirror": Mirror(); break;
-                case "particles": Particles(dt); break;
-                case "spectrogram": Spectrogram(); break;
-                case "neon": Neon(); break;
-                case "blob": Blob(); break;
-                default: if (!Draw2(dt) && !Draw3(dt) && !Draw4(dt)) Bars(); break;
-            }
+                Kind = _kind, Beat = _beat ? 1 : 0, Own = _palette == "art" ? 1 : 0, Trail = Math.Clamp(St.VizTrail, 0, 100),
+                Time = (float)(_t % 36000), Dt = (float)Math.Clamp(dt, 0, 0.1), Level = _level, Since = (float)Math.Min(9, _sinceBeat),
+                Density = Math.Clamp(St.VizDensity, 30, 300) / 100f, Punch = Math.Clamp(St.VizBeatFx, 0, 200) / 100f, Glow = Math.Clamp(St.VizGlow, 0, 100) / 100f,
+            };
+            if (!_show.Draw(_px, _w, _h, cue, _bands, _peaks, _wave, _lut)) Bars();
         }
 
         void ResetState()
         {
+            Settle();
+            _ready = null;
             if (_px != null) Array.Clear(_px);
-            _parts.Clear();
-            ResetState2();
-            ResetState3();
-            ResetState4();
+            _show?.Dispose();
+            (_show, _kind) = (null, -1);
+            Array.Clear(_sm);
+            Array.Clear(_speed);
+            Array.Clear(_top);
         }
 
         // ------------------------------------------------------------------
@@ -285,482 +345,25 @@ namespace NIsland.Controls
             if (h < 0) h += 360;
         }
 
-        uint Pal(double t) => _lut[(int)(Math.Clamp(t, 0, 1) * 255)];
-
         // ------------------------------------------------------------------
-        //  Растр: пиксели в формате BGRA с предумноженной прозрачностью
-        // ------------------------------------------------------------------
-
-        /// <summary>Длина следа из настроек: 50 — как задумал стиль, меньше — короче, больше — длиннее.</summary>
-        static int TrailKeep(int keep)
-        {
-            int tr = Math.Clamp(St.VizTrail, 0, 100);
-            if (tr == 50) return keep;
-            if (keep <= 0) return tr > 50 ? (tr - 50) * 4 : 0;
-            double k = tr < 50 ? keep * (0.35 + 0.65 * tr / 50.0) : keep + (252 - keep) * (tr - 50) / 50.0 * 0.85;
-            return (int)Math.Clamp(k, 0, 252);
-        }
-
-        void Fade(int keep)
-        {
-            keep = TrailKeep(keep);
-            if (keep <= 0) { Array.Clear(_px); return; }
-            if (Core.Rust.Fade(_px, keep)) return;
-            var px = _px;
-            for (int i = 0; i < px.Length; i++)
-            {
-                uint p = px[i];
-                if (p == 0) continue;
-                uint a = ((p >> 24) * (uint)keep) >> 8, r = (((p >> 16) & 255) * (uint)keep) >> 8, g = (((p >> 8) & 255) * (uint)keep) >> 8, b = ((p & 255) * (uint)keep) >> 8;
-                px[i] = a << 24 | r << 16 | g << 8 | b;
-            }
-        }
-
-        /// <summary>«Эхо»: прошлый кадр чуть увеличенным/повёрнутым и притушенным — отсюда спирали и тоннели.</summary>
-        void Feedback(double zoom, double rot, int keep, double cx = 0.5, double cy = 0.5)
-        {
-            keep = TrailKeep(keep);
-            Array.Copy(_px, _tmp, _px.Length);
-            double ox = _w * cx, oy = _h * cy, cos = Math.Cos(-rot) / zoom, sin = Math.Sin(-rot) / zoom;
-            if (Core.Rust.Feedback(_tmp, _px, _w, _h, ox, oy, cos, sin, keep)) return;
-            var px = _px; var src = _tmp;
-            for (int y = 0; y < _h; y++)
-            {
-                double dy = y - oy;
-                double bx = ox - dy * sin, by = oy + dy * cos;
-                int row = y * _w;
-                for (int x = 0; x < _w; x++)
-                {
-                    double dx = x - ox;
-                    int sx = (int)(bx + dx * cos), sy = (int)(by + dx * sin);
-                    uint p = (uint)sx < (uint)_w && (uint)sy < (uint)_h ? src[sy * _w + sx] : 0;
-                    if (p != 0)
-                    {
-                        uint a = ((p >> 24) * (uint)keep) >> 8, r = (((p >> 16) & 255) * (uint)keep) >> 8, g = (((p >> 8) & 255) * (uint)keep) >> 8, b = ((p & 255) * (uint)keep) >> 8;
-                        p = a << 24 | r << 16 | g << 8 | b;
-                    }
-                    px[row + x] = p;
-                }
-            }
-        }
-
-        /// <summary>Сложение света (как свечение): яркое на ярком становится белее.</summary>
-        void Plus(int x, int y, uint rgb, int a)
-        {
-            if ((uint)x >= (uint)_w || (uint)y >= (uint)_h || a <= 0) return;
-            if (a > 255) a = 255;
-            int i = y * _w + x;
-            uint p = _px[i];
-            int pa = (int)(p >> 24) + a;
-            int pr = (int)((p >> 16) & 255) + (int)((rgb >> 16) & 255) * a / 255;
-            int pg = (int)((p >> 8) & 255) + (int)((rgb >> 8) & 255) * a / 255;
-            int pb = (int)(p & 255) + (int)(rgb & 255) * a / 255;
-            _px[i] = (uint)(Math.Min(255, pa) << 24 | Math.Min(255, pr) << 16 | Math.Min(255, pg) << 8 | Math.Min(255, pb));
-        }
-
-        /// <summary>Обычное наложение «поверх» с прозрачностью.</summary>
-        void Over(int x, int y, uint rgb, int a)
-        {
-            if ((uint)x >= (uint)_w || (uint)y >= (uint)_h || a <= 0) return;
-            if (a > 255) a = 255;
-            int i = y * _w + x;
-            uint p = _px[i];
-            int inv = 255 - a;
-            int pa = a + (int)(p >> 24) * inv / 255;
-            int pr = (int)((rgb >> 16) & 255) * a / 255 + (int)((p >> 16) & 255) * inv / 255;
-            int pg = (int)((rgb >> 8) & 255) * a / 255 + (int)((p >> 8) & 255) * inv / 255;
-            int pb = (int)(rgb & 255) * a / 255 + (int)(p & 255) * inv / 255;
-            _px[i] = (uint)(pa << 24 | pr << 16 | pg << 8 | pb);
-        }
-
-        /// <summary>Точка с субпиксельной точностью (размазывается на 4 соседних пикселя).</summary>
-        void Splat(double x, double y, uint rgb, int a)
-        {
-            int ix = (int)Math.Floor(x), iy = (int)Math.Floor(y);
-            double fx = x - ix, fy = y - iy;
-            Plus(ix, iy, rgb, (int)(a * (1 - fx) * (1 - fy)));
-            Plus(ix + 1, iy, rgb, (int)(a * fx * (1 - fy)));
-            Plus(ix, iy + 1, rgb, (int)(a * (1 - fx) * fy));
-            Plus(ix + 1, iy + 1, rgb, (int)(a * fx * fy));
-        }
-
-        void Line(double x0, double y0, double x1, double y1, uint rgb, int a, double width = 1)
-        {
-            double dx = x1 - x0, dy = y1 - y0;
-            int steps = (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))) + 1;
-            if (steps > 4000) return;
-            for (int i = 0; i <= steps; i++)
-            {
-                double x = x0 + dx * i / steps, y = y0 + dy * i / steps;
-                if (width <= 1.3) Splat(x, y, rgb, a);
-                else Dot(x, y, width / 2, rgb, a / 2, true);
-            }
-        }
-
-        void Dot(double cx, double cy, double rad, uint rgb, int a, bool soft)
-        {
-            if (rad < 0.7) { Splat(cx, cy, rgb, a); return; }
-            int x0 = (int)(cx - rad), x1 = (int)(cx + rad) + 1, y0 = (int)(cy - rad), y1 = (int)(cy + rad) + 1;
-            double r2 = rad * rad;
-            for (int y = y0; y <= y1; y++)
-                for (int x = x0; x <= x1; x++)
-                {
-                    double ddx = x - cx, ddy = y - cy, d2 = ddx * ddx + ddy * ddy;
-                    if (d2 >= r2) continue;
-                    double d = Math.Sqrt(d2) / rad;
-                    double w = soft ? (1 - d) * (1 - d) : d < 0.75 ? 1 : (1 - d) * 4;
-                    Plus(x, y, rgb, (int)(a * w));
-                }
-        }
-
-        void FillRect(int x0, int y0, int x1, int y1, Func<int, uint> colorOfRow, int a)
-        {
-            x0 = Math.Max(0, x0); x1 = Math.Min(_w, x1); y0 = Math.Max(0, y0); y1 = Math.Min(_h, y1);
-            for (int y = y0; y < y1; y++)
-            {
-                uint c = colorOfRow(y);
-                for (int x = x0; x < x1; x++) Over(x, y, c, a);
-            }
-        }
-
-        // ------------------------------------------------------------------
-        //  Данные звука в удобном виде
-        // ------------------------------------------------------------------
-
-        /// <summary>Уровень на позиции 0…1 вдоль спектра (басы слева), с плавной интерполяцией между полосами.</summary>
-        float Band(double u, float[] src = null)
-        {
-            src ??= _bands;
-            double f = 1 + Math.Clamp(u, 0, 1) * 60;   // самые первые полосы (32–40 Гц) почти всегда гудят — начинаем со второй
-            int i = (int)f;
-            double k = f - i;
-            float a = src[Math.Min(i, src.Length - 1)], b = src[Math.Min(i + 1, src.Length - 1)];
-            return (float)(a + (b - a) * (0.5 - 0.5 * Math.Cos(k * Math.PI)));
-        }
-
-        float Group(double from, double to)
-        {
-            float s = 0; int n = 0;
-            for (double u = from; u < to; u += 0.02) { s += Band(u); n++; }
-            return n == 0 ? 0 : s / n;
-        }
-
-        double Wave(int i, int count)
-        {
-            // автоусиление: тихие треки тоже дают заметную волну
-            return _wave[Math.Clamp(i * AudioCapture.WaveCount / Math.Max(1, count), 0, AudioCapture.WaveCount - 1)] * _gain;
-        }
-
-        void UpdateGain()
-        {
-            float max = 0.02f;
-            foreach (var v in _wave) max = Math.Max(max, Math.Abs(v));
-            double want = Math.Clamp(0.85 / max, 1, 12);
-            _gain += (want - _gain) * (want < _gain ? 0.3 : 0.04);
-        }
-
-        double Min => Math.Min(_w, _h);
-
-        // ------------------------------------------------------------------
-        //  Стили
+        //  Без ядра (незнакомый процессор, повреждённый файл): простые столбики
         // ------------------------------------------------------------------
 
         void Bars()
         {
-            Fade(0);
-            int n = Math.Clamp(_w / 8, 12, 64);
-            double gap = Math.Max(1, _w / 260.0), bw = (_w - gap * (n + 1)) / n;
+            Array.Clear(_px);
+            int n = Math.Clamp(_w / 7, 12, 56), gap = Math.Max(1, _w / n / 4);
             for (int i = 0; i < n; i++)
             {
-                double u = (i + 0.5) / n;
-                double v = Band(u), pk = Band(u, _peaks);
-                int x0 = (int)(gap + i * (bw + gap)), x1 = (int)(gap + i * (bw + gap) + bw);
-                int top = (int)(_h - 1 - v * (_h - 4));
-                FillRect(x0, top, x1, _h, y => Pal(0.12 + 0.85 * (_h - y) / (double)_h), 235);
-                int py = (int)(_h - 3 - pk * (_h - 4));
-                FillRect(x0, py, x1, py + Math.Max(2, _h / 90), _ => Pal(1), 255);
-            }
-        }
-
-        void BarsWave()
-        {
-            Fade(105);
-            UpdateGain();
-            int n = Math.Clamp(_w / 5, 24, 96);
-            double gap = Math.Max(1, _w / 400.0), bw = (_w - gap * (n + 1)) / n;
-            double baseY = _h * 0.66;
-            for (int i = 0; i < n; i++)
-            {
-                double u = (i + 0.5) / n, v = Band(u);
-                int x0 = (int)(gap + i * (bw + gap)), x1 = Math.Max(x0 + 1, (int)(gap + i * (bw + gap) + bw));
-                int top = (int)(baseY - v * _h * 0.58);
-                FillRect(x0, top, x1, (int)baseY, y => Pal(0.2 + 0.8 * (baseY - y) / (_h * 0.58)), 230);
-                // отражение «на полу»
-                int refl = (int)(v * _h * 0.3);
-                FillRect(x0, (int)baseY + 1, x1, (int)baseY + 1 + refl, y => Pal(0.25), 60);
-            }
-            uint wc = Pal(0.95);
-            double prevX = 0, prevY = _h * 0.28;
-            for (int x = 0; x < _w; x += 2)
-            {
-                double y = _h * 0.28 - Wave(x, _w) * _h * 0.2;
-                if (x > 0) Line(prevX, prevY, x, y, wc, 200);
-                prevX = x; prevY = y;
-            }
-        }
-
-        void Scope()
-        {
-            Fade(150);
-            UpdateGain();
-            uint c = Pal(0.45 + _level * 0.55);
-            double prevX = 0, prevY = _h / 2.0;
-            double th = Math.Max(1.5, Min / 70);
-            for (int x = 0; x < _w; x++)
-            {
-                double y = _h / 2.0 - Wave(x, _w) * _h * 0.42;
-                if (x > 0)
+                int x0 = i * _w / n, x1 = (i + 1) * _w / n - gap, top = _h - Math.Max(1, (int)(_bands[i * (_bands.Length - 1) / n] * (_h - 2)));
+                for (int y = top; y < _h; y++)
                 {
-                    Line(prevX, prevY, x, y, c, 45, th * 2.2);
-                    Line(prevX, prevY, x, y, 0xFFFFFF, 140);
-                    Line(prevX, prevY, x, y, c, 200);
-                }
-                prevX = x; prevY = y;
-            }
-        }
-
-        void Leds()
-        {
-            Fade(0);
-            int cols = Math.Clamp(_w / 11, 10, 32), rows = Math.Clamp(_h / 9, 6, 16);
-            double cw = _w / (double)cols, ch = _h / (double)rows;
-            double rad = Math.Max(1, Math.Min(cw, ch) * 0.36);
-            bool classic = _palette == "art";
-            for (int c = 0; c < cols; c++)
-            {
-                double u = (c + 0.5) / cols;
-                int lit = (int)Math.Round(Band(u) * rows), peak = (int)Math.Round(Band(u, _peaks) * rows) - 1;
-                for (int r = 0; r < rows; r++)
-                {
-                    double rr = r / (double)(rows - 1);
-                    uint col = classic ? (rr < 0.6 ? 0x30D158u : rr < 0.85 ? 0xFFD60Au : 0xFF453Au) : Pal(0.2 + 0.8 * rr);
-                    bool on = r < lit || r == peak;
-                    Dot((c + 0.5) * cw, _h - (r + 0.5) * ch, rad, col, on ? 255 : 26, false);
+                    uint c = _lut[255 - y * 200 / _h] | 0xFF000000;
+                    for (int x = x0; x < x1; x++) _px[y * _w + x] = c;
                 }
             }
         }
 
-        void Ambience()
-        {
-            float bass = Group(0, 0.15);
-            Feedback(1.012 + _level * 0.025, 0.012 + bass * 0.035, 236);
-            UpdateGain();
-            double cx = _w / 2.0, cy = _h / 2.0, r0 = Min * 0.17 * (1 + _level * 0.5);
-            int n = 180;
-            double px = 0, py = 0;
-            for (int k = 0; k <= n; k++)
-            {
-                double a = 2 * Math.PI * k / n + _t * 0.6;
-                double r = r0 * (1 + Wave(k % n, n) * 0.55);
-                double x = cx + Math.Cos(a) * r * (_w / (double)_h > 1.4 ? 1.25 : 1), y = cy + Math.Sin(a) * r;
-                if (k > 0) Line(px, py, x, y, Pal((k / (double)n + _t * 0.07) % 1), 150);
-                px = x; py = y;
-            }
-            if (_beat) Dot(cx, cy, r0 * 0.6, Pal(0.9), 120, true);
-        }
-
-        void Alchemy()
-        {
-            Feedback(0.982, -0.007, 234);
-            double cx = _w / 2.0, cy = _h / 2.0;
-            int sym = 6;
-            for (int j = 0; j < 14; j++)
-            {
-                double v = Band(j / 14.0);
-                if (v < 0.08) continue;
-                double len = v * Min * 0.5, inner = len * 0.15;
-                double baseA = _t * 0.35 + j * 0.23;
-                uint c = Pal(j / 14.0);
-                for (int s = 0; s < sym; s++)
-                {
-                    foreach (var sign in new[] { 1, -1 })
-                    {
-                        double a = sign * (baseA + s * 2 * Math.PI / sym);
-                        Line(cx + Math.Cos(a) * inner, cy + Math.Sin(a) * inner, cx + Math.Cos(a) * len, cy + Math.Sin(a) * len, c, (int)(60 + v * 140));
-                    }
-                }
-            }
-        }
-
-        void Tunnel()
-        {
-            Feedback(1.045, 0.004, 228);
-            double cx = _w / 2.0, cy = _h / 2.0, r0 = Min * 0.07;
-            int n = 64;
-            for (int k = 0; k < n; k++)
-            {
-                double a = 2 * Math.PI * k / n + _t * 0.4;
-                double r = r0 * (1 + Band(k / (double)n) * 1.8);
-                Splat(cx + Math.Cos(a) * r, cy + Math.Sin(a) * r, Pal(k / (double)n), 230);
-            }
-            if (_beat)
-            {
-                uint c = Pal(_rnd.NextDouble());
-                double r = Min * 0.12;
-                for (int k = 0; k < 160; k++)
-                {
-                    double a = 2 * Math.PI * k / 160;
-                    Dot(cx + Math.Cos(a) * r, cy + Math.Sin(a) * r, Math.Max(1, Min / 120), c, 230, true);
-                }
-            }
-        }
-
-        void Radial()
-        {
-            Fade(70);
-            double cx = _w / 2.0, cy = _h / 2.0;
-            double r0 = Min * 0.2 * (1 + _level * 0.14), maxLen = Min * 0.29;
-            int n = 64;
-            double width = Math.Max(1.2, Math.PI * r0 / n * 0.75);
-            for (int i = 0; i < n; i++)
-            {
-                double u = (i + 0.5) / n, v = Band(u);
-                uint c = Pal(u);
-                foreach (var side in new[] { 1, -1 })
-                {
-                    double a = -Math.PI / 2 + side * u * Math.PI;
-                    double ca = Math.Cos(a), sa = Math.Sin(a);
-                    Line(cx + ca * r0, cy + sa * r0, cx + ca * (r0 + 2 + v * maxLen), cy + sa * (r0 + 2 + v * maxLen), c, 230, width);
-                }
-            }
-            double glow = Math.Max(0, 1 - _sinceBeat * 3);
-            if (glow > 0) Dot(cx, cy, r0 * 0.95, Pal(0.15), (int)(110 * glow), true);
-            for (int k = 0; k < 120; k++)
-            {
-                double a = 2 * Math.PI * k / 120;
-                Splat(cx + Math.Cos(a) * (r0 - 2), cy + Math.Sin(a) * (r0 - 2), Pal(0.3), 120);
-            }
-        }
-
-        void Mirror()
-        {
-            Fade(0);
-            double cx = _w / 2.0, cy = _h / 2.0, half = _h * 0.46;
-            for (int x = 0; x < _w; x++)
-            {
-                double u = Math.Abs(x - cx) / cx;
-                double v = Band(0.02 + u * 0.82) * (1 - u * 0.2);
-                int hgt = (int)(v * half);
-                for (int dy = -hgt; dy <= hgt; dy++)
-                {
-                    double t = Math.Abs(dy) / half;
-                    Over(x, (int)(cy + dy), Pal(0.15 + 0.85 * t + u * 0.1), (int)(235 * (1 - t * 0.55)));
-                }
-                Plus(x, (int)cy, Pal(0.9), 60);
-            }
-        }
-
-        record struct Spark(double X, double Y, double Vx, double Vy, double Life, double Max, double Size, double C);
-        readonly List<Spark> _parts = new();
-
-        void Particles(double dt)
-        {
-            Fade(165);
-            double cx = _w / 2.0, cy = _h / 2.0, scale = Min / 200.0;
-            int emit = (int)(_level * 7) + (_beat ? 70 : 0);
-            for (int i = 0; i < emit && _parts.Count < 900; i++)
-            {
-                double a = _rnd.NextDouble() * Math.PI * 2, sp = (0.6 + _rnd.NextDouble() * (1.5 + _level * 4) + (_beat ? 2 : 0)) * scale;
-                double life = 0.8 + _rnd.NextDouble() * 1.4;
-                _parts.Add(new Spark(cx, cy, Math.Cos(a) * sp, Math.Sin(a) * sp, life, life, (0.6 + _rnd.NextDouble() * 1.6) * scale, _rnd.NextDouble()));
-            }
-            for (int i = _parts.Count - 1; i >= 0; i--)
-            {
-                var p = _parts[i];
-                p.X += p.Vx * dt * 60; p.Y += p.Vy * dt * 60;
-                p.Vx *= 0.985; p.Vy *= 0.985;
-                p.Life -= dt;
-                if (p.Life <= 0 || p.X < -5 || p.Y < -5 || p.X > _w + 5 || p.Y > _h + 5) { _parts.RemoveAt(i); continue; }
-                _parts[i] = p;
-                Dot(p.X, p.Y, p.Size, Pal(p.C), (int)(230 * p.Life / p.Max), true);
-            }
-            Dot(cx, cy, Min * 0.06 * (1 + Group(0, 0.15) * 1.5), Pal(0.2), 70, true);
-        }
-
-        void Spectrogram()
-        {
-            int step = _w > 500 ? 2 : 1;
-            for (int y = 0; y < _h; y++) Array.Copy(_px, y * _w + step, _px, y * _w, _w - step);
-            for (int y = 0; y < _h; y++)
-            {
-                double u = 1 - y / (double)(_h - 1);
-                double v = Band(u);
-                uint c = Pal(v);
-                int a = (int)(255 * Math.Pow(v, 0.8));
-                uint p = (uint)(a << 24) | (uint)((((c >> 16) & 255) * a / 255) << 16) | (uint)((((c >> 8) & 255) * a / 255) << 8) | (uint)((c & 255) * a / 255);
-                for (int s = 0; s < step; s++) _px[y * _w + _w - 1 - s] = p;
-            }
-        }
-
-        void Neon()
-        {
-            Fade(118);
-            double cy = _h / 2.0;
-            var groups = new[] { Group(0, 0.12), Group(0.12, 0.35), Group(0.35, 0.6), Group(0.6, 1) };
-            for (int k = 0; k < 4; k++)
-            {
-                double amp = groups[k] * _h * 0.4 + _h * 0.015, freq = 1.2 + k * 0.9, ph = _t * (0.9 + k * 0.55) + k;
-                uint c = Pal(k / 3.0);
-                double px = 0, py = cy;
-                for (int x = 0; x <= _w; x += 2)
-                {
-                    double env = Math.Sin(Math.PI * x / _w);
-                    double y = cy + Math.Sin(x / (double)_w * 2 * Math.PI * freq + ph) * amp * env;
-                    if (x > 0)
-                    {
-                        Line(px, py, x, y, c, 40, Math.Max(2, Min / 50));
-                        Line(px, py, x, y, c, 210);
-                    }
-                    px = x; py = y;
-                }
-            }
-        }
-
-        readonly double[] _blobR = new double[128];
-
-        void Blob()
-        {
-            Fade(0);
-            // 1.9: капля сильнее слушает звук — размер и деформация от громкости, удар раздувает её
-            double kick = Math.Max(0, 1 - _sinceBeat / 0.3) * Math.Clamp(St.VizBeatFx, 0, 200) / 100.0;
-            double cx = _w / 2.0, cy = _h / 2.0, r0 = Min * (0.15 + Math.Min(1, _level * 1.3) * 0.15 + kick * 0.04);
-            var g = new double[6];
-            for (int j = 0; j < 6; j++) g[j] = Group(j / 6.0, (j + 1) / 6.0);
-            for (int k = 0; k < _blobR.Length; k++)
-            {
-                double th = 2 * Math.PI * k / _blobR.Length, r = 1;
-                for (int j = 0; j < 6; j++) r += g[j] * 0.32 * Math.Sin(th * (j + 2) + _t * (0.7 + j * 0.3) + j);
-                _blobR[k] = r0 * r;
-            }
-            double box = r0 * 1.9;
-            int x0 = (int)Math.Max(0, cx - box), x1 = (int)Math.Min(_w - 1, cx + box), y0 = (int)Math.Max(0, cy - box), y1 = (int)Math.Min(_h - 1, cy + box);
-            for (int y = y0; y <= y1; y++)
-                for (int x = x0; x <= x1; x++)
-                {
-                    double dx = x - cx, dy = y - cy, d = Math.Sqrt(dx * dx + dy * dy);
-                    double th = Math.Atan2(dy, dx);
-                    if (th < 0) th += 2 * Math.PI;
-                    double f = th / (2 * Math.PI) * _blobR.Length;
-                    int i0 = (int)f % _blobR.Length, i1 = (i0 + 1) % _blobR.Length;
-                    double r = _blobR[i0] + (_blobR[i1] - _blobR[i0]) * (f - Math.Floor(f));
-                    if (d < r)
-                    {
-                        double t = d / r;
-                        Over(x, y, Pal(0.1 + t * 0.85), (int)(255 * (0.3 + 0.7 * t) * (0.45 + 0.55 * Math.Min(1, _level * 1.5))));
-                    }
-                    else if (d < r + 7)
-                        Plus(x, y, Pal(1), (int)(90 * (1 - (d - r) / 7)));
-                }
-        }
+        static string Replacement(string key) => key switch { "cassette" => "capsules", "vinyl" => "record", "skyline" => "city", _ => key };
     }
 }

@@ -58,7 +58,7 @@ namespace NIsland.Services
                 {
                     using (var g = Graphics.FromImage(full))
                     {
-                        g.CopyFromScreen(src.Left, src.Top, 0, 0, src.Size);
+                        PcControl.Copy(g, src);
                         var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
                         if (GetCursorInfo(ref ci) && (ci.flags & 1) != 0)
                         {

@@ -344,7 +344,8 @@ namespace NIsland.Services
             }
             sb.Append("\n<blockquote expandable>" + T("Повторять по времени") + "\n/every 08:00 /weather\n/every будни 09:00 /status\n/every 30m /status\n\n" + T("По событию") +
                       "\n/when battery &lt; 20 /saver\n/when app steam open /dnd\n/when idle &gt; 15 /lock\n\n" + T("Цепочка под своим именем") + "\n/macro кино = /vol 30; /brightness 40; /dnd\n" + T("Запуск") + ": /кино\n\n" + T("Один раз") + "\n/in 10m /lock · /at 23:30 /sleep</blockquote>");
-            rows.Add(Row(B("🗓 По расписанию" + (jobs > 0 ? $" · {jobs}" : ""), "nav:jobs"), B("🔄 Обновить", "nav:auto"), B("⬅️ Назад", "nav:main")));
+            rows.Add(Row(B("🎬 Сценарии", "nav:scenes"), B("🗓 По расписанию" + (jobs > 0 ? $" · {jobs}" : ""), "nav:jobs"), B("⭐ Мои кнопки", "nav:my")));
+            rows.Add(Row(B("🔄", "nav:auto"), B("⬅️ Назад", "nav:main")));
             return (sb.ToString(), K(rows.ToArray()));
         }
 

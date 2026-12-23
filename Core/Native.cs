@@ -71,6 +71,13 @@ namespace NIsland.Core
         /// Обычное (не layered) окно с прозрачным фоном через DWM: форму задаёт регион окна,
         /// а размытие и клики работают строго внутри формы.
         /// </summary>
+        public static void Corners(IntPtr h, bool round)
+        {
+            int kind = round ? 2 : 1;      // DWMWCP_ROUND | DWMWCP_DONOTROUND
+            DwmSetWindowAttribute(h, 33, ref kind, 4);
+        }
+
+        /// <summary>Прозрачный лист без рамки и углов.</summary>
         public static void MakeGlassSheet(IntPtr h)
         {
             var m = new MARGINS { L = -1, R = -1, T = -1, B = -1 };
@@ -177,25 +184,6 @@ namespace NIsland.Core
                 return src;
             }
             finally { DeleteObject(hb); }
-        }
-
-        public static void SetBlur(IntPtr h, bool on)
-        {
-            var accent = new AccentPolicy
-            {
-                AccentState = on ? 4 : 0,   // ACCENT_ENABLE_ACRYLICBLURBEHIND : DISABLED
-                AccentFlags = 2,
-                GradientColor = 0x10000000,
-            };
-            int size = Marshal.SizeOf(accent);
-            IntPtr ptr = Marshal.AllocHGlobal(size);
-            try
-            {
-                Marshal.StructureToPtr(accent, ptr, false);
-                var data = new WinCompAttrData { Attribute = 19, Data = ptr, SizeOfData = size };
-                SetWindowCompositionAttribute(h, ref data);
-            }
-            finally { Marshal.FreeHGlobal(ptr); }
         }
 
         public static bool IsForegroundFullscreen(IntPtr self, System.Windows.Forms.Screen target)

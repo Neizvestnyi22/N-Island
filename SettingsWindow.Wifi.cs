@@ -309,10 +309,10 @@ namespace NIsland
             // сохранённые сети: пароль, забыть
             var saved = new StackPanel();
             saved.Children.Add(Loading());
-            _ = Tweaks.WifiProfiles().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(Tweaks.WifiProfiles(), list =>
             {
                 saved.Children.Clear();
-                foreach (var name in t.Result.Take(40))
+                foreach (var name in list.Take(40))
                 {
                     var n = name;
                     var pass = UI.Text("", 12.5, true);
@@ -335,8 +335,8 @@ namespace NIsland
                         Act("QR", () => ShowWifiQr(n)).M(6, 0, 0, 0).At(0, 3));
                     saved.Children.Add(row);
                 }
-                if (t.Result.Count == 0) saved.Children.Add(Loading("Сохранённых сетей нет"));
-            }));
+                if (list.Count == 0) saved.Children.Add(Loading("Сохранённых сетей нет"));
+            }, saved);
             page.Children.Add(Group("Сохранённые сети", saved));
             AddWifiExtras(page);
             page.Children.Add(Note("Сканирование эфира и устройств только читает данные и ничего не меняет. Wi-Fi-страница острова показывает сигнал вживую — " +

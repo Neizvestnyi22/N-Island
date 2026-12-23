@@ -47,7 +47,7 @@ namespace NIsland.Pages
             var now = UI.Grid(null, "*,a").M(14, 7, 12, 9).Add(UI.Row(_temp, UI.Col(_desc, _meta.M(0, 1, 0, 0)).M(11, 5, 0, 0).VA(VerticalAlignment.Center)).VA(VerticalAlignment.Top), _facts.At(1, 0));
             var card = new Grid { Height = 122 }.Add(_sky, shade, low, now, rim);
             var left = UI.Col(card, _advice.M(4, 6, 0, 0));
-            left.Width = 272;
+            left.Width = 260;
             left.VerticalAlignment = VerticalAlignment.Top;
 
             var tabs = UI.Tabs(new[] { ("hours", "По часам"), ("days", "По дням"), ("more", "Подробно") }, View, k => { S.WeatherView = k; Render(); }, 26);
@@ -56,11 +56,12 @@ namespace NIsland.Pages
                 if (WeatherService.Cached is not { } w) return;
                 SystemService.OpenWeb(string.Format(CultureInfo.InvariantCulture, "https://www.windy.com/?rain,{0:0.00},{1:0.00},8", w.Lat, w.Lon));
             }, 13, 26, "Карта осадков и ветра — открыть в браузере");
-            var head = UI.Row(tabs, radar.M(6, 0, 0, 0));
+            var full = UI.IconBtn("\uE8A7", () => { App.Island.Collapse(); WeatherWindow.Open(); }, 12, 26, "Открыть большим окном");
+            var head = UI.Grid("*,a,a").Add(tabs, radar.At(0, 1).M(6, 0, 0, 0), full.At(0, 2));
             head.HorizontalAlignment = HorizontalAlignment.Right;
             var right = UI.Grid(null, "a,*").Add(head, new Grid().Add(_chart, _days, _more).At(1, 0).M(0, 7, 0, 0));
 
-            var top = UI.Grid("a,*").Add(left.M(8, 0, 0, 0), right.At(0, 1).M(18, 0, 10, 0));
+            var top = UI.Grid("a,*").Add(left.M(8, 0, 0, 0), right.At(0, 1).M(12, 0, 8, 0));
             Content = UI.Grid(null, "*,a").Add(top, new Border { BorderBrush = UI.Res("LineBrush"), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 5, 0, 0), Child = _foot }.At(1, 0).M(12, 2, 12, 0));
             WeatherService.Updated += () => { if (Visible) Render(); };
         }

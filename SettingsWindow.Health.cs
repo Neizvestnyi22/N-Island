@@ -159,53 +159,20 @@ namespace NIsland
                     })),
                 duBox));
 
-            // 8–9. большие файлы и дубликаты
-            var bigBox = new StackPanel();
-            page.Children.Add(Group("Большие файлы",
-                Item("Найти файлы больше 100 МБ", "В Рабочем столе, Загрузках, Документах, Изображениях, Видео и Музыке — забытые установщики, архивы и видео.", Safety.Safe,
-                    Act("Найти", async () =>
-                    {
-                        bigBox.Children.Clear();
-                        bigBox.Children.Add(Loading("Ищу…"));
-                        var list = await PcHealth.LargeFiles();
-                        bigBox.Children.Clear();
-                        if (list.Count == 0) bigBox.Children.Add(Info("Больших файлов нет ✓"));
-                        foreach (var f in list) bigBox.Children.Add(FileRow(f, bigBox));
-                        return null;
-                    })),
-                bigBox));
-            var dupBox = new StackPanel();
-            page.Children.Add(Group("Дубликаты файлов",
-                Item("Найти одинаковые файлы", "Сравнивает содержимое (SHA-256), а не только имена. В каждой группе первым — самый старый файл (оригинал), копии можно отправить в корзину.", Safety.Safe,
-                    Act("Найти", async () =>
-                    {
-                        dupBox.Children.Clear();
-                        var p = Loading("Ищу…");
-                        dupBox.Children.Add(p);
-                        var groups = await PcHealth.Duplicates(s => Dispatcher.BeginInvoke(new Action(() => p.Text = I18n.T(s))));
-                        dupBox.Children.Clear();
-                        long waste = groups.Sum(g => g[0].Length * (g.Count - 1));
-                        dupBox.Children.Add(Info(groups.Count == 0 ? "Дубликатов нет ✓" : $"Групп: {groups.Count} · можно освободить {Maint.Size(waste)}", groups.Count == 0 ? "#30D158" : "#9FD0FF"));
-                        foreach (var g in groups.Take(20))
-                        {
-                            dupBox.Children.Add(UI.Text($"{g[0].Name} · {Maint.Size(g[0].Length)} × {g.Count}", 12, true).M(14, 8, 14, 2));
-                            for (int i = 0; i < g.Count; i++) dupBox.Children.Add(FileRow(g[i], dupBox, i == 0 ? "оригинал" : null));
-                        }
-                        return null;
-                    })),
-                dupBox));
+            page.Children.Add(Group("Большие файлы и дубликаты",
+                Row("Карта места", "Папки по размеру, большие и одинаковые файлы, пустые папки — на странице «Файлы и диски»", UI.Pill("Открыть", () => Pick("files")))));
 
             // 10–12. обновления, TRIM, память
             var sysBox = new StackPanel();
-            _ = PcHealth.WindowsUpdate().ContinueWith(t => Dispatcher.Invoke(() =>
+            Fill(PcHealth.WindowsUpdate(), r =>
             {
-                var (last, reboot, days) = t.Result;
+                var (last, reboot, days) = r;
                 sysBox.Children.Add(Table(new[]
                 {
                     ("Последнее обновление Windows", last?.ToString("d MMMM yyyy", Fmt.Ru) ?? "неизвестно"), ("Ждёт перезагрузки", reboot ? "да — перезагрузи ПК" : "нет"),
                     ("Без перезагрузки", days + " дн."), ("TRIM для SSD", PcHealth.TrimState()),
                 }));
-            }));
+            }, sysBox);
             page.Children.Add(Group("Обновления, SSD и память",
                 sysBox,
                 Row("Центр обновления Windows", null, UI.Pill("Открыть", () => SystemService.Run("ms-settings:windowsupdate"))),
@@ -214,23 +181,6 @@ namespace NIsland
                     UI.Pill("Запустить", () => SystemService.Run("mdsched.exe")))));
             page.Children.Add(Note("Здесь всё только читает систему. Меняют что-то лишь кнопки: «Турбо-режим» (возвращается кнопкой «Выключить»), обновления (в терминале видно, что делается) и «В корзину» (файл можно восстановить)."));
             return page;
-        }
-
-        UIElement FileRow(System.IO.FileInfo f, StackPanel host, string mark = null)
-        {
-            UIElement row = null;
-            var path = f.FullName;
-            row = UI.Grid("*,a,a,a").M(14, 2, 14, 2).Add(
-                UI.Col(new TextBlock { Text = f.Name + (mark != null ? "  · " + I18n.T(mark) : ""), FontSize = 12, Tag = "no-translate", TextTrimming = TextTrimming.CharacterEllipsis },
-                       new TextBlock { Text = f.DirectoryName, FontSize = 10.5, Foreground = UI.Dim, Tag = "no-translate", TextTrimming = TextTrimming.CharacterEllipsis }),
-                UI.Text(Maint.Size(f.Length), 12, true).At(0, 1).M(8, 0, 8, 0),
-                UI.Pill("Показать", () => System.Diagnostics.Process.Start(NIsland.Core.Sys.Exe("explorer.exe"), $"/select,\"{path}\"")?.Dispose()).At(0, 2),
-                UI.Pill("В корзину", () =>
-                {
-                    try { PcControl.Recycle(path); host.Children.Remove(row); App.Island.Toast("", "В корзине", System.IO.Path.GetFileName(path)); }
-                    catch (Exception e) { App.Island.Toast("", "Не удалось", e.Message); }
-                }, false, "Файл можно будет восстановить из корзины").M(6, 0, 0, 0).At(0, 3));
-            return row;
         }
     }
 }

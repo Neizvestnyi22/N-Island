@@ -13,37 +13,60 @@ using NIsland.Core;
 
 namespace NIsland.Services
 {
-    /// <param name="Kind">openai — OpenAI-совместимый протокол; anthropic — Claude через официальный SDK.</param>
+    /// <param name="Kind">openai — Chat Completions; responses — Responses API; anthropic — Claude через официальный SDK; agent — программа агента на этом ПК (BaseUrl — путь к ней).</param>
     public record AiProvider(string Key, string Name, string Kind, string BaseUrl, string DefaultModel, bool NeedsKey, string KeyUrl, string Note,
                              string Headers = null, bool Custom = false, string Group = "Облако");
 
     /// <param name="Source">Откуда сообщение: null — остров, «tg» — Telegram.</param>
-    public record AiMessage(string Role, string Text, string Source = null);
+    /// <summary>Сообщение переписки. Всё, кроме роли и текста, может отсутствовать: старые разговоры этого не знали.</summary>
+    public record AiMessage(string Role, string Text, string Source = null)
+    {
+        public DateTime At { get; init; }
+        public string Model { get; init; }
+        public int Ms { get; init; }
+        public int In { get; init; }
+        public int Out { get; init; }
+        /// <summary>Доллары; 0 — бесплатно или цена неизвестна.</summary>
+        public double Cost { get; init; }
+        public List<AiStep> Steps { get; init; }
+        /// <summary>Что было приложено: имена файлов, «снимок экрана», «звук ПК 8 с».</summary>
+        public List<string> Files { get; init; }
+        /// <summary>Содержимое приложенных файлов — модели, а не на экран.</summary>
+        public string Extra { get; init; }
+        public string[] Next { get; init; }
+        /// <summary>Отметка пользователя.</summary>
+        public bool Star { get; init; }
+        /// <summary>Другие варианты этого ответа и каким по счёту стоит этот.</summary>
+        public List<AiMessage> Others { get; init; }
+        public int Place { get; init; }
+    }
 
     public record AiPersona(string Key, string Name, string Prompt);
 
     public record AiAction(string Name, string Prompt);
 
     /// <summary>Подключение нейросетей к острову: готовые провайдеры + свои.</summary>
-    public static class Ai
+    public static partial class Ai
     {
         public static readonly AiProvider[] BuiltIn =
         {
             new("free", "Бесплатный (Pollinations)", "openai", "https://text.pollinations.ai/openai", "openai-fast", false, null,
                 "Работает сразу, без ключа и регистрации. Если занят — ответит запасной бесплатный (LLM7).", Group: "Без ключа"),
+            new("ovh", "Бесплатный №3 (OVHcloud)", "openai", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "Qwen3.8-27B", false, "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/",
+                "Без ключа и регистрации: отвечает за секунду, но не чаще двух раз в минуту. С ключом лимита почти нет, но он платный.", Group: "Без ключа"),
             new("llm7", "Бесплатный №2 (LLM7)", "openai", "https://api.llm7.io/v1", "default", false, "https://token.llm7.io",
                 "Без ключа: модель «default» выбирает сервис. С бесплатным токеном — больше лимиты и десятки моделей.", Group: "Без ключа"),
-            new("claude", "Claude (Anthropic)", "anthropic", "", "claude-opus-5-5", true, "https://console.anthropic.com/settings/keys",
-                "Модели: claude-opus-5-5 (по умолчанию), claude-sonnet-5-5, claude-haiku-5-5. Нужен API-ключ."),
+            new("claude", "Claude (Anthropic)", "anthropic", "", "claude-opus-5-6", true, "https://console.anthropic.com/settings/keys",
+                "Модели: claude-opus-5-6 (по умолчанию), claude-sonnet-5-6, claude-haiku-5-5. Нужен API-ключ."),
             new("openai", "OpenAI (ChatGPT)", "openai", "https://api.openai.com/v1", "gpt-4.1-mini", true, "https://platform.openai.com/api-keys", null),
             new("gemini", "Google Gemini", "openai", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", true, "https://aistudio.google.com/apikey",
                 "У Gemini есть бесплатный лимит."),
-            new("groq", "Groq", "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true, "https://console.groq.com/keys",
+            new("groq", "Groq", "openai", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b", true, "https://console.groq.com/keys",
                 "Очень быстрые ответы, есть бесплатный лимит."),
-            new("cerebras", "Cerebras", "openai", "https://api.cerebras.ai/v1", "llama-3.3-70b", true, "https://cloud.cerebras.ai", "Самые быстрые ответы, бесплатный лимит."),
-            new("deepseek", "DeepSeek", "openai", "https://api.deepseek.com/v1", "deepseek-chat", true, "https://platform.deepseek.com/api_keys", null),
+            new("cerebras", "Cerebras", "openai", "https://api.cerebras.ai/v1", "gpt-oss-120b", true, "https://cloud.cerebras.ai", "Самые быстрые ответы, бесплатный лимит."),
+            new("deepseek", "DeepSeek", "openai", "https://api.deepseek.com/v1", "deepseek-v4-flash", true, "https://platform.deepseek.com/api_keys", null),
             new("mistral", "Mistral", "openai", "https://api.mistral.ai/v1", "mistral-small-latest", true, "https://console.mistral.ai/api-keys", "Есть бесплатный план."),
-            new("xai", "xAI (Grok)", "openai", "https://api.x.ai/v1", "grok-3-mini", true, "https://console.x.ai", null),
+            new("xai", "xAI (Grok)", "openai", "https://api.x.ai/v1", "grok-4.3", true, "https://console.x.ai", null),
             new("perplexity", "Perplexity (с поиском)", "openai", "https://api.perplexity.ai", "sonar", true, "https://www.perplexity.ai/settings/api", "Отвечает с поиском в интернете."),
             new("openrouter", "OpenRouter", "openai", "https://openrouter.ai/api/v1", "openrouter/auto", true, "https://openrouter.ai/keys",
                 "Один ключ — сотни моделей, есть бесплатные (с «:free» в имени).", Group: "Агрегаторы"),
@@ -55,6 +78,7 @@ namespace NIsland.Services
             new("zro", "Zro", "openai", "https://zro.moonmath.ai/v1", "deepseek-v4.1-flash", true, "https://zro.moonmath.ai", "DeepSeek и GLM по одному ключу.", Group: "Агрегаторы"),
             new("glm", "Zhipu GLM", "openai", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", true, "https://open.bigmodel.cn/usercenter/apikeys", "glm-4-flash — бесплатная."),
             new("qwen", "Qwen (Alibaba)", "openai", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen-plus", true, "https://bailian.console.alibabacloud.com/?apiKey=1", null),
+            new("own", "Встроенная", "openai", "http://127.0.0.1/v1", "", false, null, "Своя нейросеть прямо в N-Island: без интернета, ключей и оплаты.", Group: "На этом ПК"),
             new("ollama", "Ollama (на этом ПК)", "openai", "http://localhost:11434/v1", "llama3.2", false, "https://ollama.com",
                 "Нейросеть на твоём компьютере, без интернета. Нужен установленный Ollama.", Group: "На этом ПК"),
             new("lmstudio", "LM Studio (на этом ПК)", "openai", "http://localhost:1234/v1", "local-model", false, "https://lmstudio.ai",
@@ -73,13 +97,11 @@ namespace NIsland.Services
             new("pc", "Помощник по ПК", "Ты помогаешь с Windows и компьютером: объясняй по шагам, где нажать, какие команды ввести; предупреждай о рисках."),
         };
 
-        public static readonly string[] Efforts = { "default", "low", "medium", "high", "xhigh", "max" };
-
         static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 64 * 1024 * 1024 };
         static Settings S => Store.Settings;
 
         public static IEnumerable<AiProvider> All =>
-            BuiltIn.Concat((S.AiCustom ?? new()).Where(c => c != null).Select(c => new AiProvider("c:" + c.Id, c.Name, c.Kind, Normalize(c.BaseUrl, c.Kind), c.Model,
+            BuiltIn.Concat(AgentProviders).Concat((S.AiCustom ?? new()).Where(c => c != null).Select(c => new AiProvider("c:" + c.Id, c.Name, c.Kind, Normalize(c.BaseUrl, c.Kind), c.Model,
                 c.NeedsKey, null, "Свой провайдер", Headers(c), true, "Свои")));
 
         /// <summary>Доп. заголовки своего провайдера. В них бывает ключ, поэтому на диске они зашифрованы, как и остальные ключи.</summary>
@@ -98,10 +120,10 @@ namespace NIsland.Services
         public static AiProvider Find(string key) => All.FirstOrDefault(p => p.Key == key);
 
         public static string Model(AiProvider p) =>
-            S.AiModels.TryGetValue(p.Key, out var m) && !string.IsNullOrWhiteSpace(m) ? m.Trim() : p.DefaultModel;
+            p.Key == "own" ? HomeBrain.Current?.Id ?? "" : S.AiModels.TryGetValue(p.Key, out var m) && !string.IsNullOrWhiteSpace(m) ? m.Trim() : p.DefaultModel;
 
         public static string Url(AiProvider p) =>
-            S.AiUrls.TryGetValue(p.Key, out var u) && !string.IsNullOrWhiteSpace(u) ? Normalize(u, p.Kind) : p.BaseUrl;
+            p.Key == "own" ? HomeBrain.Url : S.AiUrls.TryGetValue(p.Key, out var u) && !string.IsNullOrWhiteSpace(u) ? Normalize(u, p.Kind) : p.BaseUrl;
 
         /// <summary>
         /// Адрес, как его обычно вставляют, → базовый адрес API. Люди копируют из документации и «…/v1/chat/completions»,
@@ -116,7 +138,7 @@ namespace NIsland.Services
             string query = "";
             if (url.IndexOf('?') is >= 0 and var q) { query = url[q..]; url = url[..q]; }
             url = url.TrimEnd('/');
-            foreach (var tail in new[] { "/chat/completions", "/completions", "/messages", "/models" })
+            foreach (var tail in new[] { "/chat/completions", "/completions", "/responses", "/messages", "/models" })
                 if (url.EndsWith(tail, StringComparison.OrdinalIgnoreCase)) { url = url[..^tail.Length]; break; }
             // SDK Anthropic сам добавляет /v1
             if (kind == "anthropic" && url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) url = url[..^3];
@@ -129,7 +151,7 @@ namespace NIsland.Services
         /// <summary>Удалённый свой провайдер: поле его страницы сохраняется последним и не должно вернуть ключ в настройки.</summary>
         static bool Gone(AiProvider p) => p.Custom && Find(p.Key) == null;
 
-        public static string Key(AiProvider p) => S.AiKeys.TryGetValue(p.Key, out var k) ? Secret.Unprotect(k) : null;
+        public static string Key(AiProvider p) => p.Key == "own" ? HomeBrain.Pass : S.AiKeys.TryGetValue(p.Key, out var k) ? Secret.Unprotect(k) : null;
         public static bool HasKey(AiProvider p) => S.AiKeys.ContainsKey(p.Key);
 
         public static void SetKey(AiProvider p, string key)
@@ -138,12 +160,13 @@ namespace NIsland.Services
             key = key?.Trim();
             if (key != null && key.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) key = key[7..].Trim();   // вставили вместе с «Bearer »
             if (key != null) key = Regex.Replace(key, @"[\s\u200B-\u200F\u2060\uFEFF]", "");   // перенос строки и невидимые знаки из письма или PDF
+            Store.Data.AiProof.Remove(p.Key);   // новый ключ — другой тариф
             if (string.IsNullOrWhiteSpace(key)) S.AiKeys.Remove(p.Key);
             else S.AiKeys[p.Key] = Secret.Protect(key);
             Store.SaveSettings();
         }
 
-        public static void SetModel(AiProvider p, string model) { if (Gone(p)) return; S.AiModels[p.Key] = model?.Trim() ?? ""; Store.SaveSettings(); }
+        public static void SetModel(AiProvider p, string model) { if (Gone(p)) return; if (p.Key == "own") { S.LocalModel = model?.Trim() ?? ""; return; } S.AiModels[p.Key] = model?.Trim() ?? ""; Store.SaveSettings(); }
         public static void SetUrl(AiProvider p, string url) { if (Gone(p)) return; S.AiUrls[p.Key] = url?.Trim() ?? ""; Store.SaveSettings(); }
 
         public static AiCustomProvider AddCustom(AiCustomProvider c)
@@ -171,6 +194,7 @@ namespace NIsland.Services
             S.AiKeys.Remove(key); S.AiModels.Remove(key); S.AiUrls.Remove(key);
             Store.Data.AiModelCache.Remove(key);
             Store.Data.AiModelCacheAt.Remove(key);
+            Store.Data.AiListPrice.Remove(key); Store.Data.AiProof.Remove(key); S.AiPaid.Remove(key); S.AiRates.Remove(key);
             if (S.AiProvider == key) S.AiProvider = "free";
             if (S.AiFallback == key) S.AiFallback = "auto";
             Store.SaveSettings();
@@ -191,23 +215,31 @@ namespace NIsland.Services
         public static bool Ready(AiProvider p, out string why)
         {
             why = null;
+            if (p.Key == "own" && !HomeBrain.Installed) { why = "Модель ещё не скачана: Настройки → ИИ → Встроенная"; return false; }
             if (p.NeedsKey && string.IsNullOrEmpty(Key(p))) { why = $"Нужен API-ключ для «{p.Name}» — добавь его в настройках → ИИ."; return false; }
-            if (p.Kind == "openai" && string.IsNullOrWhiteSpace(Url(p))) { why = "Не указан адрес сервера"; return false; }
+            if (p.Kind == "agent") return true;
+            if (p.Kind is "openai" or "responses" && string.IsNullOrWhiteSpace(Url(p))) { why = "Не указан адрес сервера"; return false; }
             if (string.IsNullOrWhiteSpace(Model(p))) { why = "Не указана модель — выбери её в настройках → ИИ"; return false; }
             return true;
         }
 
-        public static string SystemPrompt(string channel = null)
+        /// <summary>Как рисовать прямо в ответе: числа важнее слов — модель сначала считает размеры, потом чертит.</summary>
+        const string DrawRule = "Просят нарисовать, начертить или показать наглядно — дай рисунок блоком ```svg: он покажется картинкой. Схемы из блоков и стрелок — ```mermaid. " +
+            "Правила рисунка: viewBox примерно 640×420; сначала прикинь размеры и места всех частей, потом рисуй от дальнего к ближнему; части должны соприкасаться там, где соединены в жизни, и ничего не выходит за край; подписи не накладываются на линии; только фигуры, пути, градиенты и text, без сценариев и внешних картинок. " +
+            "Стиль, если его просят, — атрибут data-style у svg: clean, pencil, ink, chalk, plan или water. ";
+
+        public static string SystemPrompt(string channel = null, string persona = null)
         {
             var sb = new StringBuilder("Ты — помощник в приложении N-Island (Dynamic Island для Windows). Отвечай на языке пользователя, по делу, без длинных вступлений. " +
                                        (channel == "tg" ? "Сейчас пользователь пишет из Telegram с телефона. Ответ показывается с полной разметкой Markdown: заголовки, **жирный**, списки, таблицы, `код` и блоки кода, цитаты, формулы $...$ — используй их, когда это помогает, но не перегружай короткие ответы. "
+                                                        : channel == "chat" ? "Ответ показывается с разметкой Markdown: заголовки, **жирный**, списки, таблицы и блоки кода с языком — там, где они помогают. " + DrawRule
                                                         : "Ответ показывается в небольшой панели. ") +
-                                       $"Сегодня {DateTime.Now:dd.MM.yyyy}, {DateTime.Now:HH:mm}, {DateTime.Now.ToString("dddd", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))}.");
-            var persona = Personas.FirstOrDefault(x => x.Key == S.AiPersona);
-            if (!string.IsNullOrEmpty(persona?.Prompt)) sb.Append("\n\n").Append(persona.Prompt);
+                                       Moment($"сейчас {DateTime.Now:dd.MM.yyyy}, {DateTime.Now:HH:mm}, {DateTime.Now.ToString("dddd", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))}."));
+            var role = Personas.FirstOrDefault(x => x.Key == (string.IsNullOrEmpty(persona) ? S.AiPersona : persona));
+            if (!string.IsNullOrEmpty(role?.Prompt)) sb.Append("\n\n").Append(role.Prompt);
             if (S.AiLength == "short") sb.Append("\n\nОтвечай очень коротко: одно-три предложения, без списков, если без них можно.");
             else if (S.AiLength == "long") sb.Append("\n\nОтвечай развёрнуто: объясняй шаги и причины, приводи примеры.");
-            if (S.AiContext) sb.Append("\n\nЧто сейчас на компьютере пользователя (упоминай, только если это относится к вопросу): ").Append(PcContext());
+            if (S.AiContext) sb.Append(Moment("На компьютере (упоминай, только если это относится к вопросу): " + PcContext()));
             if (!string.IsNullOrWhiteSpace(S.AiSystem)) sb.Append("\n\nИнструкции пользователя: ").Append(S.AiSystem.Trim());
             return sb.ToString();
         }
@@ -266,102 +298,29 @@ namespace NIsland.Services
         //  Запрос
         // ------------------------------------------------------------------
 
-        /// <summary>Запрос (с потоком или без). onDelta вызывается в фоновом потоке. Если основной провайдер не ответил — пробует запасной.</summary>
+        /// <summary>Обычный вопрос без инструментов. onDelta вызывается в фоновом потоке. Если основной провайдер не ответил — пробует запасной.</summary>
         public static async Task<string> Ask(IReadOnlyList<AiMessage> history, Action<string> onDelta, CancellationToken ct, AiProvider p = null, string channel = null)
         {
-            System.Threading.Interlocked.Increment(ref _busy);
-            BusyChanged?.Invoke();
-            try { return await AskInner(history, onDelta, ct, p, channel); }
-            catch (Exception e) when (!ct.IsCancellationRequested) { Failed?.Invoke(e.Message); throw; }
-            finally { System.Threading.Interlocked.Decrement(ref _busy); BusyChanged?.Invoke(); }
+            var msgs = Clean(history);
+            if (msgs.Count == 0) throw new InvalidOperationException("Пустой запрос");
+            return (await Talk(msgs, SystemPrompt(channel), null, onDelta, null, ct, p)).Text;
+        }
+
+        /// <summary>Последние сообщения разговора: модель не может начать с ответа ассистента и не любит два сообщения одной роли подряд.</summary>
+        internal static List<AiMsg> Clean(IReadOnlyList<AiMessage> history)
+        {
+            var res = new List<AiMsg>();
+            foreach (var m in history.Skip(Math.Max(0, history.Count - Math.Clamp(S.AiHistory, 2, 100))).Where(m => !string.IsNullOrWhiteSpace(m.Text) && m.Role is "user" or "assistant"))
+            {
+                if (res.Count == 0 && m.Role == "assistant") continue;
+                if (res.Count > 0 && res[^1].Role == m.Role) res[^1].Text += "\n\n" + m.Text;
+                else res.Add(new AiMsg(m.Role, m.Text));
+            }
+            return res;
         }
 
         /// <summary>Запрос не удался (не отмена) — персонаж острова озадачен.</summary>
         public static event Action<string> Failed;
-
-        static async Task<string> AskInner(IReadOnlyList<AiMessage> history, Action<string> onDelta, CancellationToken ct, AiProvider p, string channel)
-        {
-            bool explicitProvider = p != null;
-            p ??= Current;
-            if (!Ready(p, out var why))
-            {
-                var fb0 = explicitProvider ? null : Fallback(p);
-                if (fb0 == null) throw new InvalidOperationException(why);
-                p = fb0;
-            }
-            bool gotText = false;
-            Action<string> delta = d => { if (!string.IsNullOrEmpty(d)) gotText = true; onDelta?.Invoke(d); };
-            try
-            {
-                var ans = await AskOne(p, history, delta, ct, channel);
-                LastAnswered = p.Name;
-                return ans;
-            }
-            catch (Exception e) when (!ct.IsCancellationRequested && !gotText && !explicitProvider && Fallback(p) is { } fb)
-            {
-                Log.Info($"ai {p.Key} failed, fallback {fb.Key}: {e.Message}");
-                onDelta?.Invoke("");
-                // бесплатные сервисы иногда сбоят на один запрос — перед запасным пробуем ещё раз
-                if (p.Key == "free" && !e.Message.Contains("Invalid model") && !e.Message.Contains("Free limit"))   // сервис сломан или лимит — повтор через секунду не поможет
-                    try { await Task.Delay(1200, ct); return await AskOne(p, history, onDelta, ct, channel); }
-                    catch (Exception again) when (!ct.IsCancellationRequested) { Log.Info("ai free again: " + again.Message); onDelta?.Invoke(""); }
-                try
-                {
-                    var ans = await AskOne(fb, history, onDelta, ct, channel);
-                    LastAnswered = fb.Name + " (запасной)";
-                    return ans;
-                }
-                catch (Exception both) when (!ct.IsCancellationRequested && p.Key is "free" or "llm7" && fb.Key is "free" or "llm7")
-                {
-                    Log.Info("ai fallback " + fb.Key + ": " + both.Message);
-                    throw new InvalidOperationException(NIsland.Core.I18n.T("Бесплатные ИИ сейчас заняты. Попробуй через несколько минут или добавь свой ключ в «Настройки → ИИ» — у Groq и Gemini он бесплатный."));
-                }
-            }
-        }
-
-        /// <summary>Запасной провайдер для p: выбранный в настройках, а в режиме «авто» — бесплатный.</summary>
-        static AiProvider Fallback(AiProvider p)
-        {
-            var key = S.AiFallback;
-            if (string.IsNullOrEmpty(key) || key == "none") return null;
-            if (key == "auto") key = p.Key == "free" ? "llm7" : "free";
-            var fb = Find(key);
-            return fb != null && fb.Key != p.Key && Ready(fb, out _) ? fb : null;
-        }
-
-        static async Task<string> AskOne(AiProvider p, IReadOnlyList<AiMessage> history, Action<string> onDelta, CancellationToken ct, string channel)
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(S.AiTimeout, 10, 900)));
-            int keep = Math.Clamp(S.AiHistory, 2, 100);
-            var trimmed = history.Count > keep ? history.Skip(history.Count - keep).ToList() : history;
-            // модель не может начать с ответа ассистента и не любит два сообщения одной роли подряд — склеиваем
-            var clean = new List<AiMessage>();
-            foreach (var m in trimmed.Where(m => !string.IsNullOrWhiteSpace(m.Text) && m.Role is "user" or "assistant"))
-            {
-                if (clean.Count == 0 && m.Role == "assistant") continue;
-                if (clean.Count > 0 && clean[^1].Role == m.Role) clean[^1] = clean[^1] with { Text = clean[^1].Text + "\n\n" + m.Text };
-                else clean.Add(m);
-            }
-            if (clean.Count == 0) throw new InvalidOperationException("Пустой запрос");
-            try
-            {
-                if (p.Kind == "anthropic")
-                    return await ClaudeChat.Ask(Key(p), Model(p), SystemPrompt(channel), clean, S.AiMaxTokens, S.AiEffort, S.AiStream, Url(p), onDelta, timeout.Token, Extra(p));
-                return await OpenAiAsk(p, clean, onDelta, timeout.Token, channel, allowModelFix: S.AiAutoModel);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                throw new InvalidOperationException($"«{p.Name}» не ответил за {S.AiTimeout} с — увеличь тайм-аут в настройках ИИ");
-            }
-            catch (HttpRequestException e) when (e.StatusCode == null)
-            {
-                var why = Integrations.Reason(e);
-                throw new InvalidOperationException(p.Group == "На этом ПК" || Uri.TryCreate(Url(p), UriKind.Absolute, out var at) && NIsland.Core.Sys.IsLocalNet(at.Host)
-                    ? $"Нет связи с «{p.Name}» — программа запущена? Адрес: {Url(p)}"
-                    : $"Нет связи с сервером «{p.Name}» ({Url(p)})" + (why == "нет связи с сервером" ? "" : ": " + NIsland.Core.I18n.T(why)));
-            }
-        }
 
         /// <summary>Ключ по http:// в интернет не отправляем: его прочитал бы любой на пути. Домашняя сеть и этот ПК — можно.</summary>
         internal static void NoPlainKey(string url, string key)
@@ -424,78 +383,7 @@ namespace NIsland.Services
             return res;
         }
 
-        static async Task<string> OpenAiAsk(AiProvider p, IReadOnlyList<AiMessage> history, Action<string> onDelta, CancellationToken ct, string channel, bool allowModelFix)
-        {
-            var msgs = new List<object> { new { role = "system", content = SystemPrompt(channel) } };
-            msgs.AddRange(history.Select(m => (object)new { role = m.Role, content = m.Text }));
-            var body = new Dictionary<string, object> { ["model"] = Model(p), ["messages"] = msgs, ["stream"] = S.AiStream };
-            if (S.AiTemperature >= 0) body["temperature"] = S.AiTemperature / 100.0;
-            if (S.AiMaxTokens > 0) body[p.Key == "openai" ? "max_completion_tokens" : "max_tokens"] = S.AiMaxTokens;
-            var url = p.Key == "free" ? Url(p) : At(Url(p), "/chat/completions");
-
-            HttpResponseMessage res = null;
-            string fixNote = null;
-            // до 4 попыток: сервер может не принять параметр (у «думающих» моделей нет temperature и max_tokens),
-            // поток, или модель могли убрать — тогда подбираем доступную
-            for (int attempt = 0; attempt < 4; attempt++)
-            {
-                using var req = Request(p, HttpMethod.Post, url, JsonSerializer.Serialize(body));
-                res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-                if (res.IsSuccessStatusCode) break;
-                var err = await res.Content.ReadAsStringAsync(ct);
-                int code = (int)res.StatusCode;
-                var low = err.ToLowerInvariant();
-                res.Dispose();
-                res = null;
-                if (code == 400 && low.Contains("max_tokens") && body.Remove("max_tokens")) { body["max_completion_tokens"] = S.AiMaxTokens; continue; }
-                if (code == 400 && low.Contains("max_completion_tokens") && body.Remove("max_completion_tokens")) { body["max_tokens"] = S.AiMaxTokens; continue; }
-                if (code == 400 && low.Contains("temperature") && body.Remove("temperature")) continue;
-                if (code == 400 && low.Contains("stream") && (bool)body["stream"]) { body["stream"] = false; continue; }
-                if (allowModelFix && ModelMissing(code, low) && attempt < 3)
-                {
-                    var better = await PickModel(p, (string)body["model"]);
-                    if (better != null)
-                    {
-                        body["model"] = better;
-                        fixNote = better;
-                        continue;
-                    }
-                }
-                throw new InvalidOperationException(Explain(p, code, err));
-            }
-            if (fixNote != null)
-            {
-                // запомним рабочую модель, чтобы не искать каждый раз
-                System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => SetModel(p, fixNote)));
-                Log.Info($"ai {p.Key}: model switched to {fixNote}");
-            }
-            using var resHold = res;
-            var sb = new StringBuilder();
-            var reasoning = new StringBuilder();
-            var media = res.Content.Headers.ContentType?.MediaType ?? "";
-            if (!media.Contains("event-stream"))
-            {
-                var text = Whole(await res.Content.ReadAsStringAsync(ct), p.Name);
-                onDelta?.Invoke(text);
-                return StripThink(text);
-            }
-            using var stream = await res.Content.ReadAsStreamAsync(ct);
-            using var reader = new StreamReader(stream);
-            string line;
-            while ((line = await reader.ReadLineAsync(ct)) != null)
-            {
-                if (!line.StartsWith("data:")) continue;
-                var data = line[5..].Trim();
-                if (data == "[DONE]") break;
-                var (piece, think) = Piece(data);
-                if (!string.IsNullOrEmpty(piece)) { sb.Append(piece); onDelta?.Invoke(piece); }
-                reasoning.Append(think);
-            }
-            if (sb.Length == 0 && reasoning.Length > 0) { onDelta?.Invoke(reasoning.ToString()); return reasoning.ToString(); }
-            if (string.IsNullOrWhiteSpace(sb.ToString())) throw new InvalidOperationException(Empty(p.Name));
-            return StripThink(sb.ToString());
-        }
-
+        internal static bool IsEmpty(Exception e) => e.Message.Contains("прислал пустой ответ");
         static string Empty(string name) => $"«{name}» прислал пустой ответ — попробуй другую модель";
 
         /// <summary>Ответ целиком. Бывает и поток без правильного типа («data: …»), и простой текст, и страница входа вместо API.</summary>
@@ -593,7 +481,7 @@ namespace NIsland.Services
                    ?? list[0];
         }
 
-        static string Explain(AiProvider p, int code, string err)
+        internal static string Explain(AiProvider p, int code, string err)
         {
             var msg = Short(err);
             return code switch
@@ -636,7 +524,9 @@ namespace NIsland.Services
         /// <summary>Список моделей прямо с сервера провайдера.</summary>
         public static async Task<List<string>> ListModels(AiProvider p)
         {
+            if (p.Key == "own") return HomeBrain.Picks.Where(x => x.Here).Select(x => x.Id).ToList();
             if (p.NeedsKey && string.IsNullOrEmpty(Key(p))) throw new InvalidOperationException("Сначала добавь ключ");
+            if (p.Kind == "agent") return Brains.First(b => "a:" + b.Key == p.Key).Models.ToList();
             if (p.Kind == "anthropic") return (await ClaudeChat.Models(Key(p), Url(p), Extra(p))).OrderByDescending(x => x).ToList();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var url = p.Key == "free" ? "https://text.pollinations.ai/models" : At(Url(p), "/models");
@@ -661,6 +551,7 @@ namespace NIsland.Services
                     : root.TryGetProperty("models", out var ms) ? ms : default;
             if (arr.ValueKind != JsonValueKind.Array) return new();
             var ids = new List<string>();
+            var prices = new Dictionary<string, double[]>();
             foreach (var m in arr.EnumerateArray())
             {
                 string id = m.ValueKind == JsonValueKind.String ? m.GetString()
@@ -671,7 +562,9 @@ namespace NIsland.Services
                 if (p.Key == "llm7" && string.IsNullOrEmpty(Key(p)) && m.ValueKind == JsonValueKind.Object && Str(m, "tier") == "pro") continue;
                 if (m.ValueKind == JsonValueKind.Object && Str(m, "model_type") is { } t && t != "chat") continue;
                 ids.Add(id);
+                if (ListRates(m) is { } rate) prices[id] = rate;
             }
+            if (prices.Count > 0 && Find(p.Key) != null) Ui(() => { Store.Data.AiListPrice[p.Key] = prices; Store.SaveData(); });
             if (p.Key == "llm7" && !ids.Contains("default")) ids.Insert(0, "default");
             return ids.Distinct().OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
         }

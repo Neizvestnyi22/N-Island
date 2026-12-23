@@ -200,7 +200,7 @@ namespace NIsland.Services
             double k = t.Level == 0 ? Math.Min(1, 1600.0 / a.Width) : Math.Min(4, 1200.0 / a.Width);
             int w = Math.Max(2, (int)(a.Width * k)), h = Math.Max(2, (int)(a.Height * k));
             using var src = new Bitmap(a.Width, a.Height);
-            using (var g = Graphics.FromImage(src)) g.CopyFromScreen(a.Left, a.Top, 0, 0, a.Size);
+            using (var g = Graphics.FromImage(src)) PcControl.Copy(g, a);
             using var bmp = new Bitmap(w, h);
             using (var g = Graphics.FromImage(bmp))
             {
@@ -599,7 +599,7 @@ namespace NIsland.Services
         {
             List<MyButton> list; lock (_autoGate) list = My.ToList();
             var rows = Grid(list.Select(b => edit ? (object)new { text = "🗑 " + Cut(b.Label, 20), callback_data = "pc2:mydel:" + b.Id, style = "danger" } : new { text = Cut(b.Label, 24), callback_data = "pc2:my:" + b.Id, style = "primary" }), 2).ToList();
-            rows.Add(Row(list.Count > 0 ? B(edit ? "✅ Готово" : "✏️ Изменить", "pc2:myed:" + (edit ? "0" : "1")) : null, B("⚡ Автоматика", "nav:auto"), B("⬅️ Назад", "nav:main")));
+            rows.Add(Row(list.Count > 0 ? B(edit ? "✅ Готово" : "✏️ Изменить", "pc2:myed:" + (edit ? "0" : "1")) : null, B("⬅️ Назад", "nav:auto")));
             return ($"⭐ <b>{T("Мои кнопки")}</b>\n" + (list.Count == 0 ? T("Здесь появятся твои команды одной кнопкой.") + "\n" : string.Join("\n", list.Select(b => $"{H(b.Label)} — <code>{H(Cut(b.Line, 70))}</code>")) + "\n") +
                     $"\n💡 {T("Добавить")}: <code>/my 🎬 Кино = /vol 30; /brightness 40</code>", K(rows.ToArray()));
         }
@@ -683,8 +683,6 @@ namespace NIsland.Services
         //  Время и карта в rich-сообщениях
         // ------------------------------------------------------------------
 
-        /// <summary>Время, которое Telegram сам покажет в поясе телефона; в обычном тексте — как есть.</summary>
-        static string TgTime(DateTime at, string format = "t") => $"<tg-time unix=\"{new DateTimeOffset(at).ToUnixTimeSeconds()}\" format=\"{format}\">{at:HH:mm}</tg-time>";
         static string TgMap(double lat, double lon, int zoom) => string.Create(CultureInfo.InvariantCulture, $"<tg-map lat=\"{lat:0.#####}\" long=\"{lon:0.#####}\" zoom=\"{zoom}\"/>");
 
         /// <summary>Чего нет в обычном HTML Telegram: карта — убрать, время — текстом, раздел — заголовок и цитата.</summary>

@@ -8,10 +8,10 @@ namespace NIsland.Core
     /// Каждый метод возвращает false, если ядра нет (файл не на месте, сборка для ARM) или оно отказалось считать, —
     /// тогда вызывающий считает сам прежним кодом на C#. Поэтому без ядра программа работает так же, только медленнее.
     /// </summary>
-    public static unsafe class Rust
+    public static unsafe partial class Rust
     {
-        const string Dll = "nisland_core";
-        const uint Abi = 9;
+        internal const string Dll = "nisland_core";
+        const uint Abi = 18;
 
         static bool? _ok;
 
@@ -109,31 +109,44 @@ namespace NIsland.Core
         [StructLayout(LayoutKind.Sequential)]
         public struct Post { public int Glow, Mirror, Flash, Scan, Back; public uint Color; }
 
+        /// <summary>Что сейчас звучит и как рисовать. Порядок полей — как в native/src/show/mod.rs.</summary>
         [StructLayout(LayoutKind.Sequential)]
-        public struct PlasmaArgs { public double Scale, Time, Cx, Cy, Mid; public int Alpha, Pad; }
-
-        public static bool Fade(uint[] px, int keep)
+        public struct Cue
         {
-            if (!On) return false;
-            fixed (uint* p = px) return ni_fade(p, px.Length, keep) == 1;
+            public int Kind, Beat, Own, Trail;
+            public float Time, Dt, Level, Since, Density, Punch, Glow, Pad;
         }
 
-        public static bool Feedback(uint[] src, uint[] dst, int w, int h, double ox, double oy, double cos, double sin, int keep)
+        /// <summary>Визуализатор: частицы, история и прошлые кадры живут в ядре.</summary>
+        public sealed class Show : IDisposable
         {
-            if (!On || src.Length < w * h || dst.Length < w * h) return false;
-            fixed (uint* s = src, d = dst) return ni_feedback(s, d, w, h, ox, oy, cos, sin, keep) == 1;
-        }
+            IntPtr _p;
 
-        public static bool Plasma(uint[] px, int w, int h, uint[] lut, in PlasmaArgs a)
-        {
-            if (!On || px.Length < w * h || lut.Length < 256) return false;
-            fixed (uint* p = px, l = lut) fixed (PlasmaArgs* q = &a) return ni_plasma(p, w, h, l, q) == 1;
-        }
+            public Show() { if (On) _p = ni_show_new((uint)Environment.TickCount); }
 
-        public static bool Fire(float[] heat, uint[] px, int w, int h, uint[] lut, bool art, int frame)
-        {
-            if (!On || heat.Length < w * h || px.Length < w * h || lut.Length < 256) return false;
-            fixed (float* t = heat) fixed (uint* p = px, l = lut) return ni_fire(t, p, w, h, l, art ? 1 : 0, frame) == 1;
+            /// <summary>Номер рисунка по ключу; −1 — такого нет или нет ядра.</summary>
+            public static int Kind(string key)
+            {
+                if (!On) return -1;
+                var b = System.Text.Encoding.UTF8.GetBytes(key ?? "");
+                fixed (byte* p = b) return ni_show_kind(p, b.Length);
+            }
+
+            public bool Draw(uint[] px, int w, int h, in Cue cue, float[] bands, float[] peaks, float[] wave, uint[] lut)
+            {
+                if (_p == IntPtr.Zero || cue.Kind < 0 || px.Length < w * h || bands.Length < 64 || peaks.Length < 64 || wave.Length < 512 || lut.Length < 256) return false;
+                fixed (uint* p = px, l = lut) fixed (float* b = bands, q = peaks, v = wave) fixed (Cue* c = &cue)
+                    return ni_show_frame(_p, p, w, h, c, b, q, v, l) == 1;
+            }
+
+            public void Dispose()
+            {
+                var p = System.Threading.Interlocked.Exchange(ref _p, IntPtr.Zero);
+                if (p != IntPtr.Zero) ni_show_free(p);
+                GC.SuppressFinalize(this);
+            }
+
+            ~Show() => Dispose();
         }
 
         public static bool Finish(uint[] px, uint[] dst, int w, int h, in Post a)
@@ -192,6 +205,58 @@ namespace NIsland.Core
             fixed (Pose* a = &drawn) fixed (Pose* b = &next) return ni_mascot_same(a, b) == 1;
         }
 
+        /// <summary>Что танцевать. Порядок полей — как в native/src/dance.rs.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Step { public float Beat, Energy, Punch, Level, Held; public int Section, Style; public uint Seed; public int Skin, Sing; }
+
+        /// <summary>Поставить в позу танца. Возвращает номер движения или −1, если ядра нет.</summary>
+        public static int Dance(in Step step, ref Pose pose)
+        {
+            if (!On) return -1;
+            fixed (Step* s = &step) fixed (Pose* p = &pose) return ni_dance(s, p) - 1;
+        }
+
+        // ------------------------------------------------------------------
+        //  Слух
+        // ------------------------------------------------------------------
+
+        /// <summary>Что слышно в песне. Порядок полей — как Mood и Heard в ядре.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Heard { public int Section, Style; public float Energy, Punch, Bright, Held, Full; public int Key; public float Sure; }
+
+        /// <summary>Слух со своей памятью; пользуется им только поток захвата звука.</summary>
+        public sealed class Ear : IDisposable
+        {
+            IntPtr _p;
+            public Ear() { if (On) _p = ni_ear_new(); }
+            public void Reset() { if (_p != IntPtr.Zero) ni_ear_reset(_p); }
+            public void Push(float[] x, int at, int n, int rate)
+            {
+                if (_p == IntPtr.Zero || n <= 0 || at < 0 || at + n > x.Length) return;
+                fixed (float* f = x) ni_ear_push(_p, f + at, n, rate);
+            }
+            public bool Hear(float[] bands, float level, float bpm, float dt, int hint, int genre, out Heard heard)
+            {
+                heard = default;
+                if (_p == IntPtr.Zero || bands.Length < 64) return false;
+                fixed (float* b = bands) fixed (Heard* h = &heard) return ni_ear_hear(_p, b, level, bpm, dt, hint, genre, h) == 1;
+            }
+            public void Dispose()
+            {
+                var p = System.Threading.Interlocked.Exchange(ref _p, IntPtr.Zero);
+                if (p != IntPtr.Zero) ni_ear_free(p);
+                GC.SuppressFinalize(this);
+            }
+            ~Ear() => Dispose();
+        }
+
+        /// <summary>Карта песни: по байту на кусок, 0 — не знаем, иначе 1 + момент.</summary>
+        public static bool Parts(byte[] full, double seconds, byte[] map)
+        {
+            if (!On || full.Length == 0 || map.Length != full.Length) return false;
+            fixed (byte* f = full, o = map) return ni_parts(f, full.Length, (float)seconds, o) == 1;
+        }
+
         // ------------------------------------------------------------------
         //  Звук
         // ------------------------------------------------------------------
@@ -246,6 +311,56 @@ namespace NIsland.Core
         }
 
         // ------------------------------------------------------------------
+        //  Карта диска — обёртка в Services/DiskTree.cs
+        // ------------------------------------------------------------------
+
+        internal static IntPtr TreeWalk(string roots, long min, uint skip, long* progress)
+        {
+            if (!On) return IntPtr.Zero;
+            fixed (char* p = roots) return ni_tree((ushort*)p, roots.Length, min, skip, progress);
+        }
+
+        internal static string TreeAsk(IntPtr tree, int what, int id, int top, long* progress)
+        {
+            // с запасом: сравнивать все файлы второй раз из-за короткого буфера было бы обидно
+            for (int cap = what == 5 ? 1 << 20 : 1 << 16; ;)
+            {
+                var buf = System.Buffers.ArrayPool<char>.Shared.Rent(cap);
+                try
+                {
+                    int need;
+                    fixed (char* b = buf) need = ni_tree_ask(tree, what, id, top, progress, (ushort*)b, buf.Length);
+                    if (need <= 0) return "";
+                    if (need <= buf.Length) return new string(buf, 0, need);
+                    cap = need + 1024;
+                }
+                finally { System.Buffers.ArrayPool<char>.Shared.Return(buf); }
+            }
+        }
+
+        /// <summary>Процессы (0) или соединения (1) строками. null — ядра нет.</summary>
+        internal static string Procs(int what)
+        {
+            if (!On) return null;
+            for (int cap = 1 << 16, i = 0; i < 4; i++)
+            {
+                var buf = System.Buffers.ArrayPool<char>.Shared.Rent(cap);
+                try
+                {
+                    int need;
+                    fixed (char* b = buf) need = ni_procs(what, (ushort*)b, buf.Length);
+                    if (need < 0) return null;
+                    if (need <= buf.Length) return new string(buf, 0, need);
+                    cap = need + 8192;   // пока мы шли за местом побольше, могли запуститься новые программы
+                }
+                finally { System.Buffers.ArrayPool<char>.Shared.Return(buf); }
+            }
+            return null;
+        }
+
+        internal static void TreeFree(IntPtr tree) { if (tree != IntPtr.Zero) ni_tree_free(tree); }
+
+        // ------------------------------------------------------------------
         //  Граница. В собранной программе ядро лежит внутри exe, .NET распаковывает его в свою папку. Берём его только оттуда:
         //  лайт-версия сначала смотрела рядом с exe, и nisland_core.dll, подложенная в «Загрузки», запустилась бы вместо нашей.
         // ------------------------------------------------------------------
@@ -286,13 +401,13 @@ namespace NIsland.Core
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_drop(Drop* state, float dt, uint* film, int fw, int fh, uint* px, int w, int h);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        static extern int ni_fade(uint* px, int len, int keep);
+        static extern IntPtr ni_show_new(uint seed);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        static extern int ni_feedback(uint* src, uint* dst, int w, int h, double ox, double oy, double cos, double sin, int keep);
+        static extern void ni_show_free(IntPtr show);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        static extern int ni_plasma(uint* px, int w, int h, uint* lut, PlasmaArgs* p);
+        static extern int ni_show_kind(byte* name, int len);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        static extern int ni_fire(float* heat, uint* px, int w, int h, uint* lut, int art, int frame);
+        static extern int ni_show_frame(IntPtr show, uint* px, int w, int h, Cue* cue, float* bands, float* peaks, float* wave, uint* lut);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_post(uint* px, uint* dst, int w, int h, Post* p);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
@@ -306,11 +421,33 @@ namespace NIsland.Core
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_mascot_same(Pose* drawn, Pose* next);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_dance(Step* step, Pose* pose);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern IntPtr ni_ear_new();
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern void ni_ear_free(IntPtr ear);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_ear_reset(IntPtr ear);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_ear_push(IntPtr ear, float* x, int n, int rate);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_ear_hear(IntPtr ear, float* bands, float level, float bpm, float dt, int hint, int genre, Heard* heard);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_parts(byte* full, int n, float seconds, byte* map);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_samples(byte* data, int frames, int ch, int block, int kind, float* ring, int n, int pos);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_spectrum(float* x, int n, int* lo, int* hi, double* tilt, int bands, float* raw, double* energy);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_shrink_flip(byte* src, int sw, int sh, int stride, byte* dst, int dw, int dh);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_procs(int what, ushort* text, int cap);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern IntPtr ni_tree(ushort* roots, int len, long min, uint skip, long* progress);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern int ni_tree_ask(IntPtr tree, int what, int id, int top, long* progress, ushort* text, int cap);
+        [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        static extern void ni_tree_free(IntPtr tree);
         [DllImport(Dll, CallingConvention = C), DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         static extern int ni_dir_size(ushort* path, int len, uint skip, int real, int maxMs, Total* total);
     }

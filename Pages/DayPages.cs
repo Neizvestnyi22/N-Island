@@ -301,7 +301,7 @@ namespace NIsland.Pages
     {
         const double GlassW = 92, GlassH = 136;
         readonly TextBlock _big = UI.Text("0.0", 34, true), _goal = UI.Text("", 14, false, UI.Dim), _info = UI.Text("", 12, false, UI.Dim), _pct = UI.Text("", 17, true);
-        readonly StackPanel _cups = new() { Orientation = Orientation.Horizontal };
+        readonly WrapPanel _cups = new();
         readonly Grid _chart = new();
         readonly LiveArt _glass = new LiveArt(LiveKind.Water, GlassW, GlassH, 24) { Energy = 0.35 }.Tint(Color.FromRgb(0x6C, 0xD2, 0xFF), Color.FromRgb(0x0F, 0x68, 0xDC));
         string _view = "day";
@@ -315,7 +315,9 @@ namespace NIsland.Pages
             var left = UI.Col(UI.Row(_big, _goal.M(6, 0, 0, 7)), _info, _cups.M(0, 12, 0, 0)).VA(VerticalAlignment.Center);
             var right = UI.Grid(null, "a,*").Add(
                 UI.Tabs(new[] { ("day", "День"), ("week", "Неделя") }, _view, k => { _view = k; Render(); Motion.Cascade(_chart, 0, 14, 12); }).HA(HorizontalAlignment.Right), _chart.At(1, 0).M(0, 8, 0, 4));
-            Content = UI.Grid("a,a,*").Add(cup, left.At(0, 1).M(22, 0, 0, 0), right.At(0, 2).M(20, 0, 10, 0));
+            // кнопки в узком острове переносятся на вторую строку, а графику всегда остаётся место
+            left.MaxWidth = 264;
+            Content = UI.Grid("a,a,*").Add(cup, left.At(0, 1).M(18, 0, 0, 0), right.At(0, 2).M(16, 0, 10, 0));
             Water.Changed += () => { if (Visible) Render(); };
         }
 
@@ -331,7 +333,7 @@ namespace NIsland.Pages
 
             _cups.Children.Clear();
             _cups.Children.Add(UI.Pill(UI.IconLabel("\uE710", S.WaterCup + " мл"), () => Water.Drink(S.WaterCup), true, "Выпить стакан"));
-            foreach (var v in new[] { 100, 500 }.Where(v => v != S.WaterCup)) _cups.Children.Add(UI.Pill("+" + v, () => Water.Drink(v), false, v + " мл").M(6, 0, 0, 0));
+            foreach (var v in new[] { 100, 500 }.Where(v => v != S.WaterCup)) _cups.Children.Add(UI.Pill("+" + v, () => Water.Drink(v), false, v + " мл").M(6, 0, 0, 4));
             _cups.Children.Add(UI.IconBtn("\uE7A7", Water.Undo, 13, 30, "Отменить последний стакан").M(4, 0, 0, 0));
 
             _chart.Children.Clear();
@@ -407,7 +409,8 @@ namespace NIsland.Pages
                 Info();
                 Tabs();
             };
-            var foot = UI.Grid("*,a,a,a,a").Add(_info,
+            var foot = UI.Grid("*,a,a,a,a,a").Add(_info,
+                UI.IconBtn("\uE8A7", () => { App.Island.Collapse(); NotesWindow.Open(); }, 12, 26, "Открыть большим окном").At(0, 5),
                 UI.IconBtn("\uE787", () => Insert(DateTime.Now.ToString("d MMMM, HH:mm", Fmt.Ru)), 12, 26, "Вставить дату и время").At(0, 1),
                 UI.IconBtn("\uE73A", ToTodo, 12, 26, "Выделенные строки (или текущую) — в задачи").At(0, 2),
                 UI.IconBtn("\uE8C8", () => { if (_box.Text != "") { ClipboardService.I.CopyBack(_box.Text); App.Island.Toast("\uE8C8", "Заметка скопирована", null); } }, 12, 26, "Копировать всё").At(0, 3),

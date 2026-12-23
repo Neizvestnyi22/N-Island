@@ -259,28 +259,13 @@ namespace NIsland.Services
         }
 
         // ---------- Процессы ----------
-        public static List<ProcInfo> TopProcesses(int n = 8)
-        {
-            var map = new Dictionary<string, (int Count, long Bytes)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in Process.GetProcesses())
-            {
-                using (p)
-                {
-                    try
-                    {
-                        map.TryGetValue(p.ProcessName, out var v);
-                        map[p.ProcessName] = (v.Count + 1, v.Bytes + p.WorkingSet64);
-                    }
-                    catch { }
-                }
-            }
-            return map.Where(kv => kv.Key is not ("Idle" or "System" or "Memory Compression" or "Registry"))
-                      .OrderByDescending(kv => kv.Value.Bytes).Take(n)
-                      .Select(kv => new ProcInfo(kv.Key, kv.Value.Count, kv.Value.Bytes)).ToList();
-        }
+        public static List<ProcInfo> TopProcesses(int n = 8) =>
+            new Procs.Meter().Next().OrderByDescending(p => p.Memory).Take(n).Select(p => new ProcInfo(p.Name, p.Count, p.Memory)).ToList();
 
         public static int Kill(string name)
         {
+            // завершение такого процесса роняет Windows в синий экран
+            if (Procs.IsVital(name)) return 0;
             int n = 0;
             foreach (var p in Process.GetProcessesByName(name))
             {

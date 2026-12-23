@@ -108,7 +108,8 @@ namespace NIsland
         public IslandWindow()
         {
             InitializeComponent();
-            FontFamily = Looks.Font;
+            Looks.Dress(this);
+            ColTime.FontFamily = Looks.ClockFont;
             Width = WinW;
             Height = WinH;
             _bg = new LinearGradientBrush(new GradientStopCollection { _s1, _s2 }, new Point(0, 0), new Point(1, 1));
@@ -1291,13 +1292,6 @@ namespace NIsland
 
         // ================== содержимое свёрнутой чёлки ==================
 
-        /// <summary>Службы (тревога, VPN) поменяли то, что видно в свёрнутой чёлке.</summary>
-        public void RefreshCollapsed()
-        {
-            UpdateCollapsed();
-            if (_mode == Mode.Collapsed) Retarget();
-        }
-
         void UpdateCollapsed()
         {
             var m = MediaService.I;
@@ -1734,7 +1728,11 @@ namespace NIsland
                     Apply();
                     break;
                 case nameof(Settings.UiFont):
-                    FontFamily = Looks.Font;
+                case nameof(Settings.ClockFont):
+                case nameof(Settings.TextSharp):
+                case nameof(Settings.TextWeight):
+                    Looks.Dress(this);
+                    ColTime.FontFamily = Looks.ClockFont;
                     break;
                 case nameof(Settings.PageMarks):
                 case nameof(Settings.TitleAccent):
@@ -1889,7 +1887,7 @@ namespace NIsland
         }
 
         /// <summary>Ctrl+Alt+ N — чёлка, H — скрыть, D — не беспокоить, C — пипетка, V — буфер, T — перевод.</summary>
-        static readonly (int Id, uint Vk)[] Hotkeys = { (1, 0x4E), (2, 0x48), (3, 0x44), (4, 0x43), (5, 0x56), (6, 0x54), (7, 0x41), (8, 0x4C), (9, 0x20) };
+        static readonly (int Id, uint Vk)[] Hotkeys = { (1, 0x4E), (2, 0x48), (3, 0x44), (4, 0x43), (5, 0x56), (6, 0x54), (7, 0x41), (8, 0x4C), (9, 0x20), (10, 0x53) };
 
         /// <summary>Горячие клавиши, которые не удалось занять (их уже держит другая программа) — показываем в настройках.</summary>
         public static readonly List<string> BusyHotkeys = new();
@@ -1939,6 +1937,9 @@ namespace NIsland
                     break;
                 case 9:
                     SpotlightWindow.Toggle();
+                    break;
+                case 10:
+                    SlipstreamPill.Toggle();
                     break;
             }
         }

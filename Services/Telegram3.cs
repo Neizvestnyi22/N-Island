@@ -59,6 +59,8 @@ namespace NIsland.Services
                 if (live && m.HasTime) Line("⏱", "Время", TrackBar(m.Position, m.Duration));
             }
             if (WeatherService.Cached is { } w && (DateTime.Now - w.At).TotalHours < 3) Line(WeatherService.Describe(w.Code).Icon, "Погода", $"{Wx.T(w.Temp)}, {H(T(WeatherService.Describe(w.Code).Text))} · {H(w.City)}");
+            if (TimerService.I.Running) Line("⏳", "Таймер", Fmt.Time(TimerService.I.Left));
+            if (Store.Data.Todos.ToList().Count(t => !t.Done && t.Due is { } d && d.Date <= DateTime.Today) is > 0 and var due) Line("✅", "Дел на сегодня", due.ToString());
             if (Vpn.Active) Line("🔒", "VPN", T("включён"));
             if (Store.Settings.Mode != "normal") Line("🌙", "Режим", H(T(Modes.Current.Name)));
             return sb.ToString();
@@ -72,7 +74,7 @@ namespace NIsland.Services
         {
             ("now", "Что играет — с обложкой"), ("live", "Живая панель ПК"), ("watch", "Живой экран"), ("scene", "Сценарии: работа, кино, игры"),
             ("in", "Через время: /in 10m /lock"), ("at", "В момент: /at 18:30 /shutdown"), ("jobs", "Запланированные команды"),
-            ("cliphist", "История буфера обмена"), ("history", "Что играло"), ("health", "Здоровье ПК"), ("av", "Защитник: проверка"),
+            ("cliphist", "История буфера обмена"), ("history", "Что играло"), ("health", "Здоровье ПК"), ("av", "Безопасность Windows"),
             ("tr", "Перевести: /tr en текст"), ("calc", "Посчитать: /calc 2*21"), ("qr", "QR-код: /qr текст"), ("wake", "Разбудить ПК по сети"),
             ("speed", "Скорость интернета"), ("radio", "Wi-Fi и Bluetooth"), ("startup", "Автозагрузка"), ("pin", "Закрепить пульт в чате"),
             ("seek", "Перемотать: /seek 1:30"), ("shuffle", "Перемешать"), ("repeat", "Повтор"),
@@ -270,20 +272,10 @@ namespace NIsland.Services
         {
             switch (name)
             {
-                case "more":
-                    return ("✨ <b>Ещё возможности</b>\nСледить за ПК, поручать ему дела и смотреть журналы", K(
-                        Row(B("📡 Живая панель", "do2:live"), B("🎥 Живой экран", "do2:watch")),
-                        Row(B("🎬 Сценарии", "nav:scenes"), B("🤖 Автоматика", "nav:auto"), B("⭐ Моё", "nav:my")),
-                        Row(B("📈 Отслеживание", "nav:track"), B("🩺 Здоровье ПК", "do2:health")),
-                        Row(B("📋 Буфер", "nav:clips"), B("🎧 Что играло", "nav:history"), B("🛡 Защитник", "nav:av")),
-                        Row(B("🚀 Скорость сети", "do2:speed"), B("📶 Wi-Fi и Bluetooth", "nav:radio")),
-                        Row(B("🏁 Автозагрузка", "do2:startup"), B("📌 Закрепить пульт", "do2:pin"), B("📖 Справка", "n9:go.help")),
-                        Back()));
-
                 case "scenes":
                 {
                     var rows = Laptop.Scenarios.Select(s => Row(B(T(s.Title), "sc:" + s.Key))).ToList();
-                    rows.Add(Back("more"));
+                    rows.Add(Back("auto"));
                     return ("🎬 <b>Сценарии</b> — одним нажатием меняют питание, яркость, режим острова и уведомления\n\n" +
                             string.Join("\n", Laptop.Scenarios.Select(s => $"<b>{H(T(s.Title))}</b> — {H(T(s.Explain))}")), K(Grid(rows.SelectMany(r => r), 2).ToArray()));
                 }
@@ -297,14 +289,14 @@ namespace NIsland.Services
                     foreach (var j in jobs) sb.Append($"\n⏰ {j.At:HH:mm}{(j.At.Date != DateTime.Today ? " (" + j.At.ToString("d MMM", Fmt.Ru) + ")" : "")} — <code>/{H(j.Cmd)} {H(Cut(j.Arg, 40))}</code>");
                     sb.Append("\n\n<i>Переживают перезапуск. Повторять каждый день или по событию — /rules</i>");
                     var rows = jobs.Take(8).Select(j => Row(B($"✖ {j.At:HH:mm} /{Cut(j.Cmd, 14)}", "jb:" + j.Id))).ToList();
-                    rows.Add(Row(B("🔄", "nav:jobs"), B("⬅️ Назад", "nav:more")));
+                    rows.Add(Row(B("🔄", "nav:jobs"), B("⬅️ Назад", "nav:auto")));
                     return (sb.ToString(), K(rows.ToArray()));
                 }
 
                 case "clips":
                 {
                     var items = await Ui(() => ClipboardService.I.Items.Take(10).Select(c => (c.Text, c.Time)).ToList());
-                    if (items.Count == 0) return ("📋 История буфера пуста (включается на ПК: Настройки → Буфер обмена)", K(Back("more")));
+                    if (items.Count == 0) return ("📋 История буфера пуста (включается на ПК: Настройки → Буфер обмена)", K(Back("day")));
                     var sb = new StringBuilder("📋 <b>История буфера обмена ПК</b>\n");
                     var rows = new List<object[]>();
                     for (int i = 0; i < items.Count; i++)
@@ -312,42 +304,34 @@ namespace NIsland.Services
                         sb.Append($"\n<b>{i + 1}.</b> {H(Cut(items[i].Text?.Replace('\n', ' '), 80))} <i>· {items[i].Time:HH:mm}</i>");
                         rows.Add(Row(Copy($"📱 {i + 1}", items[i].Text), B($"💻 {i + 1} в буфер ПК", "ch:" + Put(items[i].Text ?? ""))));
                     }
-                    rows.Add(Row(B("🔄", "nav:clips"), B("⬅️ Назад", "nav:more")));
+                    rows.Add(Row(B("📥 Положить текст в буфер ПК", "ask:copy")));
+                    rows.Add(Row(B("🔄", "nav:clips"), B("⬅️ Назад", "nav:day")));
                     return (sb.ToString(), K(rows.ToArray()));
                 }
 
                 case "history":
                 {
                     var list = (Store.Data.Played ?? new()).Take(12).ToList();
-                    if (list.Count == 0) return ("🎧 История пуста", K(Back("more")));
+                    if (list.Count == 0) return ("🎧 История пуста", K(Back("musicmore")));
                     var sb = new StringBuilder("🎧 <b>Что играло</b>\n");
                     foreach (var p in list) sb.Append($"\n• {H(Cut(string.IsNullOrEmpty(p.Artist) ? p.Title : p.Artist + " — " + p.Title, 70))}");
                     var rows = list.Take(6).Select(p => Row(Url("▶ " + Cut(p.Title, 28), "https://www.youtube.com/results?search_query=" + Uri.EscapeDataString((p.Artist + " " + p.Title).Trim())))).ToList();
-                    rows.Add(Back("more"));
+                    rows.Add(Back("musicmore"));
                     return (sb.ToString(), K(rows.ToArray()));
                 }
 
                 case "av":
-                {
-                    var s = Store.Settings;
-                    var last = DateTime.TryParse(s.AvLastScan, null, DateTimeStyles.RoundtripKind, out var ls) ? ls.ToString("d MMM, HH:mm", Fmt.Ru) : T("ещё не было");
-                    var text = $"🛡 <b>Защитник N-Island</b>\nЗащита в реальном времени: {(s.AvRealtime ? "🟢 включена" : "⚪ выключена")}\n" +
-                               $"База угроз: {Antivirus.DbCount:N0} записей\nПоследняя проверка: {last}" + (s.AvLastCount > 0 ? $" · файлов {s.AvLastCount}" : "");
-                    int qn = Antivirus.Quarantined().Count;
-                    text += $"\n{T("В карантине")}: {qn}";
-                    return (text, K(Row(B("🔎 Быстрая проверка", "av2:scan"), B("🧾 Проверка Windows", "av2:audit")),
-                        Row(B(s.AvRealtime ? "⏸ Выключить защиту" : "▶ Включить защиту", "av2:rt"), B("🔄 Обновить базу", "av2:db")),
-                        Row(B($"🗂 Карантин ({qn})", "av2:ql"), B("🛡 Защитник Windows", "av2:wd")), Back("more")));
-                }
+                    return ("🛡 <b>Безопасность Windows</b>\nПроверю брандмауэр, UAC, SmartScreen, обновления и автозагрузку или запущу быструю проверку Защитником Windows.",
+                        K(Row(B("🧾 Проверка Windows", "av2:audit"), B("🛡 Защитник Windows", "av2:wd")), Back("sys")));
 
                 case "radio":
                 {
                     var radios = await RadioList();
-                    if (radios.Count == 0) return ("📶 Windows не дала доступ к радиомодулям (Wi-Fi, Bluetooth)", K(Back("more")));
+                    if (radios.Count == 0) return ("📶 Windows не дала доступ к радиомодулям (Wi-Fi, Bluetooth)", K(Back("net")));
                     var text = "📶 <b>Wi-Fi и Bluetooth</b>\n" + string.Join("\n", radios.Select(r => $"{(r.On ? "🟢" : "⚪")} {H(r.Name)} ({H(r.Kind)})")) +
                                "\n\n⚠️ Если выключить Wi-Fi, а бот работает через него — связь пропадёт до включения на ПК.";
                     var rows = radios.Select(r => Row(B((r.On ? "⏻ Выключить " : "⏻ Включить ") + Cut(r.Name, 20), "rd:" + Put(r.Id)))).ToList();
-                    rows.Add(Row(B("🔄", "nav:radio"), B("⬅️ Назад", "nav:more")));
+                    rows.Add(Row(B("🔄", "nav:radio"), B("⬅️ Назад", "nav:net")));
                     return (text, K(rows.ToArray()));
                 }
             }
@@ -400,35 +384,18 @@ namespace NIsland.Services
                     return "💻 В буфере обмена ПК";
                 }
                 case "av2":
-                    if (rest is "rt" or "db" or "ql" or "wd" || rest.StartsWith("q:") || rest.StartsWith("ok:") || rest.StartsWith("qr:")) return await Av2(rest, msgId) ?? Stale;
-                    if (rest != "scan" && rest != "audit") return Stale;
-                    if (rest == "audit")
-                    {
-                        _ = Task.Run(async () =>
-                        {
-                            try
-                            {
-                                var list = await Antivirus.Audit();
-                                await Message("🧾 <b>Безопасность Windows</b>\n" + string.Join("\n", list.Select(x => (x.Level == 2 ? "🔴 " : x.Level == 1 ? "🟡 " : "🟢 ") + H(x.Title) + (x.Level > 0 && x.Advice != "" ? $"\n   <i>{H(x.Advice)}</i>" : ""))));
-                            }
-                            catch (Exception e) { await Message("⚠️ " + H(e.Message)); }
-                        });
-                        return "🧾 Проверяю…";
-                    }
-                    if (_avScanning) return "Проверка уже идёт";
-                    _avScanning = true;
+                    if (rest == "wd") return Av2();
+                    if (rest != "audit") return Stale;
                     _ = Task.Run(async () =>
                     {
                         try
                         {
-                            await Message("🔎 Быстрая проверка: автозагрузка, запущенные программы, «Загрузки», рабочий стол… (1–3 мин)");
-                            var found = await Antivirus.QuickScan(null, default);
-                            await ReportScan(found, "Быстрая проверка");
+                            var list = await WinSafety.Audit();
+                            await Message("🧾 <b>Безопасность Windows</b>\n" + string.Join("\n", list.Select(x => (x.Level == 2 ? "🔴 " : x.Level == 1 ? "🟡 " : "🟢 ") + H(x.Title) + (x.Level > 0 && x.Advice != "" ? $"\n   <i>{H(x.Advice)}</i>" : ""))));
                         }
                         catch (Exception e) { await Message("⚠️ " + H(e.Message)); }
-                        finally { _avScanning = false; }
                     });
-                    return "🔎 Проверка запущена";
+                    return "🧾 Проверяю…";
                 case "rd":
                 {
                     if ((no = Need("control")) != null) return no;
@@ -446,7 +413,6 @@ namespace NIsland.Services
             return null;
         }
 
-        static volatile bool _avScanning;
 
         async Task<string> HealthText()
         {

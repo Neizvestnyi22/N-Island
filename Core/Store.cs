@@ -219,6 +219,37 @@ namespace NIsland.Core
         public Dictionary<string, string> AiKeys { get; set; } = new();   // зашифровано DPAPI
         public Dictionary<string, string> AiModels { get; set; } = new();
         public Dictionary<string, string> AiUrls { get; set; } = new();
+        /// <summary>Найденные агенты, которыми можно думать вместо ключа: имя → программа.</summary>
+        public Dictionary<string, string> AiBrains { get; set; } = new();
+        public List<PluginCfg> Plugins { get; set; } = new();
+        /// <summary>Слово пользователя о провайдере: «free» или «paid»; нет записи — определяем сами.</summary>
+        public Dictionary<string, string> AiPaid { get; set; } = new();
+        /// <summary>Своя цена за миллион токенов: «вход ответ».</summary>
+        public Dictionary<string, string> AiRates { get; set; } = new();
+        /// <summary>Ключи поиска, зашифрованы. Exa работает и без ключа.</summary>
+        public string ExaKey { get; set; } = "";
+        public string MonidKey { get; set; } = "";
+        /// <summary>Платные источники Monid: сколько долларов в день можно потратить; 0 — только бесплатные. Каждый запуск всё равно спрашивает.</summary>
+        /// <summary>Компьютер агента с Linux: необязательный, сам не ставится.</summary>
+        /// <summary>Модель на этом ПК: какая выбрана, помогает ли видеокарта и измеренная скорость — «читает пишет», токенов в секунду.</summary>
+        public string LocalModel { get => _localModel; set => Set(ref _localModel, value); } string _localModel = "";
+        public bool LocalGpu { get => _localGpu; set => Set(ref _localGpu, value); } bool _localGpu = true;
+        /// <summary>Нагрузка своей модели: auto, calm (тихо), full (быстро).</summary>
+        public string LocalLoad { get => _localLoad; set => Set(ref _localLoad, value); } string _localLoad = "auto";
+        public string LocalSpeed { get => _localSpeed; set => Set(ref _localSpeed, value); } string _localSpeed = "";
+        public bool LinuxOn { get => _linuxOn; set => Set(ref _linuxOn, value); } bool _linuxOn;
+        public int LinuxMb { get => _linuxMb; set => Set(ref _linuxMb, value); } int _linuxMb = 256;
+        /// <summary>Через сколько минут без дела он засыпает.</summary>
+        public int LinuxNap { get => _linuxNap; set => Set(ref _linuxNap, value); } int _linuxNap = 5;
+        /// <summary>Интернет для него: off, shops (только установка программ), all.</summary>
+        public string LinuxNet { get => _linuxNet; set => Set(ref _linuxNet, value); } string _linuxNet = "shops";
+        public double MonidDay { get => _monidDay; set => Set(ref _monidDay, value); } double _monidDay = 0.5;
+        /// <summary>«auto» — Exa, а если не ответила, DuckDuckGo; «duck» — без Exa.</summary>
+        public string WebFinder { get => _webFinder; set => Set(ref _webFinder, value); } string _webFinder = "auto";
+        /// <summary>Беречь токены там, где за них платят.</summary>
+        public bool AiSave { get => _aiSave; set => Set(ref _aiSave, value); } bool _aiSave = true;
+        /// <summary>Дневной лимит расхода в долларах; 0 — без лимита.</summary>
+        public double AiDayLimit { get => _aiDayLimit; set => Set(ref _aiDayLimit, value); } double _aiDayLimit;
         public List<AiCustomProvider> AiCustom { get; set; } = new();
         /// <summary>Свои интеграции (настройки полей — в Integrations, как у встроенных).</summary>
         public List<NIsland.Services.CustomHubDef> CustomHubs { get; set; } = new();
@@ -232,6 +263,10 @@ namespace NIsland.Core
         /// <summary>Рассказывать ИИ, что сейчас на ПК: музыка, погода, заряд, режим. Выключено: это уходит на сервер провайдера.</summary>
         public bool AiContext { get => _aiContext; set => Set(ref _aiContext, value); } bool _aiContext;
         public string AiPersona { get => _aiPersona; set => Set(ref _aiPersona, value); } string _aiPersona = "default";
+        /// <summary>Кто видит картинки: «+провайдер|модель» или «-…», по строке на модель.</summary>
+        public string AiSight { get => _aiSight; set => Set(ref _aiSight, value); } string _aiSight = "";
+        /// <summary>Кто описывает картинки моделям без зрения; пусто — читаем текст с них на ПК.</summary>
+        public string AiEyes { get => _aiEyes; set => Set(ref _aiEyes, value); } string _aiEyes = "";
         public string AiEffort { get => _aiEffort; set => Set(ref _aiEffort, value); } string _aiEffort = "default";
         /// <summary>Запасной провайдер: если основной не ответил. «auto» — бесплатные, «» — нет.</summary>
         public string AiFallback { get => _aiFb; set => Set(ref _aiFb, value); } string _aiFb = "auto";
@@ -355,6 +390,16 @@ namespace NIsland.Core
         /// <summary>Плотность строк в настройках: compact, normal, roomy.</summary>
         public string Density { get => _density; set => Set(ref _density, value); } string _density = "normal";
         /// <summary>Шрифт интерфейса: system, tech, mono, serif.</summary>
+        /// <summary>Шрифт часов; пусто — как у интерфейса.</summary>
+        public string ClockFont { get => _clockFont; set => Set(ref _clockFont, value); } string _clockFont = "";
+        /// <summary>Размер текста в окнах, %.</summary>
+        public int TextScale { get => _textScale; set => Set(ref _textScale, value); } int _textScale = 100;
+        /// <summary>Яркость подписей: soft, normal, high.</summary>
+        public string TextContrast { get => _textContrast; set => Set(ref _textContrast, value); } string _textContrast = "normal";
+        /// <summary>Толщина обычного текста: normal, dense.</summary>
+        public string TextWeight { get => _textWeight; set => Set(ref _textWeight, value); } string _textWeight = "normal";
+        /// <summary>Буквы по точкам экрана: чётче мелкий текст, но чуть грубее форма.</summary>
+        public bool TextSharp { get => _textSharp; set => Set(ref _textSharp, value); } bool _textSharp;
         public string UiFont { get => _uiFont; set => Set(ref _uiFont, value); } string _uiFont = "system";
         /// <summary>Указатель страниц внизу острова: dots, line, none.</summary>
         public string PageMarks { get => _pageMarks; set => Set(ref _pageMarks, value); } string _pageMarks = "tabs";
@@ -386,14 +431,73 @@ namespace NIsland.Core
         public string McpToken { get => _mcpToken; set => Set(ref _mcpToken, value); } string _mcpToken = "";
         /// <summary>0 — только чтение, 1 — управление, 2 — ещё и настройка острова.</summary>
         public int McpLevel { get => _mcpLevel; set => Set(ref _mcpLevel, value); } int _mcpLevel = 1;
-        // Защитник N-Island
-        public bool AvRealtime { get => _avRt; set => Set(ref _avRt, value); } bool _avRt = true;
+        // Безопасность Windows
         public bool AvWatchStartup { get => _avStart; set => Set(ref _avStart, value); } bool _avStart = true;
         /// <summary>SHA-256 файлов, которым пользователь доверяет (через запятую).</summary>
-        public string AvAllow { get => _avAllow; set => Set(ref _avAllow, value); } string _avAllow = "";
-        public string AvLastScan { get => _avLast; set => Set(ref _avLast, value); } string _avLast = "";
-        public int AvLastCount { get => _avLastN; set => Set(ref _avLastN, value); } int _avLastN;
+        /// <summary>Помощник запоминает, где что в программах (Services/Lore.cs).</summary>
+        public bool AiLore { get => _aiLore; set => Set(ref _aiLore, value); } bool _aiLore = true;
+        // Оформление окна чата (Core/ChatLook.cs)
+        public string ChatTheme { get => _chTheme; set => Set(ref _chTheme, value); } string _chTheme = "graphite";
+        public string ChatOwn { get => _chOwn; set => Set(ref _chOwn, value); } string _chOwn = "#242A33";
+        public string ChatMain { get => _chMain; set => Set(ref _chMain, value); } string _chMain = "";
+        public string ChatBack { get => _chBack; set => Set(ref _chBack, value); } string _chBack = "none";
+        public string ChatPicture { get => _chPic; set => Set(ref _chPic, value); } string _chPic = "";
+        public int ChatVeil { get => _chVeil; set => Set(ref _chVeil, value); } int _chVeil = 82;
+        public string ChatShape { get => _chShape; set => Set(ref _chShape, value); } string _chShape = "bubble";
+        public string ChatWidth { get => _chWidth; set => Set(ref _chWidth, value); } string _chWidth = "normal";
+        /// <summary>Чем рисовать рисунки в ответах: clean, pencil, ink, chalk, plan, water; пусто — как решит ответ.</summary>
+        public string ChatSketch { get => _chSketch; set => Set(ref _chSketch, value); } string _chSketch = "";
+        public string ChatFont { get => _chFont; set => Set(ref _chFont, value); } string _chFont = "";
         public int AiFontSize { get => _aiFont; set => Set(ref _aiFont, value); } int _aiFont = 12;
+        // ---- чат, голос, агент ----
+        /// <summary>Что может помощник: chat — только говорить, ask — действовать с разрешения, auto — обычные действия сразу, опасные с разрешения.</summary>
+        /// <summary>Плагины и в режиме «просто чат», где остальных действий нет.</summary>
+        public bool AiChatPlugins { get => _aiChatPlugins; set => Set(ref _aiChatPlugins, value); } bool _aiChatPlugins = true;
+        public string AiMode { get => _aiMode; set => Set(ref _aiMode, value); } string _aiMode = "ask";
+        public int AiSteps { get => _aiSteps; set => Set(ref _aiSteps, value); } int _aiSteps = 25;
+        /// <summary>Группы инструментов, которые пользователь выключил.</summary>
+        public string AiToolsOff { get => _aiToolsOff; set => Set(ref _aiToolsOff, value); } string _aiToolsOff = "";
+        public bool AiHearPc { get => _aiHearPc; set => Set(ref _aiHearPc, value); } bool _aiHearPc;
+        public bool AiHearMic { get => _aiHearMic; set => Set(ref _aiHearMic, value); } bool _aiHearMic;
+        public bool AiMemoryOn { get => _aiMemoryOn; set => Set(ref _aiMemoryOn, value); } bool _aiMemoryOn = true;
+        public bool AiFollowUps { get => _aiFollowUps; set => Set(ref _aiFollowUps, value); } bool _aiFollowUps = true;
+        public bool AiReadAloud { get => _aiReadAloud; set => Set(ref _aiReadAloud, value); } bool _aiReadAloud;
+        public int AiVoiceRate { get => _aiVoiceRate; set => Set(ref _aiVoiceRate, value); } int _aiVoiceRate = 110;
+        /// <summary>Как распознавать речь: auto — на ПК, если скачан язык; cloud — у провайдера; best — на лету ПК, итог провайдер.</summary>
+        /// <summary>Чем рисовать поверх окон: clean, marker, pencil, chalk.</summary>
+        public string MarkStyle { get => _markStyle; set => Set(ref _markStyle, value); } string _markStyle = "clean";
+        /// <summary>Чем говорить: auto — живым голосом, если он скачан; windows — голосом системы.</summary>
+        public string VoiceKind { get => _voiceKind; set => Set(ref _voiceKind, value); } string _voiceKind = "auto";
+        /// <summary>Чей голос из интернета; пусто — голос на ПК.</summary>
+        public string VoiceCloud { get => _voiceCloud; set => Set(ref _voiceCloud, value); } string _voiceCloud = "";
+        public string VoiceModel { get => _voiceModel; set => Set(ref _voiceModel, value); } string _voiceModel = "";
+        public string VoiceName { get => _voiceName; set => Set(ref _voiceName, value); } string _voiceName = "";
+        /// <summary>Где стоит окошко звонка: правый нижний угол.</summary>
+        public string CallAt { get => _callAt; set => Set(ref _callAt, value); } string _callAt = "";
+        public int VoiceId { get => _voiceId; set => Set(ref _voiceId, value); } int _voiceId;
+        public string SttEngine { get => _sttEngine; set => Set(ref _sttEngine, value); } string _sttEngine = "auto";
+        public string SttProvider { get => _sttProvider; set => Set(ref _sttProvider, value); } string _sttProvider = "auto";
+        public string SttModel { get => _sttModel; set => Set(ref _sttModel, value); } string _sttModel = "";
+        public string SttLang { get => _sttLang; set => Set(ref _sttLang, value); } string _sttLang = "auto";
+        public bool SttDuck { get => _sttDuck; set => Set(ref _sttDuck, value); } bool _sttDuck = true;
+        public bool SttSend { get => _sttSend; set => Set(ref _sttSend, value); } bool _sttSend = false;
+        // ---- Slipstream ----
+        /// <summary>do — делает сам, show — показывает, куда нажать.</summary>
+        public string SlipMode { get => _slipMode; set => Set(ref _slipMode, value); } string _slipMode = "do";
+        public bool SlipVoice { get => _slipVoice; set => Set(ref _slipVoice, value); } bool _slipVoice = true;
+        /// <summary>Прикладывать снимок окна моделям, которые видят картинки.</summary>
+        public bool SlipSee { get => _slipSee; set => Set(ref _slipSee, value); } bool _slipSee = true;
+        /// <summary>Видит открытое окно. Спрашиваем при первом включении: описание окна уходит выбранной модели.</summary>
+        public bool SlipLook { get => _slipLook; set => Set(ref _slipLook, value); } bool _slipLook = true;
+        public bool SlipKnown { get => _slipKnown; set => Set(ref _slipKnown, value); } bool _slipKnown = false;
+        /// <summary>Выключиться после стольких минут тишины; 0 — не выключаться.</summary>
+        public int SlipIdle { get => _slipIdle; set => Set(ref _slipIdle, value); } int _slipIdle = 3;
+        /// <summary>all — откликается на всё, name — только когда позвали: «остров, …».</summary>
+        public string SlipCall { get => _slipCall; set => Set(ref _slipCall, value); } string _slipCall = "all";
+        /// <summary>Свои правила: что учитывать всегда.</summary>
+        public string SlipRules { get => _slipRules; set => Set(ref _slipRules, value); } string _slipRules = "";
+        public string SlipProvider { get => _slipProvider; set => Set(ref _slipProvider, value); } string _slipProvider = "";
+        public string SlipModel { get => _slipModel; set => Set(ref _slipModel, value); } string _slipModel = "";
         public string AiActions { get => _aiActions; set => Set(ref _aiActions, value); } string _aiActions =
             "Кратко | Перескажи кратко, по пунктам:\n{clip}\n" +
             "Исправь | Исправь ошибки и улучши текст. Верни только исправленный текст:\n{clip}\n" +
@@ -435,6 +539,8 @@ namespace NIsland.Core
         /// <summary>Обложка: round | circle | vinyl.</summary>
         public string PlayerArtStyle { get => _artStyle; set => Set(ref _artStyle, value); } string _artStyle = "round";
         /// <summary>Узнавать темп трека (один раз слушает до 25 секунд).</summary>
+        /// <summary>Запоминать, где в песне припев.</summary>
+        public bool SongMap { get => _songMap; set => Set(ref _songMap, value); } bool _songMap = true;
         public bool PlayerBpm { get => _pBpm; set => Set(ref _pBpm, value); } bool _pBpm = true;
         /// <summary>Считать, что и сколько слушали (хранится только на этом ПК).</summary>
         public bool MusicStats { get => _mStats; set => Set(ref _mStats, value); } bool _mStats = true;
@@ -609,6 +715,47 @@ namespace NIsland.Core
         public bool VizAuto { get => _vizAuto; set => Set(ref _vizAuto, value); } bool _vizAuto;
         public bool VizLyrics { get => _vizLyr; set => Set(ref _vizLyr, value); } bool _vizLyr = true;
         public bool VizTrack { get => _vizTrack; set => Set(ref _vizTrack, value); } bool _vizTrack = true;
+        /// <summary>Раскладка окна: scene — рисунок, cover — обложка, lyrics — текст, split — обложка и текст.</summary>
+        public string VizLayout { get => _vizLayout; set => Set(ref _vizLayout, value); } string _vizLayout = "scene";
+        /// <summary>Насколько приглушать рисунок под обложкой и текстом, %.</summary>
+        public int VizDim { get => _vizDim; set => Set(ref _vizDim, value); } int _vizDim = 45;
+        /// <summary>Размытая обложка позади рисунка, % (0 — чёрный фон).</summary>
+        public int VizCoverBack { get => _vizCoverBack; set => Set(ref _vizCoverBack, value); } int _vizCoverBack = 0;
+        /// <summary>Кнопки нижнего ряда по порядку.</summary>
+        public string VizDock { get => _vizDock; set => Set(ref _vizDock, value); } string _vizDock = "star,random,palette,auto,lyrics,clock,shot";
+        public bool VizDockLooks { get => _vizDockLooks; set => Set(ref _vizDockLooks, value); } bool _vizDockLooks = true;
+        public int VizDockAlpha { get => _vizDockAlpha; set => Set(ref _vizDockAlpha, value); } int _vizDockAlpha = 85;
+        public int VizDockScale { get => _vizDockScale; set => Set(ref _vizDockScale, value); } int _vizDockScale = 100;
+        /// <summary>Подкрашивать панель и полосу перемотки цветом обложки.</summary>
+        public bool VizDockTint { get => _vizDockTint; set => Set(ref _vizDockTint, value); } bool _vizDockTint = true;
+        /// <summary>Перемотка волной громкости вместо линии.</summary>
+        public bool VizDockWave { get => _vizDockWave; set => Set(ref _vizDockWave, value); } bool _vizDockWave = true;
+        public string VizLooks { get => _vizLooks; set => Set(ref _vizLooks, value); } string _vizLooks = "{}";
+        public string VizCoverShape { get => _vizCoverShape; set => Set(ref _vizCoverShape, value); } string _vizCoverShape = "round";
+        public int VizCoverSize { get => _vizCoverSize; set => Set(ref _vizCoverSize, value); } int _vizCoverSize = 100;
+        public string VizClockPos { get => _vizClockPos; set => Set(ref _vizClockPos, value); } string _vizClockPos = "tr";
+        public int VizClockSize { get => _vizClockSize; set => Set(ref _vizClockSize, value); } int _vizClockSize = 100;
+        public bool VizClockSec { get => _vizClockSec; set => Set(ref _vizClockSec, value); } bool _vizClockSec = false;
+        public string VizLyricColor { get => _vizLyricColor; set => Set(ref _vizLyricColor, value); } string _vizLyricColor = "white";
+        public int VizLyricShade { get => _vizLyricShade; set => Set(ref _vizLyricShade, value); } int _vizLyricShade = 80;
+        public string VizDockPos { get => _vizDockPos; set => Set(ref _vizDockPos, value); } string _vizDockPos = "bottom";
+        public int VizDockWidth { get => _vizDockWidth; set => Set(ref _vizDockWidth, value); } int _vizDockWidth = 900;
+        public int VizWinFps { get => _vizWinFps; set => Set(ref _vizWinFps, value); } int _vizWinFps = 60;
+        public bool VizAdaptive { get => _vizAdaptive; set => Set(ref _vizAdaptive, value); } bool _vizAdaptive = true;
+        public bool VizPauseSave { get => _vizPauseSave; set => Set(ref _vizPauseSave, value); } bool _vizPauseSave = true;
+        public bool VizFade { get => _vizFade; set => Set(ref _vizFade, value); } bool _vizFade = true;
+        public bool VizAutoPalette { get => _vizAutoPalette; set => Set(ref _vizAutoPalette, value); } bool _vizAutoPalette = false;
+        public int VizSaver { get => _vizSaver; set => Set(ref _vizSaver, value); } int _vizSaver = 0;
+        public bool VizClock { get => _vizClock; set => Set(ref _vizClock, value); } bool _vizClock;
+        public bool VizCover { get => _vizCover; set => Set(ref _vizCover, value); } bool _vizCover;
+        public bool VizTop { get => _vizTop; set => Set(ref _vizTop, value); } bool _vizTop;
+        /// <summary>Когда менять рисунок сам: time — по времени, track — с каждой песней.</summary>
+        public string VizAutoWhen { get => _vizAutoWhen; set => Set(ref _vizAutoWhen, value); } string _vizAutoWhen = "time";
+        public bool VizAutoRandom { get => _vizAutoRnd; set => Set(ref _vizAutoRnd, value); } bool _vizAutoRnd;
+        public int VizLyricSize { get => _vizLyrSize; set => Set(ref _vizLyrSize, value); } int _vizLyrSize = 100;
+        public string VizLyricPos { get => _vizLyrPos; set => Set(ref _vizLyrPos, value); } string _vizLyrPos = "bottom";
+        /// <summary>Через сколько секунд без мыши прятать кнопки окна.</summary>
+        public int VizHideSec { get => _vizHide; set => Set(ref _vizHide, value); } int _vizHide = 3;
         public int VizQuality { get => _vizQ; set => Set(ref _vizQ, value); } int _vizQ = 2;
         public string VizBounds { get => _vizBounds; set => Set(ref _vizBounds, value); } string _vizBounds = "";
         // 1.8: тонкая настройка визуализаторов (общая для плеера и окна)
@@ -623,12 +770,30 @@ namespace NIsland.Core
         public int VizSat { get => _vizSat; set => Set(ref _vizSat, value); } int _vizSat = 100;             // насыщенность, 0–150
         public int VizBright { get => _vizBr; set => Set(ref _vizBr, value); } int _vizBr = 100;             // яркость, 50–150
         public bool VizMirror { get => _vizMirror; set => Set(ref _vizMirror, value); } bool _vizMirror;
+        /// <summary>Насколько цвет обложки подстраивается под тему, %.</summary>
+        public int VizThemeMix { get => _vizThemeMix; set => Set(ref _vizThemeMix, value); } int _vizThemeMix = 45;
+        /// <summary>В островке картинка растворяется к краям, а не обрывается прямоугольником.</summary>
+        public bool VizSoft { get => _vizSoft; set => Set(ref _vizSoft, value); } bool _vizSoft = true;
+        /// <summary>Баланс частот визуализатора: auto — подстраивается сам, calib — по замеру, off — как есть.</summary>
+        public string VizBalance { get => _vizBalance; set => Set(ref _vizBalance, value); } string _vizBalance = "auto";
+        /// <summary>Насколько сильно выравнивать частоты, 0–100.</summary>
+        public int VizBalancePower { get => _vizBalancePower; set => Set(ref _vizBalancePower, value); } int _vizBalancePower = 60;
+        /// <summary>Замеренная кривая: 64 множителя в процентах через запятую.</summary>
+        public string VizCurve { get => _vizCurve; set => Set(ref _vizCurve, value); } string _vizCurve = "";
+        /// <summary>Ручная поправка восьми участков, дБ: «0,0,0,0,0,0,0,0».</summary>
+        public string VizTone { get => _vizTone; set => Set(ref _vizTone, value); } string _vizTone = "";
+        /// <summary>Тише этого — тишина, %.</summary>
+        public int VizGate { get => _vizGate; set => Set(ref _vizGate, value); } int _vizGate = 2;
+        /// <summary>Контраст: больше 100 — тихое ещё тише, удары заметнее.</summary>
+        public int VizContrast { get => _vizContrast; set => Set(ref _vizContrast, value); } int _vizContrast = 110;
         public string VizBg { get => _vizBg; set => Set(ref _vizBg, value); } string _vizBg = "none";        // none | dark | art | vignette
         public string VizColorA { get => _vizCa; set => Set(ref _vizCa, value); } string _vizCa = "#FF2D95";
         public string VizColorB { get => _vizCb; set => Set(ref _vizCb, value); } string _vizCb = "#00E5FF";
         public int VizFps { get => _vizFps; set => Set(ref _vizFps, value); } int _vizFps = 45;
         public int VizAutoSec { get => _vizAutoSec; set => Set(ref _vizAutoSec, value); } int _vizAutoSec = 30;
         /// <summary>Избранные стили (через запятую): автосмена и стрелки в окне ходят только по ним.</summary>
+/// <summary>Узнавать песни внутри сборников и главы видео.</summary>
+        public bool MixTracks { get => _mixTracks; set => Set(ref _mixTracks, value); } bool _mixTracks = true;
         public string VizFavorites { get => _vizFav; set => Set(ref _vizFav, value); } string _vizFav = "";
         public bool VizBeatFlash { get => _vizFlash; set => Set(ref _vizFlash, value); } bool _vizFlash;
         /// <summary>Полоски в свёрнутой чёлке слушают настоящий звук.</summary>
@@ -735,6 +900,39 @@ namespace NIsland.Core
     }
 
     /// <summary>Свой ИИ-провайдер, добавленный пользователем.</summary>
+    /// <summary>Плагин: сервер MCP (http, stdio) или папка (folder). Headers и Env зашифрованы.</summary>
+    public class PluginCfg
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Kind { get; set; } = "http";
+        public string Url { get; set; }
+        public string Command { get; set; }
+        public string[] Args { get; set; }
+        public string Dir { get; set; }
+        public string Headers { get; set; } = "";
+        public string Env { get; set; } = "";
+        public bool On { get; set; } = true;
+        /// <summary>Обычные действия без вопроса. Удаление, отправка и оплата спрашивают всегда.</summary>
+        public bool Trust { get; set; }
+        /// <summary>Выключенные инструменты через «|».</summary>
+        public string Off { get; set; } = "";
+        public int Count { get; set; }
+        public string Error { get; set; } = "";
+        public List<PluginTool> Tools { get; set; }
+        /// <summary>Серверы внутри папки плагина.</summary>
+        public List<PluginCfg> Inner { get; set; }
+    }
+    public class PluginTool
+    {
+        public string Name { get; set; }
+        public string Title { get; set; }
+        public string Desc { get; set; }
+        public string Schema { get; set; }
+        public bool Reads { get; set; }
+        public bool Danger { get; set; }
+    }
+
     public class AiCustomProvider
     {
         public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
@@ -773,6 +971,15 @@ namespace NIsland.Core
         public string Title { get; set; }
         public string Artist { get; set; }
         public string App { get; set; }
+        /// <summary>Ссылка на запись; песня из сборника — сразу на нужной секунде.</summary>
+        public string Url { get; set; }
+        public string Site { get; set; }
+        /// <summary>Music, Clip или Video.</summary>
+        public string Kind { get; set; }
+        /// <summary>Сборник, из которого песня.</summary>
+        public string From { get; set; }
+        /// <summary>Файл обложки в папке saved.</summary>
+        public string Art { get; set; }
         public DateTime Time { get; set; } = DateTime.Now;
         [JsonIgnore] public string Line => string.IsNullOrEmpty(Artist) ? Title : $"{Artist} — {Title}";
     }
@@ -782,9 +989,12 @@ namespace NIsland.Core
         public string Notes { get; set; } = "";
         /// <summary>Остальные листы заметок (первый — Notes: его читает и бот).</summary>
         public List<string> NotesMore { get; set; } = new();
+        public List<NIsland.Services.ChatFolder> ChatFolders { get; set; } = new();
         public List<NIsland.Services.Habit> Habits { get; set; } = new();
         public List<PlayedItem> Played { get; set; } = new();
         public List<PlayedItem> Favorites { get; set; } = new();
+        /// <summary>«Это музыка / клип / видео» — поправки человека: сайт|канал → вид.</summary>
+        public Dictionary<string, string> MediaKinds { get; set; } = new();
         public ObservableCollection<ClipItem> Clips { get; set; } = new();
         public List<LaunchItem> Launch { get; set; }
         public ObservableCollection<TodoItem> Todos { get; set; } = new();
@@ -808,12 +1018,22 @@ namespace NIsland.Core
         /// <summary>Списки моделей ИИ-провайдеров (обновляются сами раз в несколько дней).</summary>
         public Dictionary<string, List<string>> AiModelCache { get; set; } = new();
         public Dictionary<string, DateTime> AiModelCacheAt { get; set; } = new();
+        /// <summary>Цены из списка моделей самого сервера.</summary>
+        public Dictionary<string, Dictionary<string, double[]>> AiListPrice { get; set; } = new();
+        public Dictionary<string, string> AiProof { get; set; } = new();
+        /// <summary>Расход: день → провайдер.</summary>
+        public Dictionary<string, Dictionary<string, NIsland.Services.AiSpent>> AiSpend { get; set; } = new();
         /// <summary>Карта сигнала Wi-Fi: комната → RSSI.</summary>
         public Dictionary<string, int> SignalMap { get; set; } = new();
         /// <summary>Устройства домашней сети: «MAC роутера|MAC устройства» → своё имя, производитель, когда видели.</summary>
         public Dictionary<string, NIsland.Services.LanSeen> LanDevices { get; set; } = new();
         public List<NIsland.Services.AgentEvent> AgentEvents { get; set; } = new();
         /// <summary>Общий диалог с ИИ: чат острова и Telegram-бот.</summary>
+        /// <summary>Что помощник запомнил о пользователе по его просьбе.</summary>
+        public List<string> AiMemory { get; set; } = new();
+        /// <summary>Место, размер и закрепление отдельных окон.</summary>
+        public Dictionary<string, string> Windows { get; set; } = new();
+        public List<NIsland.Services.SlipRoutine> SlipRoutines { get; set; } = new();
         public List<NIsland.Services.AiMessage> AiChat { get; set; } = new();
     }
 
@@ -872,6 +1092,7 @@ namespace NIsland.Core
             Data.Launch ??= DefaultLaunch();
             Data.Played ??= new();
             Data.Favorites ??= new();
+            Data.MediaKinds ??= new();
             Data.EqProfiles ??= new();
             Data.AppLyricOffsets ??= new();
             Data.SpotlightUsage ??= new();

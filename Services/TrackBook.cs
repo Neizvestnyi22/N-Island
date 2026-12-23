@@ -14,6 +14,10 @@ namespace NIsland.Services
         /// <summary>Громкость по ходу трека: <see cref="TrackBook.Bins"/> чисел 0…255 (0 — этот кусок ещё не слышали).</summary>
         public byte[] Wave { get; set; }
         public int Bpm { get; set; }
+        /// <summary>Насколько полно звучит каждый кусок (0 — не слышали): из этого складывается карта песни.</summary>
+        public byte[] Full { get; set; }
+        /// <summary>Тональность + 1; 0 — ещё не знаем.</summary>
+        public int Key { get; set; }
         /// <summary>Секунда, на которой бросили длинную запись (подкаст, микс, фильм).</summary>
         public int Pos { get; set; }
         public DateTime Seen { get; set; }
@@ -86,6 +90,9 @@ namespace NIsland.Services
             _key = key;
             Hush();
             _bpmSum = _bpmN = 0;
+            _parts = null; _partsAt = 0;
+            AudioCapture.I.NewSong();
+            AudioCapture.I.Genre = MusicEar.Genre(M.Title, M.Album, M.Artist);
             if (!_box.Tracks.TryGetValue(key, out _now)) _box.Tracks[key] = _now = new TrackNote();
             _now.Seen = DateTime.Now;
             if (_now.Wave?.Length != Bins) _now.Wave = new byte[Bins];
@@ -116,7 +123,8 @@ namespace NIsland.Services
             if (_now == null) return;
             var r = new Random(7);
             for (int i = 0; i < Bins * 0.8; i++) _now.Wave[i] = (byte)(40 + 150 * Math.Abs(Math.Sin(i / 9.0) * Math.Cos(i / 23.0)) + r.Next(60));
-            _now.Bpm = 118;
+            _now.Bpm = 118; _now.Key = 12 + 9 + 1;
+            _parts = Enumerable.Range(0, Bins).Select(i => (byte)(1 + (i < 9 ? 0 : i is >= 34 and < 58 or >= 84 and < 108 or >= 120 and < 134 ? 3 : i is >= 28 and < 34 ? 2 : i >= 134 ? 0 : 1))).ToArray();
             string[] who = { "Полярная станция", "Мираж", "Lo-Fi Club", "Кассета", "Daft Punk" };
             for (int d = 6; d >= 0; d--)
             {
@@ -134,6 +142,7 @@ namespace NIsland.Services
         {
             if (_now == null || !M.IsPlaying) return;
             var now = DateTime.Now;
+            MusicEar.Tell();
             bool second = (now - _last).TotalSeconds >= 1;
             if (second) { if ((now - _last).TotalSeconds < 3) Count(now); _last = now; }
 
@@ -150,6 +159,7 @@ namespace NIsland.Services
                     if (next != was) { _now.Wave[i] = next; _dirty = true; if (was == 0) Changed?.Invoke(); }
                 }
             }
+            if (second && M.Kind != MediaKind.Video) Map(at, len);
             if (second)
             {
                 if (len >= LongTrack && M.CanSeek) { _now.Pos = at < len - 60 ? (int)at : 0; _dirty = true; }
@@ -158,18 +168,86 @@ namespace NIsland.Services
             }
         }
 
+        // ---------------- карта песни: где припев ----------------
+
+        byte[] _parts;
+        double _partsAt;
+
+        /// <summary>Карта песни по кускам: 0 — неизвестно, иначе 1 + момент. null — ещё не дослушали.</summary>
+        public byte[] Parts => _parts;
+        public static bool MapOn => Store.Settings.SongMap && !Store.Settings.LiteMode && Rust.On;
+
+        void Map(double at, double len)
+        {
+            if (len is < 40 or > 1500 || !MapOn) return;
+            var a = AudioCapture.I;
+            if (a.Running && a.Level > 0.02)
+            {
+                var h = a.Heard;
+                if (_now.Key == 0 && h.Key >= 0 && h.Sure > 0.35) { _now.Key = h.Key + 1; _dirty = true; Changed?.Invoke(); }
+                if (_now.Full?.Length != Bins) _now.Full = new byte[Bins];
+                int i = Math.Clamp((int)(at / len * Bins), 0, Bins - 1);
+                byte v = (byte)Math.Clamp(1 + h.Full * 254, 1, 255), was = _now.Full[i];
+                _now.Full[i] = was == 0 ? v : (byte)((was + v + 1) / 2);
+                _dirty = true;
+            }
+            if (_now.Full == null || at >= _partsAt && at - _partsAt < 8) return;
+            _partsAt = at;
+            var map = new byte[Bins];
+            var next = Rust.Parts(_now.Full, len, map) ? map : null;
+            bool same = next == null ? _parts == null : _parts != null && next.AsSpan().SequenceEqual(_parts);
+            if (same) return;
+            _parts = next;
+            Changed?.Invoke();
+        }
+
+        /// <summary>Какой момент песни в эту секунду, −1 — неизвестно.</summary>
+        public int PartAt(double sec)
+        {
+            double len = M.Duration.TotalSeconds;
+            if (_parts == null || len <= 0) return -1;
+            return _parts[Math.Clamp((int)(sec / len * Bins), 0, Bins - 1)] - 1;
+        }
+
+        /// <summary>Начало следующего припева, а после последнего — первого. −1 — карты нет.</summary>
+        public double NextPeak(double sec)
+        {
+            double len = M.Duration.TotalSeconds, first = -1;
+            if (_parts == null || len <= 0) return -1;
+            for (int i = 0; i < Bins; i++)
+            {
+                if (_parts[i] != 1 + MusicEar.Peak || i > 0 && _parts[i - 1] == _parts[i]) continue;
+                double t = Math.Max(0, i * len / Bins - 0.6);
+                if (first < 0) first = t;
+                if (t > sec + 1.5) return t;
+            }
+            return first;
+        }
+
+        /// <summary>Перемотать к припеву. false — ещё не знаем, где он, или перемотка недоступна.</summary>
+        public bool ToPeak()
+        {
+            double t = M.CanSeek ? NextPeak(M.Position.TotalSeconds) : -1;
+            if (t < 0) return false;
+            M.Seek(TimeSpan.FromSeconds(t));
+            return true;
+        }
+
         /// <summary>Темп узнаём один раз на трек: послушали до 25 секунд, записали и перестали.</summary>
         void Tempo(DateTime now)
         {
-            if (_now.Bpm != 0 || !Store.Settings.PlayerBpm || Store.Settings.LiteMode) { Hush(); return; }
+            bool tempo = _now.Bpm == 0 && Store.Settings.PlayerBpm && !Store.Settings.LiteMode;
+            bool map = MapOn && _parts == null && M.Kind != MediaKind.Video && M.Duration.TotalSeconds is >= 40 and <= 1500;
+            if (!tempo && !map) { Hush(); return; }
             var a = AudioCapture.I;
             if (_ear == null) { _ear = a.Use(20); _earFrom = now; return; }
+            if (!tempo) return;
             double heard = (now - _earFrom).TotalSeconds;
             if (heard > 8 && a.Bpm is > 50 and < 210) { _bpmSum += a.Bpm; _bpmN++; }
             if (heard < 25) return;
             _now.Bpm = _bpmN >= 5 ? (int)Math.Round(_bpmSum / _bpmN) : -1;   // −1 — ритма нет (речь, тишина), больше не ищем
             _dirty = true;
-            Hush();
+            if (!map) Hush();
             Changed?.Invoke();
         }
 

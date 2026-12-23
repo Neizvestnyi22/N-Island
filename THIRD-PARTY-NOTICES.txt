@@ -105,3 +105,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Agent's Linux (optional download "linux-1.nibox", not part of the program files)
+  Unmodified packages of Alpine Linux 3.25 for riscv64: Linux kernel 7.3.10 (linux-lts, GPL-2.0), BusyBox 1.38.0 (GPL-2.0),
+  apk-tools (GPL-2.0), musl (MIT), Python 3.14 (PSF), NumPy (BSD-3-Clause), Pillow (MIT-CMU), Matplotlib (PSF-based),
+  curl (curl licence), DejaVu fonts (Bitstream Vera licence), e2fsprogs libraries and others. Every package keeps its own licence.
+  Build recipes and patches: https://gitlab.alpinelinux.org/alpine/aports (branch 3.25-stable)
+  Source archives: https://distfiles.alpinelinux.org/distfiles/v3.25/ and https://cdn.kernel.org/pub/linux/kernel/v7.x/
+  How the image is put together: native/guest/ in the N-Island repository. If a source is no longer available there,
+  open an issue in the N-Island repository and it will be provided.
+RU: Linux для агента скачивается по желанию и собран из неизменённых пакетов Alpine Linux 3.25. Исходный код — по ссылкам выше.
+
+Components the user can download from their authors' sites (not included in N-Island)
+  llama.cpp (MIT), https://github.com/ggml-org/llama.cpp
+  Vosk API and models (Apache-2.0), https://github.com/alphacep/vosk-api
+  sherpa-onnx (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx
+  Voice and language models: under the licences given on their own pages.

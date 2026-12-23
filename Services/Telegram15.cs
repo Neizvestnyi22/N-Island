@@ -150,7 +150,7 @@ namespace NIsland.Services
         }
 
         // самопроверка: изменение на ПК → правка виджета и сообщения без нажатия
-        internal void TestHookSync() => HookPcSync();
+        internal Task<(string, object)> TestMenu(string name) => Menu(name);
         internal void TestTrackMenu(string menu, long id) => TrackMenu(menu, id);
         internal Task TestFlush(string[] kinds, string[] menus) { Dirty(kinds, menus); return Task.Delay(2500); }
         internal void TestRememberWidget(long id, string kind) { lock (_widgets) _widgets[id] = (kind, DateTime.Now); }

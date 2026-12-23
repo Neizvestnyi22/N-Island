@@ -585,16 +585,21 @@ namespace NIsland.Services
                 case "clipimg":
                 {
                     if ((no = Need("control")) != null) return (no, null);
-                    var png = await Ui(() =>
+                    byte[] png;
+                    try
                     {
-                        if (!System.Windows.Clipboard.ContainsImage()) return null;
-                        var img = System.Windows.Clipboard.GetImage();
-                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
-                        using var ms = new MemoryStream();
-                        enc.Save(ms);
-                        return ms.ToArray();
-                    });
+                        png = await Ui(() =>
+                        {
+                            if (!System.Windows.Clipboard.ContainsImage()) return null;
+                            var img = System.Windows.Clipboard.GetImage();
+                            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
+                            using var ms = new MemoryStream();
+                            enc.Save(ms);
+                            return ms.ToArray();
+                        });
+                    }
+                    catch (System.Runtime.InteropServices.COMException) { return ("📋 " + T("Буфер ПК сейчас занят или экран заблокирован — попробуй ещё раз"), null); }
                     if (png == null) return ("📋 В буфере ПК нет картинки", null);
                     await Upload("sendPhoto", "photo", Bytes(png, "image/png"), "clipboard.png", "📋 Картинка из буфера ПК");
                     return null;

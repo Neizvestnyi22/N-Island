@@ -387,7 +387,7 @@ namespace NIsland.Services
             if (_commandsSet) return;
             try
             {
-                await Call("setMyCommands", new { commands = Commands.Where(c => c.Cmd is "start" or "menu" or "help").Concat(new[] { (Cmd: "games", Desc: "Игры с друзьями по приглашению"), (Cmd: "widgets", Desc: "Каталог виджетов"), (Cmd: "widget", Desc: "Открыть виджет: /widget имя") }).Concat(Commands).Concat(Commands9).Concat(Commands2).Concat(Commands3).DistinctBy(c => c.Cmd).Take(100).Select(c => new { command = c.Cmd, description = T(c.Desc) }).ToArray() });
+                await Call("setMyCommands", new { commands = MenuCommands.Select(n => AllCommands.First(c => c.Cmd == n)).Select(c => new { command = c.Cmd, description = T(c.Desc) }).ToArray() });
                 _commandsSet = true;
             }
             catch { }
@@ -412,7 +412,7 @@ namespace NIsland.Services
 
         static readonly (string Label, string Cmd)[] ReplyButtons =
         {
-            ("🎛 Пульт", "menu"), ("📊 Статус", "status"), ("🎵 Музыка", "music"),
+            ("🎛 Пульт", "menu"), ("🎵 Музыка", "music"), ("🗓 Мой день", "day"),
             ("📸 Экран", "screenshot"), ("🪟 Окна", "windows"), ("🔒 Блок", "lock"),
         };
 
@@ -709,14 +709,13 @@ namespace NIsland.Services
 
         static readonly (string Menu, string Label, bool Again, HashSet<string> Cmds)[] Ways =
         {
-            ("sys", "⚙️ Система", true, new() { "sysinfo", "disk", "disks", "cpu", "mem", "gpu", "temps", "uptime", "idle", "active", "ramtop", "health", "battery" }),
+            ("sys", "💻 Компьютер", true, new() { "where", "sysinfo", "disk", "disks", "cpu", "mem", "gpu", "temps", "uptime", "idle", "active", "ramtop", "health", "battery" }),
             ("net", "🌐 Сеть", true, new() { "wifi", "ip", "ping", "traffic", "speedlog", "wifilog", "iplog" }),
             ("sound", "🔊 Звук", false, new() { "vol", "mute", "mic", "appvol", "out", "outdev", "audiodev" }),
             ("music", "🎵 Музыка", false, new() { "play", "pause", "next", "prev", "seek", "shuffle", "repeat", "like" }),
             ("screen", "🖥 Экран", false, new() { "brightness", "theme", "monitor", "wallpaper", "ocr" }),
             ("track", "📈 Отслеживание", false, new() { "screentime", "week", "sessions", "batlog", "usblog", "downloads", "notifstats", "timeline", "report" }),
-            ("tools", "🧰 Полезное", false, new() { "note", "notes", "todo", "remind", "calc", "tr", "qr", "clip", "copy", "say", "speak", "ttn", "where" }),
-            ("day", "🗓 Мой день", false, new() { "water", "agenda", "alarms", "alarm", "prayer" }),
+                        ("day", "🗓 Мой день", false, new() { "note", "notes", "todo", "remind", "clip", "copy", "ttn", "water", "agenda", "alarms", "alarm", "prayer" }),
         };
 
         static readonly Dictionary<string, string> FlagNames = new()
@@ -1077,7 +1076,8 @@ namespace NIsland.Services
                     return desc == null ? T(p) : $"/{name} — {H(T(desc))}";
                 })));
             return "📖 <b>N-Island — пульт ПК</b>\n/menu — всё кнопками · /style — вид сообщений\n\n" +
-                   Sec("✨ Новое в 3.0", "/forecast · /day · /recap · /findsong · /palette · /noise · /themes · /skin · /coat · /trick · /island · /tracking · /cmds") +
+                   Sec("✨ Новое в 3.1", "/saved — сохранённые песни, клипы и видео со ссылками\n/peak — перейти к припеву\n/menu — новое меню: у каждой функции одно место\n/cmds — найти команду по слову") +
+                Sec("🏝 Остров", "/island · /themes · /skin · /coat · /trick · /pet · /palette · /noise · /tracking") +
                    Sec("📊 Состояние", "/status · /top · /sysinfo · /disk · /battery · /wifi · /ip · /ping\n/cpu · /mem · /gpu · /temps · /health · /uptime · /idle · /active") +
                    Sec("🎵 Музыка и звук" + Lock("control"), "/music · /now · /play /pause /next /prev · /seek 1:30 · /shuffle · /repeat · /like\n/vol 40 · /vol +10 · /mute · /mic · /mixer · /appvol · /eq bass · /lyrics · /history") +
                    Sec("🖥 Экран" + Lock("screen"), "/screenshot (1, 2, win, png, all, 5s) · /shots · /rec 15 · /watch · /tap · /ocr\n/brightness 70 · /brightness -20 · /monitor off · /theme · картинка с подписью /wallpaper") +
@@ -1100,21 +1100,23 @@ namespace NIsland.Services
         //  Меню-пульт
         // ------------------------------------------------------------------
 
+        static string EqSaid() => Store.Settings.EqOn ? H(T(Equalizer.PresetName(Store.Settings.EqPreset))) : null;
+
         async Task<(string, object)> Menu(string name)
         {
             var m = MediaService.I;
             var a = AudioService.I;
+            if (name == "saved" || name.StartsWith("saved:", StringComparison.Ordinal)) return SavedMenu(name);
             switch (name)
             {
-                case "main":
+                case "main": case "more": case "tools":
                     return (await Task.Run(() => Dashboard()),
                         K(Row(B("🎵 Музыка", "nav:music"), B("🔊 Звук", "nav:sound"), B("🖥 Экран", "nav:screen")),
-                          Row(B("🪟 Окна", "nav:win"), B("⌨️ Клавиши", "nav:input"), B("📁 Файлы", "nav:files")),
-                          Row(B("⚙️ Система", "nav:sys"), B("⚡ Питание", "nav:power"), B("🌐 Сеть", "nav:net")),
-                          Row(B("🌦 Погода", "nav:weather"), B("🗓 Мой день", "nav:day"), B("🏝 Остров", "nav:look")),
-                          Row(B("🧠 ИИ", "nav:ai"), B("🧭 Браузер", "nav:browser"), B("🎲 Игры", "game:menu")),
-                          Row(B("🧩 Карточки", "nav:widgets"), B("🧰 Полезное", "nav:tools"), B("✨ Ещё", "nav:more")),
-                          Row(B("🔎 Найти", "n9:cmds"), B("🔧 Настройки", "nav:set"), B("🔄 Обновить", "nav:main"))));
+                          Row(B("🪟 Окна", "nav:win"), B("⌨️ Клавиши", "nav:input"), B("🧭 Браузер", "nav:browser")),
+                          Row(B("📁 Файлы", "nav:files"), B("💻 Компьютер", "nav:sys"), B("🗓 Мой день", "nav:day")),
+                          Row(B("🧠 ИИ", "nav:ai"), B("⚡ Автоматика", "nav:auto"), B("🏝 Остров", "nav:look")),
+                          Row(B("🧩 Карточки", "nav:widgets"), B("🔎 Найти", "n9:cmds"), B("🔧 Настройки", "nav:set")),
+                          Row(B("🔄 Обновить", "nav:main"))));
                 case "widgets":
                     return WidgetsMenu();
                 case "style":
@@ -1129,17 +1131,20 @@ namespace NIsland.Services
                     var sb = new StringBuilder();
                     if (m.HasSession)
                     {
-                        sb.Append($"🎵 <b>{H(m.Title)}</b>\n{H(m.Artist)}\n{H(m.SourceName)} · {(m.IsPlaying ? "▶ играет" : "⏸ пауза")}");
-                        if (m.HasTime) sb.Append($"\n<code>{TrackBar(m.Position, m.Duration)}</code>");
+                        sb.Append($"{(m.IsPlaying ? "▶️" : "⏸")} <b>{H(m.Title)}</b>\n");
+                        if (!string.IsNullOrEmpty(m.Artist)) sb.Append($"\n👤 {T("Исполнитель")}: {H(m.Artist)}");
+                        sb.Append($"\n📍 {T("Откуда")}: {H(m.SourceName)}");
+                        if (m.HasTime) sb.Append($"\n⏱ {T("Время")}: {TrackBar(m.Position, m.Duration)}");
                     }
-                    else sb.Append("🎵 Сейчас ничего не играет");
-                    sb.Append($"\n🔊 {Math.Round(a.Volume * 100)}%{(a.Muted ? " (без звука)" : "")}");
+                    else sb.Append($"🎵 <b>{T("Сейчас ничего не играет")}</b>\n");
+                    sb.Append($"\n{(a.Muted ? "🔇" : "🔊")} {T("Громкость")}: " + (a.Muted ? T("без звука") : $"{Bar(a.Volume)} {Math.Round(a.Volume * 100)}%"));
+                    if (EqSaid() is { } eq) sb.Append($"\n🎚 {T("Эквалайзер")}: {eq}");
                     return (sb.ToString(), K(
                         Row(B("⏮", "mu:prev|music"), B(m.IsPlaying ? "⏸" : "▶", "mu:play|music"), B("⏭", "mu:next|music")),
                         Row(B("⏪ 10 с", "mu:back|music"), B(m.IsFavorite ? "💖" : "🤍", "mu:fav|music"), B("⏩ 10 с", "mu:fwd|music")),
                         Row(B("🔉 −10", "au:vol-|music"), B(a.Muted ? "🔈" : "🔇", "au:mute|music"), B("🔊 +10", "au:vol+|music")),
                         Row(B("📝 Текст песни", "do:lyrics"), B("🖼 С обложкой", "do2:now"), B("🎚 Эквалайзер", "nav:eq")),
-                        Row(B("🎧 Итоги, поиск песни, фоновые звуки", "nav:musicmore")),
+                        Row(B("🎯 К припеву", "n9:peak"), B("💖 Сохранённое", "nav:saved"), B("🎧 Ещё", "nav:musicmore")),
                         m.CanShuffle || m.CanRepeat ? Row(m.CanShuffle ? B(m.Shuffle ? "🔀 Перемешано" : "🔀 Перемешать", "do2:shuffle") : null, m.CanRepeat ? B(m.Repeat == 0 ? "🔁 Без повтора" : m.Repeat == 1 ? "🔂 Повтор трека" : "🔁 Повтор всего", "do2:repeat") : null) : null,
                         Row(B("🔄", "nav:music"), B("⬅️ Назад", "nav:main"))));
                 }
@@ -1203,7 +1208,7 @@ namespace NIsland.Services
                         Row(B("10%", "br:10|screen"), B("40%", "br:40|screen"), B("70%", "br:70|screen"), B("100%", "br:100|screen")),
                         shots,
                         Row(B("🌗 Сменить тему", "do:theme|screen"), B("🌑 Выключить экран", "do:monoff")),
-                        Row(B("🖼 Обои", "do:wallhelp")),
+                        Row(B("🖼 Обои", "do:wallhelp"), B("📡 Живая панель", "do2:live"), B("🎥 Живой экран", "do2:watch")),
                         Back()));
                 }
 
@@ -1213,7 +1218,7 @@ namespace NIsland.Services
                     var wins = await Task.Run(PcControl.ListWindows);
                     var rows = wins.Take(14).Select(w => Row(B((w.Active ? "▶ " : w.Minimized ? "▫️ " : "🪟 ") + Cut(w.Title, 34), "w:" + w.Handle.ToInt64()))).ToList();
                     rows.Add(Row(B("⬇ Свернуть всё", "kb:win+d|win"), B("🔁 Alt+Tab", "kb:alt+tab|win")));
-                    rows.Add(Row(B("🔥 Что грузит ПК", "nav:top"), B("🔄", "nav:win"), B("⬅️ Назад", "nav:main")));
+                    rows.Add(Row(B("🔄", "nav:win"), B("⬅️ Назад", "nav:main")));
                     return ($"🪟 <b>Открытые окна</b> ({wins.Count})\n▶ — активное, ▫️ — свёрнутое. Нажми на окно — действия", K(rows.ToArray()));
                 }
 
@@ -1227,7 +1232,7 @@ namespace NIsland.Services
                         Row(B("⬅", "kb:left|input"), B("⬆", "kb:up|input"), B("⬇", "kb:down|input"), B("➡", "kb:right|input")),
                         Row(B("␣ Пробел", "kb:space|input"), B("PgUp", "kb:pgup|input"), B("PgDn", "kb:pgdn|input"), B("F5", "kb:f5|input")),
                         Row(B("Ctrl+C", "kb:ctrl+c|input"), B("Ctrl+V", "kb:ctrl+v|input"), B("Ctrl+Z", "kb:ctrl+z|input"), B("Ctrl+S", "kb:ctrl+s|input")),
-                        Row(B("Alt+Tab", "kb:alt+tab|input"), B("Win+D", "kb:win+d|input"), B("F11", "kb:f11|input"), B("Alt+F4", "kb:alt+f4|input")),
+                        Row(B("F11", "kb:f11|input"), B("Alt+F4", "kb:alt+f4|input")),
                         Row(B("🔉", "kb:voldown"), B("⏯", "kb:play"), B("🔊", "kb:volup")),
                         Row(B("⌨️ Ввести текст", "ask:type"), B("🖱 Мышь", "nav:mouse"), B("🎞 Презентация", "nav:slides")),
                         Row(B("🔄", "nav:input"), B("⬅️ Назад", "nav:main"))));
@@ -1271,16 +1276,18 @@ namespace NIsland.Services
                     var text = await Task.Run(StatusText);
                     return (text, K(
                         Row(B("🔥 Что грузит", "nav:top"), B("ℹ️ О ПК", "n9:go.sysinfo"), B("💾 Диски", "n9:go.disk")),
-                        Row(B("🧠 Освободить память", "do:ram"), B("🌐 Сбросить DNS", "do:dns")),
+                        Row(B("🩺 Здоровье", "do2:health"), B("🛡 Защита", "nav:av"), B("📈 Журналы", "nav:track")),
+                        Row(B("🧹 Освободить память", "do:ram"), B("🚀 Автозагрузка", "do2:startup")),
                         Row(B(SystemService.I.KeepAwake ? "☕ Не засыпать: вкл" : "💤 Не засыпать: выкл", "do:awake|sys"), B(Store.Settings.Mode == "dnd" ? "🌙 Не беспокоить: вкл" : "🔔 Не беспокоить: выкл", "do:dnd|sys")),
-                        Row(B("🌙 Режим острова", "nav:modes"), B("⚡ Электропитание", "nav:plans")),
+                        Row(B("🌐 Сеть", "nav:net"), B("🔋 Схема питания", "nav:plans"), B("⏻ Питание", "nav:power")),
+                        Row(B("🔔 Найти ноутбук", "do:find"), B("📍 Где он", "do:where"), B("📷 Камера", "do:cam")),
                         Row(B("🔄", "nav:sys"), B("⬅️ Назад", "nav:main"))));
                 }
 
                 case "modes":
                 {
                     var btns = Modes.All.Select(x => B((Store.Settings.Mode == x.Key ? "✅ " : "") + x.Name, "mode:" + x.Key + "|modes")).ToList();
-                    return ("🌙 <b>Режим острова</b>\n" + H(T(Modes.Current.Desc)), K(Grid(btns, 2).Append(Back("sys")).ToArray()));
+                    return ("🌙 <b>Режим острова</b>\n" + H(T(Modes.Current.Desc)), K(Grid(btns, 2).Append(Back("look")).ToArray()));
                 }
 
                 case "plans":
@@ -1292,13 +1299,13 @@ namespace NIsland.Services
                 }
 
                 case "power":
-                    if (Need("power") is { } nop) return (nop, K(Back()));
+                    if (Need("power") is { } nop) return (nop, K(Back("sys")));
                     return ("⚡ <b>Питание</b>" + (SystemService.I.HasBattery ? $"\n🔋 {SystemService.I.BatteryPercent}%{(SystemService.I.Charging ? " ⚡" : "")}" : ""), K(
                         Row(B("🔒 Заблокировать", "pw:lock"), B("😴 Сон", "pw:sleep"), B("🛌 Гибернация", "pw:hibernate")),
                         Row(B("🔄 Перезагрузка", "pw:restart"), B("⏻ Выключить", "pw:shutdown"), B("🚪 Выйти", "pw:logoff")),
                         Row(B("⏲ Выкл. через 30 мин", "pw:in30"), B("1 ч", "pw:in60"), B("2 ч", "pw:in120")),
                         Row(B("✖ Отменить выключение", "pw:cancel")),
-                        Back()));
+                        Back("sys")));
 
                 case "net":
                 {
@@ -1313,9 +1320,10 @@ namespace NIsland.Services
                     text.Append("\n" + await WifiText());
                     if (Vpn.Active) text.Append($"\n🔒 VPN: {T("включён")}");
                     return (text.ToString(), K(
-                        Row(B("🏓 Пинг", "do:ping"), B("🔁 Wi-Fi заново", "do:wifire")),
+                        Row(B("🚀 Скорость", "do2:speed"), B("🏓 Пинг", "do:ping"), B("🌐 Сбросить DNS", "do:dns")),
+                        Row(B("🔁 Wi-Fi заново", "do:wifire"), B("📶 Wi-Fi и Bluetooth", "nav:radio")),
                         Row(B("🔒 VPN", "nav:vpn"), B("🔄", "nav:net")),
-                        Back()));
+                        Back("sys")));
                 }
 
                 case "vpn":
@@ -1328,23 +1336,14 @@ namespace NIsland.Services
                     return (Vpn.Items.Count == 0 ? "🔒 VPN-программы не найдены" : "🔒 <b>VPN</b> — нажми, чтобы включить или выключить", K(rows.ToArray()));
                 }
 
-                case "tools":
-                    return ("🧰 <b>Полезное</b>\nЗаписать, передать на ПК, сказать вслух, найти ноутбук", K(
-                        Row(B("📦 Посылки", "do:ttn"), B("🗓 Мой день", "nav:day")),
-                        Row(B("📝 Заметки", "do:notes"), B("✅ Задачи", "nav:todo"), B("⏱ Таймер", "nav:timer")),
-                        Row(B("📋 Буфер ПК", "do:clip"), B("📥 В буфер ПК", "ask:copy")),
-                        Row(B("💬 Текст в остров", "ask:say"), B("🗣 Сказать вслух", "ask:speak")),
-                        Row(B("🔔 Найти ноутбук", "do:find"), B("📍 Где он", "do:where")),
-                        Row(B("📷 Камера", "do:cam"), B("🤖 Спросить ИИ", "ask:ai")),
-                        Back()));
-
                 case "todo":
                 {
-                    var todos = Store.Data.Todos.Where(t => !t.Done).Take(12).ToList();
+                    var todos = Daily.Sorted(Store.Data.Todos.ToList().Where(t => !t.Done)).Take(12).ToList();
                     var rows = todos.Select(t => Row(B("⬜ " + Cut(t.Text, 40), "td:" + t.Id))).ToList();
                     rows.Add(Row(B("➕ Добавить", "ask:todo"), B("🔄", "nav:todo")));
-                    rows.Add(Back("tools"));
-                    return (todos.Count == 0 ? "✅ Все задачи сделаны" : $"✅ <b>Задачи</b> ({todos.Count}) — нажми, чтобы отметить", K(rows.ToArray()));
+                    rows.Add(Back("day"));
+                    string Due(TodoItem t) => t.Due is not { } d ? "" : $" <i>{(t.Overdue ? "🔴 " : "")}{H(d.ToString(t.DueTime ? "d MMM, HH:mm" : "d MMM", Fmt.Ru))}</i>";
+                    return (todos.Count == 0 ? $"✅ <b>{T("Задачи")}</b>\n{T("Все задачи сделаны")}" : $"✅ <b>{T("Задачи")}</b> · {todos.Count}\n{T("Нажми на задачу, чтобы отметить её сделанной")}\n\n" + string.Join("\n", todos.Select(t => "• " + (t.Flag ? "⭐ " : "") + H(Cut(t.Text, 100)) + Due(t))), K(rows.ToArray()));
                 }
 
                 case "timer":
@@ -1355,7 +1354,7 @@ namespace NIsland.Services
                         Row(B("1", "tm:1"), B("3", "tm:3"), B("5", "tm:5"), B("10", "tm:10")),
                         Row(B("15", "tm:15"), B("25", "tm:25"), B("45", "tm:45"), B("60", "tm:60")),
                         Row(B(t.Running ? "⏸ Пауза" : "▶ Продолжить", "tm:toggle|timer"), B("⏹ Сбросить", "tm:stop|timer"), B("🔄", "nav:timer")),
-                        Back("tools")));
+                        Back("day")));
                 }
 
                 case "set":
@@ -1365,6 +1364,7 @@ namespace NIsland.Services
                     rows.Add(Row(B((Flag("boot") ? "✅" : "▫️") + " ПК включился", "fl:boot"), B((Flag("unlock") ? "✅" : "▫️") + " Вход и разблокировка", "fl:unlock")));
                     rows.Add(Row(B((Flag("aitext") ? "✅" : "▫️") + " Текст → ИИ", "fl:aitext"), B((Flag("kbd") ? "✅" : "▫️") + " Кнопки внизу", "fl:kbd")));
                     rows.Add(Row(B("🎨 Вид сообщений", "nav:style"), B("🔐 Разрешения", "nav:perm")));
+                    rows.Add(Row(B("📌 Закрепить пульт", "do2:pin"), B("📖 Справка", "n9:go.help")));
                     rows.Add(Row(B("⬅️ Назад", "nav:main")));
                     return ("🔧 <b>Что присылать на телефон</b>\nНажми, чтобы включить или выключить" +
                             (V("quiet") is { Length: > 0 } q ? $"\n🌙 Тихие часы: {H(q)}" : ""), K(rows.ToArray()));
@@ -1378,16 +1378,16 @@ namespace NIsland.Services
                 case "ai":
                 {
                     var cur = Ai.Current;
-                    var ready = Ai.All.Where(p => Ai.Ready(p, out _) && (p.Key is "free" or "llm7" || Ai.HasKey(p) || p.Custom || p.Group == "На этом ПК")).ToList();
+                    var ready = Ai.All.Where(p => Ai.Ready(p, out _) && (p.Key is "free" or "llm7" or "ovh" || Ai.HasKey(p) || p.Custom || p.Group == "На этом ПК")).ToList();
                     var rows = Grid(ready.Select(p => B((p.Key == cur.Key ? "✅ " : "") + p.Name, "aip:" + p.Key)), 2).ToList();
                     rows.Add(Row(B("📋 Выбрать модель", "aimodels:0"), B("🆕 Новый диалог", "ainew")));
                     rows.Add(Row(B("💬 Спросить", "ask:ai"), B("⬅️ Назад", "nav:main")));
                     int count;
                     lock (Ai.Chat) count = Ai.Chat.Count;
-                    return ($"🧠 <b>Нейросеть</b>: {H(cur.Name)}\nМодель: <code>{H(Ai.Model(cur))}</code>\n" +
-                            (Store.Settings.AiShareTelegram ? $"Диалог общий с чатом острова · сообщений {count}" : "Свой диалог бота") +
-                            "\n\nСпросить: /ai вопрос" + (Flag("aitext") ? " или просто напиши текст" : "") +
-                            "\nНовые провайдеры и ключи добавляются на ПК: Настройки → ИИ.", K(rows.ToArray()));
+                    return ($"🧠 <b>{T("Нейросеть")}</b>\n\n🏢 {T("Сервис")}: {H(T(cur.Name))}\n🧩 {T("Модель")}: <code>{H(Ai.Model(cur))}</code>\n💬 {T("Диалог")}: " +
+                            (Store.Settings.AiShareTelegram ? T("общий с чатом на острове") + $", {T("сообщений")} {count}" : T("свой у бота")) +
+                            $"\n\n💡 {T("Спросить")}: /ai {T("вопрос")}" + (Flag("aitext") ? " " + T("или просто напиши текст") : "") +
+                            $"\n<i>{T("Новые сервисы и ключи добавляются на ПК: Настройки → ИИ")}</i>", K(rows.ToArray()));
                 }
             }
             if (await Menu2(name) is { } m2) return m2;

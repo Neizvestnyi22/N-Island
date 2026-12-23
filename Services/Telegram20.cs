@@ -538,6 +538,5 @@ namespace NIsland.Services
         internal Task<bool> TestSendCard(string kind) => Task.Run(() => SendCard(kind));
         internal static bool TestHasCard(string kind) => HasCard(kind);
         internal static void TestAllowWidgets() => _noWidgets = false;
-        internal string TestCardState(string kind) => Task.Run(() => { _asCard.Value = true; return WState(kind); }).GetAwaiter().GetResult();
     }
 }

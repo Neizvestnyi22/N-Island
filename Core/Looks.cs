@@ -41,7 +41,37 @@ namespace NIsland.Core
             ("mono", "Моно", "Cascadia Mono, Consolas"), ("serif", "С засечками", "Cambria, Georgia"),
         };
 
-        public static FontFamily Font => new(Fonts.FirstOrDefault(f => f.Key == S.UiFont).Family ?? Fonts[0].Family);
+        public static FontFamily Font => FontStore.Get(S.UiFont) ?? new(Fonts.FirstOrDefault(f => f.Key == S.UiFont).Family ?? Fonts[0].Family);
+        /// <summary>Шрифт часов: свой или как у всего остального.</summary>
+        public static FontFamily ClockFont => FontStore.Get(S.ClockFont) ?? Font;
+
+        // ---------------- чтобы текст читался ----------------
+
+        /// <summary>Размер надписи с поправкой пользователя. Крупные заголовки почти не растут — им и так хватает.</summary>
+        public static double Px(double size)
+        {
+            double k = Math.Clamp(S?.TextScale ?? 100, 90, 130) / 100.0;
+            return k == 1 ? size : Math.Round(size * (size > 20 ? 1 + (k - 1) * 0.4 : k) * 4) / 4;
+        }
+        public static FontWeight Body => S?.TextWeight == "dense" ? FontWeights.Medium : FontWeights.Normal;
+
+        /// <summary>Яркость второстепенных подписей. Зовётся до создания окон и при смене настройки.</summary>
+        public static void ApplyText()
+        {
+            if (Application.Current is not { } app) return;
+            var (dim, faint) = S.TextContrast switch { "soft" => (0xC0, 0x84), "high" => (0xF4, 0xD0), _ => (0xDC, 0xA6) };
+            app.Resources["DimBrush"] = White(dim);
+            app.Resources["FaintBrush"] = White(faint);
+        }
+        static SolidColorBrush White(int a) { var b = new SolidColorBrush(Color.FromArgb((byte)a, 255, 255, 255)); b.Freeze(); return b; }
+
+        /// <summary>Шрифт, толщина и чёткость для окна целиком.</summary>
+        public static void Dress(System.Windows.Controls.Control w)
+        {
+            w.FontFamily = Font;
+            w.FontWeight = Body;
+            TextOptions.SetTextFormattingMode(w, S.TextSharp ? TextFormattingMode.Display : TextFormattingMode.Ideal);
+        }
 
         /// <summary>Вертикальный отступ строк настроек.</summary>
         public static double RowPad => S.Density == "compact" ? 6 : S.Density == "roomy" ? 13 : 9;

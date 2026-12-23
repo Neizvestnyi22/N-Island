@@ -33,6 +33,7 @@ namespace NIsland.Services
         static readonly Regex Time = new(@"(?:\b(?:в|во|о|об|на|at)\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b", Opt);
         static readonly Regex Hour = new(@"\b(?:в|о|об|at)\s+([01]?\d|2[0-3])(?=\s|$|,)(?!\s*(?:шт|кг|раз|%|мин|дн|экз))", Opt);
         static readonly Regex Week = new(@"\b(?:(?:в|во|у|on)\s+|кажд(?:ый|ую|ое)\s+|кожн(?:ий|у|ої)\s+|every\s+)?(понедельник|понеділок|monday|пн|вторник|вівторок|tuesday|вт|сред[ау]|серед[ау]|wednesday|ср|четверг|четвер|thursday|чт|пятниц[ау]|п['’]ятниц[яю]|friday|пт|суббот[ау]|субот[ау]|saturday|сб|воскресенье|неділ[яю]|sunday|вс|нд)\b", Opt);
+        static readonly Regex Half = new(@"(\b(?:в|во|о|об|на|к|до|at|by)\s+)(\d{1,2})(?:[:.]([0-5]\d))?(?:\s*(?:час(?:ов|а)?|годин[иі]))?\s*(утра|ранку|вечера|вечора|дня|ночи|ночі|a\.?m\b\.?|p\.?m\b\.?)", Opt);
         static readonly Regex EachWord = new(@"^\s*(кажд|кожн|every)", Opt);
 
         // начала названий месяцев на трёх языках: «31 декабря», «5 травня», «12 march»
@@ -42,8 +43,25 @@ namespace NIsland.Services
         };
         static readonly Regex Named = new(@"(?<!\S)(\d{1,2})(?:-?го|-?е|st|nd|rd|th)?\s+(" + string.Join("|", Months.SelectMany(m => m.Split(' '))) + @")[а-яіїєa-z]*(?:\s+(20\d\d))?(?!\S)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        /// <summary>«Полтора часа», «четверть часа», «два с половиной часа» — в минутах.</summary>
+        static readonly Regex Span = new(@"(?<!\S)(?:(?<a>полтора|полутора|півтор[аи]|an hour and a half|one and a half hours?)(?:\s+(?:часа|часов|години|годин))?|(?<b>час с половиной|година з половиною|годину з половиною)|(?<c>(?:без )?(?:четверть часа|чверть години)|a quarter of an hour|quarter of an hour)|(?<e>half an hour|пів ?години)|(?<d>\d{1,2}|два|дві|три|чотири|четыре)\s+(?:с половиной|з половиною|and a half)\s+(?:часа|часов|години|годин|hours))(?!\S)", Opt);
+
         public static Result Parse(string text, DateTime now)
         {
+            text = Span.Replace(text ?? "", m =>
+            {
+                if (m.Groups["c"].Success) return m.Value.StartsWith("без") ? m.Value : "15 минут";
+                if (m.Groups["e"].Success) return "30 минут";
+                if (m.Groups["d"].Success) return (int)((int.TryParse(m.Groups["d"].Value, out var h) ? h : m.Groups["d"].Value[0] is 'д' ? 2 : m.Groups["d"].Value[0] is 'т' ? 3 : 4) * 60 + 30) + " минут";
+                return "90 минут";
+            });
+            // «в шесть вечера», «at 6 pm», «о восьмій ранку»: часы без уточнения — утренние
+            text = Half.Replace(text ?? "", m =>
+            {
+                int h = int.Parse(m.Groups[2].Value); var part = m.Groups[4].Value.ToLowerInvariant(); if (h > 12) return m.Groups[1].Value + h + ":" + (m.Groups[3].Success ? m.Groups[3].Value : "00");
+                bool late = part[0] is 'в' or 'д' or 'p' || part.StartsWith("ноч") && h is >= 9 and < 12; if (late && h < 12) h += 12; else if (!late && h == 12) h = 0;
+                return m.Groups[1].Value + h.ToString("00") + ":" + (m.Groups[3].Success ? m.Groups[3].Value : "00");
+            });
             string rest = " " + (text ?? "").Trim() + " ", repeat = null;
             DateTime? date = null;
             TimeSpan? time = null;

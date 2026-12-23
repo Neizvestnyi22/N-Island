@@ -145,7 +145,7 @@ namespace NIsland
 
         static Color Lighten(Color c) => Color.FromRgb((byte)(c.R + (255 - c.R) * 0.35), (byte)(c.G + (255 - c.G) * 0.35), (byte)(c.B + (255 - c.B) * 0.35));
 
-        public static FontFamily Font(string key) => key switch
+        public static FontFamily Font(string key) => FontStore.Get(key) ?? key switch
         {
             "serif" => new FontFamily("Georgia, Cambria, Times New Roman"),
             "mono" => new FontFamily("Cascadia Mono, Consolas"),
