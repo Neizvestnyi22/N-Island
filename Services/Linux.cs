@@ -39,7 +39,9 @@ namespace NIsland.Services
 
         public static bool Installed => File.Exists(Path.Combine(Dir, "ready"));
         /// <summary>Можно ли им пользоваться агенту.</summary>
-        public static bool On => S.LinuxOn && Installed && Rust.On;
+        /// <summary>Эмулятор пишет код под 64-битный процессор: в 32-битной сборке его нет.</summary>
+        public static bool Can => Environment.Is64BitProcess;
+        public static bool On => Can && S.LinuxOn && Installed && Rust.On;
 
         public enum State { Off, Starting, On, Stopping }
         public static State Now { get; private set; }

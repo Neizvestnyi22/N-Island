@@ -21,7 +21,7 @@ namespace NIsland
         static bool _linuxShell;
 
         /// <summary>Компьютер агента. Пока не поставлен — одно объяснение и одна кнопка.</summary>
-        UIElement LinuxSec() => Linux.Installed ? LinuxReady() : LinuxOffer();
+        UIElement LinuxSec() => !Linux.Can ? UI.Text(I18n.T("Компьютер агента работает только на 64-битной Windows."), 13, false, UI.Dim).Wrap() : Linux.Installed ? LinuxReady() : LinuxOffer();
 
         UIElement LinuxOffer()
         {

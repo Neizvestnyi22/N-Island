@@ -3349,6 +3349,7 @@
   "Компьютер": "Computer",
   "Компьютер агента": "Agent's computer",
   "Компьютер агента не установлен: Настройки → ИИ → Компьютер агента": "The agent's computer is not installed: Settings → AI → Agent's computer",
+  "Компьютер агента работает только на 64-битной Windows.": "The agent’s computer only works on 64-bit Windows.",
   "Компьютер в отличной форме": "The computer is in great shape",
   "Компьютер выключался без завершения работы: зависание, разряд батареи или перегрев": "The computer shut down improperly: a freeze, a dead battery or overheating",
   "Компьютер выключен": "The computer is off",

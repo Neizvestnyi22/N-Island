@@ -12,7 +12,8 @@
 //! условие безопасности всех функций `ni_*`; всё остальное (размеры, пустые указатели, форматы) они проверяют сами.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
-pub mod r#box;
+#[cfg(target_arch = "x86_64")]
+pub mod r#box; // пишет код под x86-64: на 32-битном Windows компьютера агента нет
 mod audio;
 mod dance;
 mod procs;
