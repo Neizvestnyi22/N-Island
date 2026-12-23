@@ -52,7 +52,7 @@ namespace NIsland
         [DllImport("user32", EntryPoint = "SetWindowLongW")] static extern int SetLong32(IntPtr h, int i, int v);
         [DllImport("user32")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
-        static void Style(IntPtr h, long set, long clear)
+        new static void Style(IntPtr h, long set, long clear)
         {
             if (IntPtr.Size == 8) SetLong64(h, -20, new IntPtr(GetLong64(h, -20).ToInt64() & ~clear | set)); else SetLong32(h, -20, (int)(GetLong32(h, -20) & ~clear | set));
         }
